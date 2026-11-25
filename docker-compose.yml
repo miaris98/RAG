@@ -117,6 +117,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./backend:/app
+      - huggingface-cache:/root/.cache/huggingface
 
   # 6. Gradio Observability & Evaluation Studio
   frontend:
@@ -193,3 +194,4 @@ volumes:
   minio-data:
   ollama-data:
   grafana-data:
+  huggingface-cache:

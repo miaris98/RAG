@@ -40,7 +40,7 @@ def ingest_document_to_backend(
         "enable_late_chunking": bool(enable_late_chunking),
     }
     try:
-        response = requests.post(f"{BACKEND_URL}/ingest", json=payload, timeout=30)
+        response = requests.post(f"{BACKEND_URL}/ingest", json=payload, timeout=180)
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as exc:
@@ -52,7 +52,7 @@ def seed_sample_corpus_on_backend(strategy: str = "parent_child") -> Dict[str, A
         response = requests.post(
             f"{BACKEND_URL}/ingest-sample",
             params={"strategy": strategy},
-            timeout=30,
+            timeout=180,
         )
         response.raise_for_status()
         return response.json()
@@ -447,7 +447,7 @@ def handle_pdf_upload(
                     "apply_guardrails": str(bool(apply_guardrails)).lower(),
                     "pii_policy": pii_policy or "contact_and_secrets",
                 },
-                timeout=90,
+                timeout=180,
             )
         resp.raise_for_status()
         d = resp.json()
