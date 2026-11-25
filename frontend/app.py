@@ -8,6 +8,7 @@ import requests
 
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+DEFAULT_SAMPLE_DOC_TITLE = "AegisPay Distributed Payment Ledger Architecture (RFC-402)"
 
 
 # --- Backend API Client Functions ---
@@ -21,6 +22,7 @@ def ingest_document_to_backend(
     tenant_id: str = "default",
     access_roles: Optional[List[str]] = None,
     apply_guardrails: bool = True,
+    pii_policy: str = "contact_and_secrets",
     enable_contextual_enrichment: bool = False,
     enable_late_chunking: bool = False,
 ) -> Dict[str, Any]:
@@ -33,6 +35,7 @@ def ingest_document_to_backend(
         "tenant_id": tenant_id or "default",
         "access_roles": access_roles or ["public"],
         "apply_guardrails": bool(apply_guardrails),
+        "pii_policy": pii_policy or "contact_and_secrets",
         "enable_contextual_enrichment": bool(enable_contextual_enrichment),
         "enable_late_chunking": bool(enable_late_chunking),
     }
@@ -366,6 +369,7 @@ def ingest_document(
     tenant_id: str,
     roles_selected: List[str],
     apply_guardrails: bool,
+    pii_policy: str = "contact_and_secrets",
     enable_contextual: bool = False,
     enable_late_chunking: bool = False,
 ) -> str:
@@ -379,6 +383,7 @@ def ingest_document(
         tenant_id=tenant_id,
         access_roles=roles_selected or ["public"],
         apply_guardrails=apply_guardrails,
+        pii_policy=pii_policy,
         enable_contextual_enrichment=enable_contextual,
         enable_late_chunking=enable_late_chunking,
     )
@@ -387,11 +392,15 @@ def ingest_document(
 
     symbols = response.get("code_symbols_extracted") or []
     sym_str = ", ".join(f"`{s}`" for s in symbols[:10]) if symbols else "`none`"
+    pii_tags = response.get("pii_tags_redacted") or []
+    pii_tags_str = ", ".join(f"`{t}`" for t in pii_tags) if pii_tags else "`none`"
     return (
         f"**Ingested:** `{response.get('title')}` (`{response.get('doc_id')}`)\n"
         f"- **RBAC Scope:** `tenant={response.get('tenant_id')}`, `roles={response.get('access_roles')}`\n"
         f"- **Guardrail Flags:** `{response.get('guardrail_flags') or ['clean']}` | "
-        f"**Contextual Enrichment:** `{response.get('contextual_enrichment_enabled', False)}` | "
+        f"**PII Backend:** `{response.get('pii_backend', 'N/A')}` | "
+        f"**Redacted PII Tags:** {pii_tags_str} (`count={response.get('pii_redacted_count', 0)}`)\n"
+        f"- **Contextual Enrichment:** `{response.get('contextual_enrichment_enabled', False)}` | "
         f"**Late Chunking:** `{response.get('late_chunking_enabled', False)}` | "
         f"**Cache Entries Invalidated:** `{response.get('invalidated_cache_entries', 0)}`\n"
         f"- **Code Symbols Extracted (AST/Polyglot):** {sym_str}\n"
@@ -409,6 +418,8 @@ def handle_pdf_upload(
     strategy: str,
     enable_contextual: bool,
     enable_late_chunking: bool,
+    apply_guardrails: bool = True,
+    pii_policy: str = "contact_and_secrets",
 ) -> str:
     """Uploads a PDF file to POST /ingest/pdf (NVIDIA layout & table-aware parser)."""
     if not pdf_file:
@@ -416,26 +427,37 @@ def handle_pdf_upload(
     file_path = pdf_file if isinstance(pdf_file, str) else getattr(pdf_file, "name", "")
     if not file_path or not os.path.exists(file_path):
         return "Notice: Uploaded PDF file path not found."
+    cleaned_title = (title or "").strip()
+    if not cleaned_title or cleaned_title == DEFAULT_SAMPLE_DOC_TITLE:
+        resolved_title = os.path.basename(file_path)
+    else:
+        resolved_title = cleaned_title
     try:
         with open(file_path, "rb") as fh:
             resp = requests.post(
                 f"{BACKEND_URL}/ingest/pdf",
                 files={"file": (os.path.basename(file_path), fh, "application/pdf")},
                 data={
-                    "title": title or os.path.basename(file_path),
+                    "title": resolved_title,
                     "tenant_id": tenant_id or "default",
                     "access_roles": ",".join(roles_selected or ["public"]),
                     "chunking_strategy": strategy or "parent_child",
                     "enable_contextual_enrichment": str(bool(enable_contextual)).lower(),
                     "enable_late_chunking": str(bool(enable_late_chunking)).lower(),
+                    "apply_guardrails": str(bool(apply_guardrails)).lower(),
+                    "pii_policy": pii_policy or "contact_and_secrets",
                 },
-                timeout=60,
+                timeout=90,
             )
         resp.raise_for_status()
         d = resp.json()
+        pii_tags = d.get("pii_tags_redacted") or []
+        pii_tags_str = ", ".join(f"`{t}`" for t in pii_tags) if pii_tags else "`none`"
         return (
             f"**PDF Ingested (`{d.get('pdf_parser_backend')}`):** `{d.get('title')}` (`{d.get('doc_id')}`)\n"
             f"- **Pages Parsed:** `{d.get('pdf_page_count')}` | **Tables Reconstructed:** `{d.get('pdf_tables_detected')}`\n"
+            f"- **Guardrail Flags:** `{d.get('guardrail_flags') or ['clean']}` | "
+            f"**PII Backend:** `{d.get('pii_backend', 'N/A')}` | **Redacted PII:** {pii_tags_str}\n"
             f"- **New Chunks Indexed:** `{d.get('chunks_indexed_new')}` | **Late Chunking:** `{d.get('late_chunking_enabled')}`"
         )
     except Exception as exc:
@@ -907,7 +929,12 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
                     with gr.Row():
                         ingest_guardrails = gr.Checkbox(
                             value=True,
-                            label="Enable Security Guardrails (PII Redaction & Prompt Injection Defense)",
+                            label="Enable Security Guardrails (GLiNER-PII + Injection Defense)",
+                        )
+                        pii_policy_dd = gr.Dropdown(
+                            choices=["contact_and_secrets", "full_anonymization"],
+                            value="contact_and_secrets",
+                            label="PII Policy",
                         )
                         ingest_contextual = gr.Checkbox(
                             value=True,
@@ -1081,6 +1108,7 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
             ingest_tenant,
             ingest_roles,
             ingest_guardrails,
+            pii_policy_dd,
             ingest_contextual,
             ingest_late_chunking,
         ],
@@ -1097,6 +1125,8 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
             chunk_strategy,
             ingest_contextual,
             ingest_late_chunking,
+            ingest_guardrails,
+            pii_policy_dd,
         ],
         outputs=ingest_out,
     )

@@ -18,5 +18,7 @@ duckduckgo-search
 ddgs
 pypdf
 python-multipart
+gliner
+hf_xet
 pytest
 httpx

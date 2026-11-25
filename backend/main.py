@@ -10,6 +10,7 @@ Orchestrates:
 
 from contextlib import asynccontextmanager
 import time
+from typing import Optional
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
@@ -23,6 +24,7 @@ from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_i
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
 from app.guardrails.audit import audit_logger
+from app.guardrails.security import guardrails
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import (
     CDCEventRequest,
@@ -124,6 +126,7 @@ async def health_check():
     return {
         "status": "healthy",
         "models": ModelRegistry.status(),
+        "guardrails": guardrails.backend_status(),
         "corpus": retrieval_engine.stats(),
         "semantic_cache": semantic_cache.stats(),
         "config": {
@@ -307,6 +310,8 @@ async def ingest_pdf_document(
     chunking_strategy: str = Form(default="parent_child"),
     enable_late_chunking: bool = Form(default=True),
     enable_contextual_enrichment: bool = Form(default=True),
+    apply_guardrails: bool = Form(default=True),
+    pii_policy: Optional[str] = Form(default=None),
 ):
     """#10 NVIDIA layout- & table-aware PDF parser + hybrid ingestion endpoint."""
     try:
@@ -321,6 +326,8 @@ async def ingest_pdf_document(
             chunking_strategy=chunking_strategy,
             enable_late_chunking=enable_late_chunking,
             enable_contextual_enrichment=enable_contextual_enrichment,
+            apply_guardrails=apply_guardrails,
+            pii_policy=pii_policy,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

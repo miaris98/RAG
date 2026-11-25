@@ -27,6 +27,10 @@ class DocumentInput(BaseModel):
         default=True,
         description="Run PII redaction and indirect prompt injection sanitization before indexing.",
     )
+    pii_policy: Optional[Literal["contact_and_secrets", "full_anonymization"]] = Field(
+        default=None,
+        description="PII redaction policy: 'contact_and_secrets' (preserves names/orgs for RAG search) or 'full_anonymization'.",
+    )
     retention_days: int = Field(default=90, ge=1, le=3650, description="GDPR data retention TTL in days.")
     lawful_basis: str = Field(default="legitimate_interest", description="GDPR Article 6 lawful basis.")
     version: int = Field(default=1, ge=1, description="Document version for precedence ranking.")

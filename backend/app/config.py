@@ -51,6 +51,20 @@ class RAGSettings:
     sparse_weight: float = field(default_factory=lambda: float(os.getenv("SPARSE_WEIGHT", "1.0")))
     relevance_threshold: float = field(default_factory=lambda: float(os.getenv("RELEVANCE_THRESHOLD", "0.25")))
 
+    # Guardrails & SOTA GLiNER-PII Settings
+    enable_gliner_pii: bool = field(
+        default_factory=lambda: os.getenv("ENABLE_GLINER_PII", "true").lower() == "true"
+    )
+    pii_model_name: str = field(
+        default_factory=lambda: os.getenv("PII_MODEL_NAME", "urchade/gliner_multi_pii-v1")
+    )
+    pii_score_threshold: float = field(
+        default_factory=lambda: float(os.getenv("PII_SCORE_THRESHOLD", "0.5"))
+    )
+    pii_redaction_policy: str = field(
+        default_factory=lambda: os.getenv("PII_REDACTION_POLICY", "contact_and_secrets")
+    )
+
     @property
     def llm_api_base(self) -> str:
         """Resolves the OpenAI-compatible base URL from LLM_API_BASE or OLLAMA_BASE_URL."""

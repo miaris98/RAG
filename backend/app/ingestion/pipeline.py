@@ -71,8 +71,19 @@ class IngestionPipeline:
         t0 = time.perf_counter()
         content_to_index = doc_input.content
         guardrail_flags: List[str] = []
+        pii_backend = "disabled"
+        pii_redacted_count = 0
+        pii_tags: List[str] = []
         if doc_input.apply_guardrails:
-            content_to_index, guardrail_flags = guardrails.sanitize_text(content_to_index)
+            g_res = guardrails.sanitize_with_details(
+                content_to_index,
+                pii_policy=doc_input.pii_policy,
+            )
+            content_to_index = g_res["sanitized_text"]
+            guardrail_flags = g_res["flags"]
+            pii_backend = g_res["pii_backend"]
+            pii_redacted_count = len(g_res["redacted_entities"])
+            pii_tags = sorted({e["tag"] for e in g_res["redacted_entities"]})
 
         enriched_meta = dict(doc_input.metadata or {})
         enriched_meta.setdefault("version", doc_input.version)
@@ -141,6 +152,9 @@ class IngestionPipeline:
             "tenant_id": doc_input.tenant_id,
             "access_roles": doc_input.access_roles,
             "guardrail_flags": guardrail_flags,
+            "pii_backend": pii_backend,
+            "pii_redacted_count": pii_redacted_count,
+            "pii_tags_redacted": pii_tags,
             "contextual_enrichment_enabled": doc_input.enable_contextual_enrichment,
             "contextualizer_backend": contextualizer_backend,
             "late_chunking_enabled": doc_input.enable_late_chunking,
@@ -165,6 +179,8 @@ class IngestionPipeline:
         chunking_strategy: str = "parent_child",
         enable_late_chunking: bool = True,
         enable_contextual_enrichment: bool = True,
+        apply_guardrails: bool = True,
+        pii_policy: str | None = None,
     ) -> dict:
         """#10 NVIDIA layout/table-aware PDF ingestion into the hybrid RAG corpus."""
         parsed = extract_structured_markdown_from_pdf(pdf_bytes=pdf_bytes, filename=filename)
@@ -176,6 +192,8 @@ class IngestionPipeline:
                 chunking_strategy=chunking_strategy,  # type: ignore[arg-type]
                 tenant_id=tenant_id,
                 access_roles=access_roles or ["public"],
+                apply_guardrails=apply_guardrails,
+                pii_policy=pii_policy,  # type: ignore[arg-type]
                 enable_late_chunking=enable_late_chunking,
                 enable_contextual_enrichment=enable_contextual_enrichment,
                 metadata={
