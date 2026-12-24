@@ -1,6 +1,6 @@
 # Evaluation set
 
-110 questions about real NIST publications, used to compare two versions of the RAG system.
+136 questions, used to compare two versions of the RAG system. 110 of them ask about documents, most of them real NIST publications. The other 26 need another tool.
 
 | Type | Dev | Held-out test | What it checks |
 |---|---:|---:|---|
@@ -13,7 +13,18 @@
 
 One dev question (`ar-001`) was rejected in the review. It stays in the file, but runs use the other 65.
 
-**Who wrote this:** Claude drafted all questions, reference answers and evidence quotes. Two other Claude agents then searched the corpus for mistakes and missing evidence, which added 63 quotes. The `review` field of each question says who has checked it. Only a person sets `approved` or `rejected`. On the owner's request, Claude read all other questions once more and marked them `ai_checked`. That is weaker than a review by a person, because Claude also wrote them.
+A third set, `tools`, checks if a system uses the right source. It has no held-out part, so its results are only a hint.
+
+| Type | Questions | What it checks |
+|---|---:|---|
+| `live_data` | 8 | The answer is in the SQL tables of services and incidents |
+| `classification` | 5 | A text must be put into the company's list of categories |
+| `web` | 5 | The answer is only on the web |
+| `mixed` | 8 | The answer needs two sources |
+
+**The web results are simulated.** Each question brings its own results about invented products, so a run needs no internet and gives the same text every time. The expected SQL values are calculated from the database when the questions are checked, so they cannot become outdated without an error.
+
+**Who wrote this:** Claude drafted all questions, reference answers and evidence quotes. Two other Claude agents then searched the corpus for mistakes and missing evidence, which added 63 quotes. The `tools` questions were drafted by a Claude agent that had not seen the tool-calling agent they test. The `review` field of each question says who has checked it. Only a person sets `approved` or `rejected`. On the owner's request, Claude read all other questions once more and marked them `ai_checked`. That is weaker than a review by a person, because Claude also wrote them.
 
 ## How relevance is labelled
 
@@ -25,6 +36,7 @@ Each quote belongs to one `part` of the question. Quotes with the same part are 
 
 - **Use `dev` to make decisions and `test` only to confirm them.** Never tune or train on `test`.
 - Questions about the same facts share a `group`, and a group is never in both splits.
+- The agent was adjusted with `dev` and `tools` questions, so it may look a little better on them than on new questions.
 - Run `python scripts/evaluate.py validate` after each change. It checks that every quote is really in the corpus, that the user's roles match the expected result, and more.
 
 ## Models
@@ -34,18 +46,34 @@ Each quote belongs to one `part` of the question. Quotes with the same part are 
 ```bash
 docker run -d --name rag-eval-ollama --gpus all -p 127.0.0.1:11434:11434 --memory 3g --memory-swap 6g \
   -v rag_ollama-data:/root/.ollama \
-  -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_NUM_PARALLEL=1 \
+  -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_CONTEXT_LENGTH=8192 \
   -e LLAMA_ARG_CACHE_RAM=0 -e LLAMA_ARG_FIT_TARGET=128 \
   ollama/ollama
 docker exec rag-eval-ollama ollama pull granite4.1:3b
 docker exec rag-eval-ollama ollama pull qwen3:4b
 ```
 
+The context length matters. It also changes the answers a little, even at temperature 0, so compare only runs from the same server settings. With Ollama's default of 4096 tokens on this GPU, the server cut off the start of long prompts without an error. The agent notices this and stops, but the fixed pipeline does not.
+
 If the answer model fails or times out, the pipeline shows copied passages instead. The report counts such an answer as wrong and lists the failures.
 
 ## What a run does not cover
 
 Runs differ from the normal app. Web search, the semantic cache, Milvus and the GLiNER model for personal data are off. The answer model has 180 seconds instead of 45, so that a hot laptop does not decide the quality scores. All versions use `granite4.1:3b`, while the app's default model is `llama3.1`.
+
+## Comparing the agent with the pipeline
+
+`versions/agent.json` runs the tool-calling agent. It uses the same model, search and relevance threshold as the baseline, so a difference comes from the agent. Its reports add:
+
+- **Needed tools used:** the run called every tool that the question needs. **Only needed tools** means that it called no other one.
+- **Model calls and tokens** for each question. A local model has no price, so tokens stand for the cost.
+- **Two tables by question type**, one with the judge's grades and one with a strict text match. Trust a difference most if both show it. Most types have fewer than 20 questions, so only large differences show.
+
+The ranking scores (MRR and nDCG) say little about the agent, because it collects passages over several searches. Look at the evidence that reached the model instead.
+
+The times in these reports depend on how hot the machine was during each run. `python scripts/evaluate.py speed` compares the two systems fairly: they take turns on the same questions.
+
+The pipeline chooses its tools with fixed rules, and the report counts them in the same way.
 
 ## How to read a report
 
@@ -57,8 +85,8 @@ Runs differ from the normal app. Web search, the semantic cache, Milvus and the 
 ## Files
 
 - `corpus/`: the documents. [`corpus/NOTICE.md`](corpus/NOTICE.md) lists the sources and says what is simulated.
-- `questions/dev.jsonl` and `questions/test.jsonl`: one question per line.
+- `questions/dev.jsonl`, `questions/test.jsonl` and `questions/tools.jsonl`: one question per line.
 - `versions/`: one small settings file for each version of the system.
 - `runs/`: every answer, passage and grade of a full run. Retrieval-only runs are not committed, because they can be repeated in about two minutes.
-- `reports/`: comparisons of two versions.
+- `reports/`: comparisons of two versions, and the speed test.
 - `ci_baseline.json`: what the CI gate expects.

@@ -4,10 +4,10 @@ An interview-ready, production-grade **Retrieval-Augmented Generation (RAG)** mi
 
 > **Spec-Kit Architecture & Companion Docs:**
 > - [**Engineering Constitution (`.specify/memory/constitution.md`)**](.specify/memory/constitution.md) — 9 non-negotiable architectural & security invariants enforced by CI.
-> - [**System Specification (`specs/001-staff-rag-platform/spec.md`)**](specs/001-staff-rag-platform/spec.md) — Personas, user journeys, `FR-001`–`FR-025`, and SLOs.
+> - [**System Specification (`specs/001-staff-rag-platform/spec.md`)**](specs/001-staff-rag-platform/spec.md) — Personas, user journeys, `FR-001`–`FR-026`, and SLOs.
 > - [**Architecture Plan & Module Blueprint (`specs/001-staff-rag-platform/plan.md`)**](specs/001-staff-rag-platform/plan.md) — Mermaid diagrams & complete 14-package codebase catalog.
-> - [**Data Model, Sagas & CQRS (`specs/001-staff-rag-platform/data-model.md`)**](specs/001-staff-rag-platform/data-model.md) — 21 Pydantic schemas, DB-per-Service boundaries & audit ledger format.
-> - [**API, MCP, Google A2A & Prometheus Contracts (`specs/001-staff-rag-platform/contracts/api-and-protocols.md`)**](specs/001-staff-rag-platform/contracts/api-and-protocols.md) — Zero-drift reference for all 46 endpoints, 5 MCP tools & 4 A2A skills.
+> - [**Data Model, Sagas & CQRS (`specs/001-staff-rag-platform/data-model.md`)**](specs/001-staff-rag-platform/data-model.md) — 23 Pydantic schemas, DB-per-Service boundaries & audit ledger format.
+> - [**API, MCP, Google A2A & Prometheus Contracts (`specs/001-staff-rag-platform/contracts/api-and-protocols.md`)**](specs/001-staff-rag-platform/contracts/api-and-protocols.md) — Zero-drift reference for all 48 endpoints, 5 MCP tools & 4 A2A skills.
 > - [**Operations, Chaos & Security Runbook (`specs/001-staff-rag-platform/operations-runbook.md`)**](specs/001-staff-rag-platform/operations-runbook.md) — Deployment, Grafana, Canary/Blue-Green, Chaos game-days & GDPR SOPs.
 > - [**Staff RAG Interview Guide (`docs/INTERVIEW_GUIDE.md`)**](docs/INTERVIEW_GUIDE.md) — Why the platform is designed this way, its trade-offs, its known gaps, and what has been measured.
 > - [**Interview Q&A by Phase (`docs/INTERVIEW_QA_BY_PHASE.md`)**](docs/INTERVIEW_QA_BY_PHASE.md) — Questions with answers and evidence for each finished upgrade phase.
@@ -177,14 +177,39 @@ python backend/debug.py
 
 ---
 
+## Ask the Tool-Calling Agent (Optional)
+
+`POST /query` runs the fixed pipeline and stays the default. `POST /agent/query` runs an agent: the language model decides which tools it calls and when it is done. It can search the documents, read the live service tables with SQL, sort a text into a category and search the web.
+
+```powershell
+$body = @{ text = "Which service is degraded, and what does NIST say about restoring from backups?" } | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8000/agent/query -Method Post -ContentType "application/json" -Body $body
+```
+
+- **Identity:** the caller's name and roles come from a signed `X-Service-Token`. Without one, the caller can only read public documents. No tool has an argument for tenant or roles, so the model cannot change them.
+- **Limits:** a run stops after 6 model calls, 120 seconds or 20,000 tokens. Change this with `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS` and `AGENT_MAX_TOKENS`.
+- **Changes need a person:** only the roles in `AGENT_WRITE_ROLES` (`compliance` and `admin`) are offered tools that add or delete a document. The run then pauses and returns `needs_approval` with the exact action. Nothing happens until the same user calls `POST /agent/approve`.
+- **Nothing confidential goes to the web:** once the agent has read a document that is not public, web search stays closed for the rest of the session.
+- **Sessions:** send the returned `session_id` with the next question to continue. Sessions are saved in `agent_sessions.sqlite`, survive a restart and are deleted after 30 days without use. Erasing a document also deletes every session that read it.
+
+Describe your documents in `AGENT_DOCUMENTS`, for example "HR policies and IT runbooks". The model reads this to decide when to search them.
+
+The model must support tool calls and needs a context of about 8,000 tokens. Start Ollama with `OLLAMA_CONTEXT_LENGTH=8192`. If the server cuts off the prompt, the agent stops and says so.
+
+**Measured against the pipeline:** the agent is clearly better at questions that need several documents (7 of 15 answers hold every key fact, instead of 0) and at live data (8 of 8 right, instead of 1). For the other question types there is no clear difference. It uses about six times as many tokens on document questions. The pipeline therefore stays the default. [docs/BASELINE.md](docs/BASELINE.md#phase-2-agent-compared-with-the-pipeline) has all results and their limits.
+
+---
+
 ## Step 4: Compare Two Versions of the System
 
-The evaluation set has 110 questions, most of them about eight real NIST publications and some about simulated company documents. [evals/README.md](evals/README.md) explains the questions, the labels and the rules. Claude drafted and checked them. No person has approved them yet.
+The evaluation set has 136 questions. 110 ask about documents, most of them eight real NIST publications and some simulated company documents. The other 26 need live data, categories or simulated web results. [evals/README.md](evals/README.md) explains the questions, the labels and the rules. Claude drafted and checked them. No person has approved them yet.
 
 One command runs both versions, lets a local LLM judge grade the answers, and writes a report to `evals/reports/`:
 ```powershell
 .\.venv312\Scripts\python.exe scripts\evaluate.py compare baseline low-threshold --split dev
 ```
+To compare the agent with the pipeline, use `compare baseline agent`, with `--split dev` or `--split tools`.
+
 It needs a running Ollama server with `granite4.1:3b`, which writes the answers, and `qwen3:4b`, which judges them. Saved runs are used again, so a second report takes seconds. Add `--retrieval-only` to skip both language models, or `--rerun` to start from scratch.
 
 A version is a small file in `evals/versions/`. To test an idea, copy `baseline.json` and change one setting. Chunk sizes cannot be compared yet.
@@ -194,6 +219,7 @@ A version is a small file in `evals/versions/`. To test an idea, copy `baseline.
 | `evaluate.py review --split dev` | You approve or reject the drafted questions, one by one |
 | `evaluate.py label --count 50` | You grade 50 answers without seeing the judge's grades |
 | `evaluate.py agreement` | Shows how often the judge agrees with you, as Cohen's kappa |
+| `evaluate.py speed` | Compares the speed of the agent and the pipeline on the same questions, taking turns |
 | `evaluate.py gate` | The fast check that CI runs. It takes about a minute and needs no models |
 
 ---
@@ -228,7 +254,7 @@ RAG/
 │   │   ├── ingestion/             # Table/Code/AST-aware Parent-Child chunking, Contextual Enrichment & CDC upserts
 │   │   ├── retrieval/             # Singleton models, Entity Graph, Hybrid RRF + Freshness Decay, Reranker, MMR, Cache
 │   │   ├── a2a/                   # Google A2A Protocol Agent Card + JSON-RPC 2.0 / SSE + Anti-Confused-Deputy RBAC
-│   │   ├── agent/                 # Cyclic LangGraph StateGraph + Specialist Subagents (`subagents.py`), SQL & Structured JSON
+│   │   ├── agent/                 # Fixed LangGraph pipeline (`graph.py`), tool-calling agent (`tool_agent.py`), subagents, SQL & Structured JSON
 │   │   ├── guardrails/            # PII & Injection Guardrails + SHA-256 Tamper-Evident Audit Trail
 │   │   ├── memory/                # Multi-turn session memory & pronoun coreference resolution
 │   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore
@@ -240,7 +266,7 @@ RAG/
 │   └── tests/                     # Automated TDD unit, integration, spec-kit, microservices, subagents, A2A, judge, CDC, PDF, SQL, GDPR & OWASP tests
 ├── frontend/
 │   └── app.py                     # 4-Tab Gradio Observability, Eval & Compliance Audit Studio
-├── evals/                         # NIST corpus, 111 questions, versions, saved runs and reports
+├── evals/                         # NIST corpus, 137 questions, versions, saved runs and reports
 ├── scripts/evaluate.py            # Compare versions, review questions, label answers, CI gate
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md

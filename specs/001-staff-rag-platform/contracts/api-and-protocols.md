@@ -16,7 +16,7 @@ Every HTTP response from `backend/main.py` includes:
 
 ---
 
-## 2. Complete FastAPI HTTP Endpoint Catalog (46 Endpoints)
+## 2. Complete FastAPI HTTP Endpoint Catalog (48 Endpoints)
 
 ### Ingestion, Corpus & CDC
 | Method | Path | Purpose |

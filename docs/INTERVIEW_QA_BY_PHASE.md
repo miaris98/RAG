@@ -89,3 +89,47 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** [llm_judge.py](../backend/app/evaluation/llm_judge.py), [labelling.py](../backend/app/evaluation/labelling.py), commit `ce6499c`
 
 **Likely follow-up:** *Do you have any other sign that the judge is reasonable?* Two weak ones. It got 15 of 16 labels right on answers that I made up for a test, and for the baseline it agreed with a simple text match of the key facts in 40 of 47 answers. For 2 of 130 answers it gave no usable grade. None of this replaces a check by a person.
+
+---
+
+## Phase 2: LangGraph Agent
+
+### 1. When is an agent better than a fixed pipeline?
+
+**Answer:** "I measured it for each type of question, with the same model and the same search. The agent was clearly better at two types. For questions that need several documents, 7 of 15 answers held every key fact, and the pipeline had none, because it searches only once with the whole question. For live data, the agent was right 8 times out of 8 and the pipeline once, because the pipeline decides with fixed words when to look into the database. For the other types I found no clear difference. The price is about six times as many tokens on document questions, and three model calls instead of one. Both refuse equally often when they should. So the pipeline stays the default, and a next step could be to send only these two types to the agent."
+
+**Evidence:** [Phase 2 results](BASELINE.md#phase-2-agent-compared-with-the-pipeline), [document questions](../evals/reports/agent-vs-baseline-dev.md), [tool questions](../evals/reports/agent-vs-baseline-tools.md)
+
+**Likely follow-up:** *How sure are you?* For these two types, the judge and a strict text match agree, and the intervals exclude zero. But Claude wrote the questions, no person has checked the judge yet, and I improved the agent with the same questions. The held-out test set is still unused.
+
+### 2. How do you stop a language model from giving itself more rights?
+
+**Answer:** "I assume that the model can be tricked, because it reads documents that other people wrote. So the rights are not in its reach at all. The server reads the user's name and roles from a signed token and passes them next to the graph, as run-time context. They are in no prompt and no tool argument, and a tool call with an extra argument such as user_roles is rejected. When a saved session continues, the roles are checked again, so somebody who lost a role cannot reopen what it showed. One risk was less obvious. The agent can read restricted documents and also search the web, so a planted instruction could make it send a secret out as a search query. Now web search is closed for the rest of the session as soon as the agent has read a document that is not public."
+
+**Evidence:** [tools.py](../backend/app/agent/tools.py), `test_the_model_cannot_choose_its_roles` and `test_the_web_is_closed_after_a_restricted_document_was_read` in [test_phase2_agent.py](../backend/tests/test_phase2_agent.py)
+
+**Likely follow-up:** *Is it safe now?* The agent is, but the token is not. My demo endpoint `/security/token` still signs any role for anybody. A real system needs a login in front of it.
+
+### 3. How does a human approval work in LangGraph, and what can go wrong?
+
+**Answer:** "Before a tool adds or deletes a document, the graph calls interrupt. LangGraph saves the state in SQLite and returns the exact action to the person. When the person decides, I resume the same thread with yes or no. It also works after a restart. There are three traps. First, on resume the node runs again from its first line, not from the interrupt. So nothing before the interrupt may change anything. Second, the approval must belong to exactly the action that was shown, so I check the id of the tool call, and only one change can be approved at a time. Third, two quick clicks must not run the action twice, so approvals are handled one after another."
+
+**Evidence:** `ask_person` and `answer_approval` in [tool_agent.py](../backend/app/agent/tool_agent.py), `test_a_deletion_waits_for_a_person_also_across_a_restart`, `test_two_changes_at_once_are_not_approved_together`
+
+**Likely follow-up:** *What happens to the saved sessions when a document is erased?* They may quote it, so they must go too. I store which session read which document, and erasure deletes those sessions. Sessions that nobody used for 30 days are deleted as well.
+
+### 4. Which limits does an agent need?
+
+**Answer:** "Steps, time and tokens, because each one fails in a different way. A step limit stops loops, a time limit protects the user from a slow server, and a token limit controls the cost. On the last step, my agent gets no tools and is told to answer with what it has. The time that a person needs for an approval does not count. I also learned to check that a limit really works. I had limited the length of a reply, but the LangChain client renames that option, and Ollama ignores the new name without an error. The model wrote 400 tokens instead of 20. And when a prompt is longer than the context, Ollama cuts off its start, which is where my safety rules are. So the agent now compares the reported token count with the length of the prompt, and stops if they do not fit."
+
+**Evidence:** `call_model` in [tool_agent.py](../backend/app/agent/tool_agent.py), `test_the_reply_limit_has_the_name_that_ollama_knows`, `test_a_prompt_that_the_server_cut_is_not_trusted`
+
+**Likely follow-up:** *Why not only LangGraph's `recursion_limit`?* It counts graph steps, and it ends the run with an exception instead of an answer. I set it too, but only as a safety net.
+
+### 5. How do you evaluate an agent, and not only its answers?
+
+**Answer:** "I also check how it got there: did it use every tool that the question needs, did it use others, how many model calls and tokens did it take, and did it stop at a limit. The pipeline is scored in the same way. The hard part is a fair comparison. My first version was wrong twice. The judge saw a database result such as 41.5 without the query that belongs to it, so it called right answers unsupported. After the fix, the supported share for tool questions went from 46 to 65 percent. In the other direction, the pipeline adds the whole table to its answer, so a wrong sentence still contained the right fact. I found both by reading single answers. Speed needed care too: my laptop slows down when it is hot, so both systems now answer the same question one after the other, and they take turns in starting."
+
+**Evidence:** `results_with_queries` and `measure_speed` in [experiment.py](../backend/app/evaluation/experiment.py), [test_phase2_agent_evals.py](../backend/tests/test_phase2_agent_evals.py), [speed report](../evals/reports/agent-speed-dev.md)
+
+**Likely follow-up:** *Which system is faster?* There is no clear difference on my laptop: 7.4 seconds for the pipeline and 8.8 for the agent, on 16 questions. The agent reads six times as many tokens, but both write about the same amount, and writing is the slow part. With a paid API, the extra tokens would cost money.

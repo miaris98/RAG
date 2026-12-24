@@ -103,7 +103,7 @@ stateDiagram-v2
 
 | Path | Purpose |
 | :--- | :--- |
-| `backend/main.py` | FastAPI gateway exposing 46 HTTP/SSE/JSON-RPC endpoints and mounting `APIGatewayMiddleware`. |
+| `backend/main.py` | FastAPI gateway exposing 48 HTTP/SSE/JSON-RPC endpoints and mounting `APIGatewayMiddleware`. |
 | `backend/mcp_server.py` | RBAC-scoped MCP server exposing 5 read/write/compliance tools with zero tool-poisoning surface. |
 | `backend/debug.py` | CLI diagnostic runner for local corpus seeding, retrieval inspection, and 5-mode ablation benchmarks. |
 | `backend/tests/` | Automated TDD, Security/OWASP, IR Ablation, Subagents, Google A2A, Microservices, Release Polish & Spec-Kit integrity test suite. |

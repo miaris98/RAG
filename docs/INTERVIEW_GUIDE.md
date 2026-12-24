@@ -8,7 +8,7 @@ Practice questions with spoken answers are in [INTERVIEW_QA_BY_PHASE.md](INTERVI
 
 ## 1. 90-Second Architecture Pitch
 
-> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, with **MCP** tool definitions ready for a real server. Two versions can be compared with one command, on 110 questions about real NIST documents. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
+> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, with **MCP** tool definitions ready for a real server. A separate **tool-calling agent** chooses its own tools under limits and human approval, and I measured for which questions it beats the fixed pipeline. Two versions can be compared with one command, on questions about real NIST documents. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
 
 Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-beyond-local-showcase). The main ones are that dense search does not query Milvus, callers state their own roles, and there is no running MCP server.
 
@@ -33,9 +33,15 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **Post-Processing:** MMR removes near-duplicate chunks, and Lost-in-the-Middle reordering places highest-confidence evidence at the start and end of the prompt.
 
 ### C. Explicit Cyclic Orchestration, Subagents & Protocols (`backend/app/agent/`, `backend/app/a2a/`, `backend/mcp_server.py`)
-- **Why:** Open-ended ReAct loops are unpredictable with smaller local models—skipping tools, looping, or hallucinating arguments. Multi-agent systems also need least-privilege isolation and standard interoperability.
+- **Why:** Small local models are unpredictable when they choose their own steps: they skip tools, loop or invent arguments. So the fixed pipeline is the default, and a tool-calling agent is a separate endpoint that is measured against it.
 - **How:**
   - **Cyclic LangGraph `StateGraph`:** Gives bounded, instrumented execution (`Router -> Retrieve -> CRAG Gate -> [Web Search] -> Synthesize -> Self-RAG Faithfulness Check`), looping back only when faithfulness is low and retries remain. The faithfulness check is a word-overlap score, not a model.
+  - **Tool-Calling Agent (`POST /agent/query`):** Here the model chooses between document search, read-only SQL, classification and web search. The code keeps control of everything that must not go wrong:
+    - Tenant and roles travel next to the graph as LangGraph run-time context. They are in no prompt, tool argument or checkpoint, and a continued session checks them again.
+    - Each run has a limit on steps, time and tokens. The last step gets no tools, so the model must answer.
+    - Before a document is added or deleted, `interrupt()` pauses the graph, and a SQLite checkpointer saves it. A person approves exactly the action that was shown, even after a restart.
+    - Once the agent has read a restricted document, web search is closed for the session. A planted instruction could otherwise send the text away as a search query.
+    - An answer without a single successful tool call is replaced, because it can only come from the model's memory.
   - **CRAG Grade Is Not a Router Yet:** The gate labels retrieval as `sufficient`, `ambiguous_web_augmented` or `insufficient_web_fallback`. Web search then runs whenever it is enabled, which is the default, whatever the label. When it is disabled, no label triggers a search.
   - **4 Least-Privilege Specialist Subagents:** `retrieval_specialist`, `sql_ops_specialist` (strictly read-only `SELECT` against operational SQLite), `web_researcher`, and `compliance_auditor`. Under `SupervisorOrchestrator`, the first three gather evidence in parallel, and the auditor then checks the combined answer. SQL and web run only when needed or enabled. One span waterfall covers all of them. The tool scopes are declared in a registry; the supervisor runs fixed functions and does not check them at runtime.
   - **MCP:** `backend/mcp_server.py` holds 5 tool descriptions and their Python functions. It has no MCP SDK or transport, so no MCP client can connect yet. The caller passes its own tenant and roles.
@@ -48,7 +54,7 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **Data & Traffic:** `APIGatewayMiddleware` enforces sliding-window rate limiting (`429 Retry-After`), request correlation (`X-Request-Id`), and Blue-Green/Canary release headers (`X-Release-Track`). `SagaOrchestrator` provides reverse compensating rollbacks for `POST /saga/ingest` only; normal ingestion and GDPR erasure do not use it. `CQRSReadProjection` serves a prebuilt snapshot, so reads do not scan the write stores.
   - **Service Tokens:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) are checked by `/security/verify`, and by `/a2a` only when the caller sends one. `/security/token` issues them without authenticating the caller, so this shows the mechanism rather than real access control.
   - **Audit Log:** `TamperEvidentAuditLogger` redacts managed secrets first, then PII, from each event summary, and hash-chains events with SHA-256. The log lives in memory.
-  - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It does not delete from Milvus, so a document stored there can return after a restart. It also leaves the document's entry in the CQRS read model, and it checks no permissions.
+  - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It also removes the CQRS entry and every saved agent session that read the document. It does not delete from Milvus, so a document stored there can return after a restart. The endpoint checks no permissions, but the agent only offers deletion to two roles and asks a person first.
 
 ---
 
@@ -71,7 +77,7 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 
 | Decision | Alternative Considered | Why We Chose This | Key Assumption / Cost |
 | :--- | :--- | :--- | :--- |
-| **Explicit LangGraph `StateGraph`** | Open-ended `create_react_agent` loop | Fixed steps, a bounded number of retries, per-node observability, no reliance on a small model choosing tools | Less ad-hoc flexibility for novel multi-step tool chains outside defined edges |
+| **Explicit LangGraph `StateGraph`** | Tool-calling agent as the default | Fixed steps and a bounded number of retries. The agent was clearly better only at multi-document and live-data questions, and it used about six times as many tokens on document questions ([results](BASELINE.md#phase-2-agent-compared-with-the-pipeline)) | Fixed rules decide when to use SQL or the web, so an unusual question can miss a tool |
 | **Pre-Filtered RBAC + Local Hybrid Fallback** | Post-retrieval ACL filtering | Avoids recall starvation and keeps unauthorized chunks out of scoring; works even when Milvus is offline | Assumes documents are tagged correctly at ingestion **and** that the caller's stated tenant and roles are true, which nothing verifies yet |
 | **In-Memory Singletons (Audit, CQRS, Discovery, Flags, Cache, `jti`)** | External Redis + PostgreSQL from day 1 | Zero external infra required for local `.venv` demos, simple CI, repeatable tests | **Single-process assumption:** state is not shared across multiple horizontal replicas |
 | **Pure-Stdlib HS256 JWT + Local `SecretsProvider`** | External Vault + OIDC IdP | Self-contained token verification (`jti` replay, `<=300s` TTL) without external auth servers | Assumes symmetric secret rotation is managed via environment/Vault in production |
@@ -88,7 +94,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 
 - **Dense search does not use Milvus.** It scans every authorized vector in memory ([hybrid.py](../backend/app/retrieval/hybrid.py)).
 - **GDPR erasure is incomplete.** It skips the copy in Milvus ([erasure.py](../backend/app/data/erasure.py)).
-- **Callers choose their own tenant and roles.** The delete endpoints check no permissions.
+- **Callers choose their own tenant and roles.** The delete endpoints check no permissions. Only the agent endpoints read the roles from a signed token, and `/security/token` still signs any role for anybody.
 - **There is no running MCP server.** [mcp_server.py](../backend/mcp_server.py) has descriptions and functions only.
 - **The CRAG grade does not change the route.** See `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py).
 - **The CI workflow has not run on GitHub yet.** Its steps were only run locally.
@@ -127,17 +133,24 @@ Phase 1 replaced it with a harder evaluation on real NIST documents:
 - **First comparison:** Lowering the relevance threshold gave the model clearly more evidence, but the answers did not clearly improve, so the old threshold stays. Tell this story as it is: a good retrieval number is not yet a better product.
 - **Limits to name:** Claude wrote the questions, no person has checked the judge yet, and 65 questions only show large differences.
 
+Phase 2 compared the pipeline with an agent that chooses its own tools:
+
+- **Better at two question types:** For questions that need several documents, 7 of 15 agent answers held every key fact, and none of the pipeline's did. For live data, 8 of 8 were right instead of 1 of 8. The judge and a strict text match agree on both.
+- **Not clearly different elsewhere:** Both systems refuse equally often when they should, but they fail in different ways. The pipeline answered 3 unanswerable questions from the model's memory. The agent refused those, but answered 3 others.
+- **Cost:** About six times as many tokens on document questions, and three model calls instead of one. The pipeline stays the default.
+- **The lesson to tell:** My first measurement was unfair in both directions. The judge did not see the queries of the agent's database results, and the pipeline got credit for a table that the model had not written. I found both by reading single answers, not by looking at averages.
+
 ---
 
 ## 7. Upgrade Plan
 
-Phase 0 is done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Describe the other phases as plans, not as features.
+Phases 0 and 2 are done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Describe the other phases as plans, not as features.
 
 | Phase | Status | Goal |
 | :--- | :--- | :--- |
 | **0. Baseline** | Done | Fix the failing tests, require the real LangGraph, move to Python 3.12, and record the baseline. |
 | **1. Evals** | Judge check open | Compare two versions with one command, on 110 questions about real documents ([evaluation set](../evals/README.md)). |
-| **2. LangGraph agent** | Planned | Add an agent that chooses and calls tools. |
+| **2. LangGraph agent** | Done | An agent that chooses its tools, with limits, saved sessions and human approval, compared with the pipeline by question type ([results](BASELINE.md#phase-2-agent-compared-with-the-pipeline)). |
 | **3. MCP server** | Planned | Turn the tool descriptions into a server that MCP clients can connect to. |
 | **4. LoRA/QLoRA** | Planned | Fine-tune small models and compare them with the untuned ones ([experiment list](FINE_TUNING_TODO.md)). |
 | **5. A/B tests and monitoring** | Planned | Compare versions with A/B tests and causal analysis, and monitor the results. |

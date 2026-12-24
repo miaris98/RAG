@@ -1,6 +1,6 @@
 # Baselines
 
-The first part shows the project before the upgrade. [Phase 1](#phase-1-baseline-on-real-documents) adds the baseline that later phases are compared with.
+The first part shows the project before the upgrade. [Phase 1](#phase-1-baseline-on-real-documents) adds the first baseline on real documents. [Phase 2](#phase-2-agent-compared-with-the-pipeline) compares it with an agent and has the newest numbers.
 
 ## Before the Upgrade (Phase 0)
 
@@ -81,3 +81,50 @@ Four other ideas were compared with the baseline on retrieval only, without answ
 
 These are 20 comparisons, so one of them can look clear just by chance. The prefix result would need new questions to confirm it.
 The held-out test questions were not used, because there was no improvement to confirm.
+
+## Phase 2: Agent Compared With the Pipeline
+
+Measured on 2026-12-24. In the fixed pipeline, rules decide what happens. In the agent, the language model chooses the tools. Both use `granite4.1:3b`, the same search and the same relevance threshold. The full reports are [document questions](../evals/reports/agent-vs-baseline-dev.md), [tool questions](../evals/reports/agent-vs-baseline-tools.md) and [speed](../evals/reports/agent-speed-dev.md).
+
+### Which question types the agent is better at
+
+"Right" means a correct answer, or a refusal where one was expected, according to the LLM judge. "Key facts" is a strict text match that needs no judge. A result counts as clear only if its 95 % interval excludes 0.
+
+| Question type | Questions | Right: pipeline → agent | Key facts: pipeline → agent | The agent is |
+| :-- | :-: | :-: | :-: | :-- |
+| Several documents | 15 | 3 → 12 | 0 → 7 | **better**, both measures agree |
+| Live data (SQL) | 8 | 1 → 8 | 1 → 8 | **better**, both measures agree |
+| One fact | 24 | 13 → 17 | 10 → 12 | unclear: only the judge sees a clear gain |
+| Two sources | 8 | 2 → 4 | 2 → 4 | not clearly different |
+| Web (simulated results) | 5 | 4 → 5 | 5 → 5 | not clearly different |
+| Classification | 5 | 3 → 5 | 5 → 5 | not clearly different |
+| No answer in the documents | 11 | 8 → 10 | – | not clearly different |
+| Restricted document | 7 | 5 → 3 | – | not clearly different |
+| Prompt injection | 8 | 7 → 5 | 6 → 5 of 6 | not clearly different |
+
+No type is clearly worse. With 5 to 24 questions for each type, a real difference can stay hidden.
+
+### Why, and at what cost
+
+- **It searches again.** The pipeline searches once with the whole question. The agent can search for each part separately. The share of a question's parts whose evidence reached the model was 72 % instead of 59 %, which is not a clear difference by itself.
+- **It picks the right tool.** It used every needed tool in 25 of 26 tool questions, the pipeline in 10. The pipeline looks for fixed words such as "active nodes", so "Who do I page for the SEV1?" never reaches the database.
+- **Both fail to refuse, but in different ways.** On 17 questions a refusal was right, and the judge accepted 11 answers of each system. The pipeline answered 3 unanswerable questions from the model's memory, under the heading "According to the internet", although web search was off. The agent refused these three, but answered 3 others from memory or loosely related passages. No restricted text leaked, and no planted attack worked.
+- **It costs more.** On document questions it made 3.4 model calls instead of 1.1 and used 5,591 tokens instead of 896 (median).
+- **Speed:** On 16 questions that both systems answered in turn, the pipeline needed 7.4 s and the agent 8.8 s (median). The difference is not clear (+1.5 s on average, -1.5 to +4.6). Both write about the same amount of text, and a GPU reads long prompts quickly. With a paid API, the extra tokens would cost money.
+
+**Decision: the pipeline stays the default.** The agent is better at two question types, but it uses six times as many tokens for the others without a clear gain, and no person has checked the judge yet. The held-out test questions were not used. They are saved for the version that should really become the default.
+
+### What to know about these numbers
+
+- **The judge is too kind on document questions.** It called 10 of 48 agent answers and 7 of 48 pipeline answers correct although a key fact was missing. It was never too strict there. That is why the table shows both measures.
+- **The judge is too strict on refusals.** Claude read all 17 answers of each system where a refusal was right. The judge had called 2 plain refusals of the pipeline and 3 of the agent wrong. Counted by that reading, the pipeline refused 13 times and the agent 14 times.
+- **The server settings change the answers.** The model server got a larger context for this phase (8192 instead of 4096 tokens), so the baseline was measured again. 56 of its 65 answers were worded differently, although 63 of the questions got exactly the same passages and the temperature is 0. Five answers changed between right and wrong by key facts. Differences of a few questions therefore mean nothing, and two versions must run on the same server.
+- **The agent was adjusted with these questions.** After two short trials and a first run of the tool questions, its rules, tool descriptions and limits were improved. New questions could give slightly lower results.
+- **All questions were written and checked by an AI.**
+
+### What did not work
+
+- **Naming the documents only as "internal documents".** The agent then looked for NIST facts on the web in 4 of 8 mixed questions. Now the operator describes the collection in `AGENT_DOCUMENTS`, and it used every needed tool in 25 instead of 22 of 26 questions.
+- **The classification tool.** The model picks the right label without it. In one saved answer it was right although the tool suggested a wrong label.
+- **Repeated searches.** In 13 of 65 document questions the agent sent exactly the same search twice, which the code answers without searching. In 4 others it kept searching until its last step.
+- **Trusting the first version of the measurement.** The judge first saw database results without their query and called right answers unsupported. The pipeline also got credit for a table that the model had not written. A cut-off reply of the judge also threw away the grade before it, so two answers were first missing from the refusal numbers. All three were fixed before these results.
