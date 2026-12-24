@@ -23,7 +23,7 @@ def make_question(**changes):
     base = dict(
         id="sf-900", type="single_fact", group="example", question="How long is it valid?", expected="answer",
         reference_answer="45 minutes", key_facts=[["45 minutes", "45-minute"]],
-        evidence=[{"doc": "a", "quote": QUOTE_A}, {"doc": "b", "quote": QUOTE_B}],
+        evidence=[{"doc": "a", "quote": QUOTE_A, "part": 1}, {"doc": "b", "quote": QUOTE_B, "part": 2}],
     )
     return Question(**{**base, **changes})
 
@@ -42,6 +42,11 @@ def test_ndcg_punishes_relevant_passages_that_were_never_found():
     """The older ndcg_at_k in metrics.py gives 1.0 here, because it only looks at what was found."""
     scores = score_retrieval(make_question(), [QUOTE_A], relevant_in_corpus=2, k=5)
     assert scores["ndcg"] < 1.0
+
+
+def test_alternative_quotes_for_the_same_part_do_not_lower_the_recall():
+    evidence = [{"doc": "a", "quote": QUOTE_A, "part": 1}, {"doc": "b", "quote": QUOTE_B, "part": 1}]
+    assert score_retrieval(make_question(evidence=evidence), [QUOTE_A], 2, k=5)["evidence_recall"] == 1.0
 
 
 def test_retrieval_is_not_scored_without_evidence():

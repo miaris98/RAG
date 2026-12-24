@@ -11,7 +11,7 @@ from app.evaluation.scoring import Estimate, bootstrap_difference, bootstrap_mea
 METRICS = [
     ("Retrieval", [
         ("hit", "Evidence found in the top 5", True),
-        ("evidence_recall", "Share of all evidence quotes found", True),
+        ("evidence_recall", "Share of the question's parts with evidence", True),
         ("mrr", "Mean reciprocal rank (MRR)", True),
         ("ndcg", "nDCG", True),
         ("evidence_in_prompt", "Evidence reached the model", True),

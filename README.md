@@ -42,7 +42,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **Callers choose their own tenant and roles** in the HTTP API and in the MCP functions, and the delete endpoints check no permissions.
 - **`mcp_server.py` is not a running MCP server yet.** It has tool descriptions and functions, but no MCP SDK or transport.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
-- **CI does not test the real embedding and reranking models.** Its retrieval gate runs on simple built-in substitutes and 6 questions about a fictional company.
+- **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The key that signs service tokens has a public default.** It is only safe on your own machine. Set `ZERO_TRUST_JWT_SECRET` anywhere else. The passwords in `docker-compose.yml` are also local defaults.
 
 ---
@@ -176,6 +176,27 @@ python backend/debug.py
 
 ---
 
+## Step 4: Compare Two Versions of the System
+
+The evaluation set has 111 questions about eight real NIST publications. [evals/README.md](evals/README.md) explains the questions, the labels and the rules. Claude drafted them, and each one says whether a person has reviewed it yet.
+
+One command runs both versions, lets a local LLM judge grade the answers, and writes a report to `evals/reports/`:
+```powershell
+.\.venv312\Scripts\python.exe scripts\evaluate.py compare baseline low-threshold --split dev
+```
+It needs a running Ollama server with `granite4.1:3b`, which writes the answers, and `qwen3:4b`, which judges them. Saved runs are used again, so a second report takes seconds. Add `--retrieval-only` to skip both language models, or `--rerun` to start from scratch.
+
+A version is a small file in `evals/versions/`. To test an idea, copy `baseline.json` and change one setting.
+
+| Command | What it does |
+|---|---|
+| `evaluate.py review --split dev` | You approve or reject the drafted questions, one by one |
+| `evaluate.py label --count 50` | You grade 50 answers without seeing the judge's grades |
+| `evaluate.py agreement` | Shows how often the judge agrees with you, as Cohen's kappa |
+| `evaluate.py gate` | The fast check that CI runs. It takes about a minute and needs no models |
+
+---
+
 ## Modular Repository Structure
 
 ```text
@@ -183,7 +204,7 @@ RAG/
 ├── AGENTS.md                      # Rules for AI agents, above all for API keys (CLAUDE.md loads it)
 ├── .claude/                       # Deny rules and a check before every tool call that keep agents away from keys
 ├── .githooks/pre-commit           # gitleaks scan of every commit
-├── .github/workflows/edd.yml      # CI Eval-Driven Development (key scan + pytest + 5-mode ablation gate)
+├── .github/workflows/edd.yml      # CI Eval-Driven Development (key scan + pytest + retrieval gate on NIST documents + smoke test)
 ├── observability/
 │   ├── prometheus.yml             # Scrapes fastapi-backend:8000/metrics/prometheus every 5s
 │   └── grafana/                   # Pre-provisioned Prometheus datasource & RAG dashboard
@@ -210,7 +231,7 @@ RAG/
 │   │   ├── guardrails/            # PII & Injection Guardrails + SHA-256 Tamper-Evident Audit Trail
 │   │   ├── memory/                # Multi-turn session memory & pronoun coreference resolution
 │   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore
-│   │   ├── evaluation/            # HitRate@K, MRR@K, NDCG@K, 5-Mode Ablation & P2.1 LLM-as-a-Judge (`judge.py`)
+│   │   ├── evaluation/            # Question set, experiment runner, LLM judge, labels and reports; also the older 5-mode ablation
 │   │   └── worker/                # RabbitMQ async query & ingestion workers with thread fallback
 │   ├── mcp_server.py              # RBAC-scoped MCP server (5 tools: retrieve, ingest, GDPR erase, SQL, taxonomy)
 │   ├── main.py                    # FastAPI gateway
@@ -218,8 +239,11 @@ RAG/
 │   └── tests/                     # Automated TDD unit, integration, spec-kit, microservices, subagents, A2A, judge, CDC, PDF, SQL, GDPR & OWASP tests
 ├── frontend/
 │   └── app.py                     # 4-Tab Gradio Observability, Eval & Compliance Audit Studio
+├── evals/                         # NIST corpus, 111 questions, versions, saved runs and reports
+├── scripts/evaluate.py            # Compare versions, review questions, label answers, CI gate
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md
+│   ├── INTERVIEW_QA_BY_PHASE.md
 │   └── INDUSTRY_RAG_TODO.md
 └── docker-compose.yml
 ```

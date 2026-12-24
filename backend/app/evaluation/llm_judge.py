@@ -7,6 +7,7 @@ import time
 from typing import Any, Callable, Dict, List
 
 from app.evaluation.dataset import Question
+from app.evaluation.experiment import reference_hash
 from app.evaluation.scoring import model_text
 
 JUDGE_MODEL = "qwen3:4b"  # a different model family than the one that writes the answers
@@ -118,7 +119,7 @@ def judge_run(
                 judge.update(support=support["label"], support_reason=support["reason"])
             else:
                 judge.update(support="unsupported", support_reason="The system had no passages for this answer.")
-        record["judge"] = judge
+        record["judge"] = {**judge, "reference": reference_hash(question)}
         record["scores"].update(judged_scores(question, judge["content"], judge["support"]))
         if number % 10 == 0 or number == len(todo):
             log(f"judged {number}/{len(todo)} answers, {time.perf_counter() - started:.0f} s")

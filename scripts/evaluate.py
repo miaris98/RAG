@@ -21,6 +21,9 @@ from app.evaluation.experiment import (  # noqa: E402
     apply_environment,
     load_run,
     load_version,
+    merge_runs,
+    pipeline_hash,
+    refresh_scores,
     run_version,
     save_run,
     use_ci_substitutes,
@@ -63,9 +66,22 @@ def validate(args) -> int:
 def run(args) -> int:
     version = load_version(args.version)
     apply_environment(version)
-    use_real_models(EVALS_DIR / ".cache")
-    result = run_version(version, load_questions(args.split), load_corpus(), answers=not args.retrieval_only, log=log)
+    questions, documents = load_questions(args.split), load_corpus()
     path = run_path(args.version, args.split, args.retrieval_only)
+    saved, to_ask = None, questions
+    if path.exists() and not args.rerun:
+        saved = load_run(path)
+        if saved["version"] == version and saved["environment"]["pipeline_hash"] == pipeline_hash():
+            to_ask = refresh_scores(saved, questions, documents)
+            log(f"{len(questions) - len(to_ask)} saved results are still valid, {len(to_ask)} questions to ask")
+        else:
+            saved = None
+    if to_ask:
+        use_real_models(EVALS_DIR / ".cache")
+        result = run_version(version, to_ask, documents, answers=not args.retrieval_only, log=log)
+        result = merge_runs(saved, result, questions) if saved else result
+    else:
+        result = saved
     save_run(result, path)
     log(f"saved {path.relative_to(ROOT)} after {result['seconds']} s")
     return 0
@@ -93,11 +109,18 @@ def compare(args) -> int:
     names = (args.a, args.b)
     for name in names:
         load_version(name)
+    questions, documents = load_questions(args.split), load_corpus()
     for name in names:
         path = run_path(name, args.split, args.retrieval_only)
-        if args.rerun or not path.exists():
-            log(f"--- running {name}")
-            step("run", name, "--split", args.split, *(["--retrieval-only"] if args.retrieval_only else []))
+        options = ["--split", args.split, *(["--retrieval-only"] if args.retrieval_only else [])]
+        if path.exists() and not args.rerun:
+            # A run of older code is kept, so that code changes can be compared. Only its labels are brought up to date.
+            saved = load_run(path)
+            if not refresh_scores(saved, questions, documents):
+                save_run(saved, path)
+                continue
+        log(f"--- running {name}")
+        step("run", name, *options, *(["--rerun"] if args.rerun else []))
     if not args.retrieval_only:
         for name in names:
             if any("judge" not in record for record in load_run(run_path(name, args.split, False))["records"]):
@@ -105,9 +128,6 @@ def compare(args) -> int:
                 step("judge", name, "--split", args.split)
 
     a, b = (load_run(run_path(name, args.split, args.retrieval_only)) for name in names)
-    kept = {q.id for q in load_questions(args.split)}
-    for result in (a, b):
-        result["records"] = [record for record in result["records"] if record["id"] in kept]
     agreement = None if args.retrieval_only else measure_agreement(read_labels(LABELS_FILE), full_runs())
     text = compare_runs(a, b, agreement)
     suffix = "-retrieval" if args.retrieval_only else ""
@@ -198,6 +218,7 @@ def main() -> int:
     command.add_argument("--rerun", action="store_true", help="repeat runs that are already saved")
     command = add(run, "run one version and save the results")
     command.add_argument("version")
+    command.add_argument("--rerun", action="store_true", help="ask every question again")
     command.add_argument("--split", **split)
     command.add_argument("--retrieval-only", action="store_true")
     command = add(judge, "let the LLM judge grade the answers of a saved run")

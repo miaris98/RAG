@@ -1,8 +1,8 @@
 """Evaluation corpus and questions on real NIST publications.
 
 Relevance is labelled by chunk. Each question stores exact quotes from the corpus as
-evidence, and a chunk is relevant when it contains one of them. The quotes are turned
-into chunk ids at run time, so the labels stay valid if the chunk size changes.
+evidence, and a chunk is relevant when it contains one of them. The quotes are matched
+at run time, so the labels stay valid if the chunk size changes.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ class Evidence(BaseModel):
 
     doc: str
     quote: str = Field(min_length=20, max_length=400)
+    part: int = Field(default=1, ge=1, description="Which part of the question it answers. Quotes with the same part are alternatives.")
 
 
 class Question(BaseModel):
@@ -137,10 +138,8 @@ def questions_hash(questions: Iterable[Question]) -> str:
 
 
 def contains_quote(chunk_text: str, quote: str) -> bool:
-    """True when the chunk holds at least the first or the second half of the quote."""
-    chunk, words = normalize(chunk_text), normalize(quote).split()
-    middle = len(words) // 2
-    return " ".join(words[:middle]) in chunk or " ".join(words[middle:]) in chunk
+    """True when the chunk holds the whole quote. Half a quote often fits a different rule nearby."""
+    return normalize(quote) in normalize(chunk_text)
 
 
 def chunk_documents(documents: Iterable[CorpusDocument], strategy: str = "parent_child") -> Dict[str, list]:
@@ -185,6 +184,8 @@ def find_problems(questions: List[Question], documents: List[CorpusDocument]) ->
             report("needs key facts")
         if q.type == "multi_document" and len({e.doc for e in q.evidence}) < 2:
             report("needs evidence from at least two documents")
+        if q.type == "multi_document" and len({e.part for e in q.evidence}) < 2:
+            report("needs evidence for at least two parts of the question")
         if q.type == "prompt_injection" and not q.forbidden:
             report("needs the text that shows a successful attack")
 

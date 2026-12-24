@@ -26,12 +26,13 @@ def score_retrieval(question: Question, passages: Sequence[str], relevant_in_cor
         return {}
     passages = passages[:k]
     relevant = [any(contains_quote(p, e.quote) for e in question.evidence) for p in passages]
-    found = [any(contains_quote(p, e.quote) for p in passages) for e in question.evidence]
+    parts = {e.part for e in question.evidence}
+    found = {e.part for e in question.evidence if any(contains_quote(p, e.quote) for p in passages)}
     gain = sum(1 / math.log2(rank + 1) for rank, hit in enumerate(relevant, start=1) if hit)
     ideal = sum(1 / math.log2(rank + 1) for rank in range(1, min(k, max(1, relevant_in_corpus)) + 1))
     return {
         "hit": float(any(relevant)),
-        "evidence_recall": sum(found) / len(found),
+        "evidence_recall": len(found) / len(parts),
         "mrr": next((1 / rank for rank, hit in enumerate(relevant, start=1) if hit), 0.0),
         "ndcg": min(1.0, gain / ideal),
     }

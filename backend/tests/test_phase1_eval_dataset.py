@@ -114,8 +114,8 @@ def test_validator_accepts_a_good_question_and_finds_duplicates(corpus):
     assert len(find_problems([_question(), _question()], corpus)) == 2
 
 
-def test_a_quote_split_between_two_chunks_still_counts_as_evidence():
-    quote = "Every reset is logged in the queue, and the log is kept for 18 months."
-    assert contains_quote("… Every reset is logged in the queue, and the", quote)
-    assert contains_quote("and the log is kept for **18 months**. Next topic", quote)
-    assert not contains_quote("Every reset is logged.", quote)
+def test_a_chunk_needs_the_whole_quote_but_not_the_same_formatting():
+    quote = "Authentication SHALL be repeated following any period of inactivity lasting 30 minutes or longer"
+    assert contains_quote("… authentication **SHALL** be repeated following\nany period of inactivity lasting 30 minutes or longer.", quote)
+    # The rule for the next level starts with the same words.
+    assert not contains_quote("Authentication SHALL be repeated following any period of inactivity lasting 15 minutes", quote)

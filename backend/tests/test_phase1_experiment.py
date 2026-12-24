@@ -300,3 +300,51 @@ def test_vector_cache_returns_the_same_vectors_without_the_model(tmp_path):
     assert first == [[0.5, 1.0], [0.5, 2.0], [0.5, 1.0]]
     assert second == [[0.5, 2.0], [0.5, 1.0]]
     assert model.calls == 2
+
+
+def test_changed_labels_are_applied_to_a_saved_run_without_asking_again(clean_pipeline, monkeypatch):
+    monkeypatch.setattr(clean_pipeline, "_llm", FakeAnswerModel())
+    asked = question(901)
+    run = experiment.run_version(VERSION, [asked], DOCUMENTS, log=lambda _: None)
+    llm_judge.judge_run(run, {asked.id: asked}, fake_judge, log=lambda _: None)
+    before = json.loads(json.dumps(run["records"]))
+
+    assert experiment.refresh_scores(run, [asked], DOCUMENTS) == []
+    assert run["records"] == before, "nothing changed, so every score and grade must stay the same"
+
+    new_label = asked.model_copy(update={"evidence": [asked.evidence[0].model_copy(update={
+        "doc": "parking", "quote": "The parking garage closes at 22:00 every evening"})]})
+    assert experiment.refresh_scores(run, [new_label], DOCUMENTS) == []
+    [record] = run["records"]
+    assert record["scores"]["mrr"] != before[0]["scores"]["mrr"]
+    assert record["judge"] == before[0]["judge"], "the reference answer is the same, so the grade stays"
+    assert run["environment"]["questions_hash"] == questions_hash([new_label])
+
+    new_reference = asked.model_copy(update={"reference_answer": "Within 20 minutes, at the front desk."})
+    assert experiment.refresh_scores(run, [new_reference], DOCUMENTS) == []
+    assert "judge" not in run["records"][0] and "correct" not in run["records"][0]["scores"]
+
+
+def test_only_new_and_reworded_questions_are_asked_again(clean_pipeline):
+    same, old = question(901), question(903)
+    saved = experiment.run_version(VERSION, [same, old], DOCUMENTS, answers=False, log=lambda _: None)
+    reworded = old.model_copy(update={"question": "When do I have to report a lost badge?"})
+    questions = [question(900), same, reworded]
+    to_ask = experiment.refresh_scores(saved, questions, DOCUMENTS)
+    assert [q.id for q in to_ask] == ["sf-900", "sf-903"]
+
+    new = experiment.run_version(VERSION, to_ask, DOCUMENTS, answers=False, log=lambda _: None)
+    merged = experiment.merge_runs(saved, new, questions)
+    assert [record["id"] for record in merged["records"]] == ["sf-900", "sf-901", "sf-903"]
+    assert merged["records"][2]["asked"] == experiment.asked_hash(reworded)
+    assert experiment.refresh_scores(merged, questions, DOCUMENTS) == []
+
+    saved["environment"]["pipeline_hash"] = "older code"
+    with pytest.raises(ValueError, match="the pipeline changed"):
+        experiment.merge_runs(saved, new, questions)
+
+
+def test_rejected_questions_leave_a_saved_run(clean_pipeline):
+    run = experiment.run_version(VERSION, [question(901), RESTRICTED], DOCUMENTS, answers=False, log=lambda _: None)
+    assert experiment.refresh_scores(run, [RESTRICTED], DOCUMENTS) == []
+    assert [record["id"] for record in run["records"]] == [RESTRICTED.id]

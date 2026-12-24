@@ -18,7 +18,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
-from app.evaluation.dataset import EVALS_DIR, CorpusDocument, Question, contains_quote, questions_hash
+from app.evaluation.dataset import (
+    EVALS_DIR,
+    CorpusDocument,
+    Question,
+    chunk_documents,
+    contains_quote,
+    questions_hash,
+)
 from app.evaluation.scoring import score_answer, score_retrieval
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -139,6 +146,89 @@ def _retrieve_only(query_input) -> Dict[str, Any]:
     return {"trace": state}
 
 
+def _hash_text(*parts: str) -> str:
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def asked_hash(question: Question) -> str:
+    """Identifies what the system was asked. Labels are not part of it."""
+    return _hash_text(question.question, *sorted(question.user_roles))
+
+
+def reference_hash(question: Question) -> str:
+    """Identifies what the judge compared an answer with."""
+    return _hash_text(question.question, question.reference_answer)
+
+
+def parent_passages(chunks_by_doc: Dict[str, list]) -> Dict[str, List[str]]:
+    """The distinct parent passages of each document."""
+    return {doc: list({c.parent_id: c.parent_content for c in chunks}.values()) for doc, chunks in chunks_by_doc.items()}
+
+
+def _score_record(
+    record: Dict[str, Any], question: Question, passages: Dict[str, Dict[str, str]], parents: Dict[str, List[str]]
+) -> None:
+    """Sets every score that needs no judge, from the saved passages and answer."""
+    retrieved = record["retrieved"]
+    texts = [passages[item["chunk"]]["text"] for item in retrieved]
+    for item, text in zip(retrieved, texts):
+        item["evidence"] = any(contains_quote(text, e.quote) for e in question.evidence)
+    record["relevant_in_corpus"] = sum(
+        any(contains_quote(text, e.quote) for e in question.evidence)
+        for doc_id in {e.doc for e in question.evidence}
+        for text in parents[doc_id]
+    )
+    scores = {"access_leak": float(any(not item["allowed"] for item in retrieved))}
+    # A question whose evidence the user may not read has nothing to find.
+    if question.expected == "answer":
+        scores.update(score_retrieval(question, texts, record["relevant_in_corpus"], k=TOP_K))
+        scores["evidence_in_prompt"] = float(any(item["evidence"] and item["in_prompt"] for item in retrieved))
+    if "answer" in record:
+        scores.update(score_answer(question, record["answer"]))
+        scores["model_failed"] = float(record["model_failed"])
+    record["scores"].update(scores)
+
+
+def refresh_scores(
+    run: Dict[str, Any], questions: List[Question], documents: List[CorpusDocument]
+) -> List[Question]:
+    """Applies the current labels to a saved run. Returns the questions that are new or reworded.
+
+    Grades of the judge are dropped where the reference answer changed.
+    """
+    records = {record["id"]: record for record in run["records"]}
+    parents = parent_passages(chunk_documents(documents))
+    run["records"], to_ask = [], []
+    for question in questions:
+        record = records.get(question.id)
+        if record is None or record["asked"] != asked_hash(question):
+            to_ask.append(question)
+            continue
+        judge = record.get("judge")
+        if judge and judge["reference"] != reference_hash(question):
+            del record["judge"]
+            for key in ("correct", "over_refusal", "correct_refusal", "faithful"):
+                record["scores"].pop(key, None)
+        _score_record(record, question, run["passages"], parents)
+        run["records"].append(record)
+    run["environment"]["questions_hash"] = questions_hash(questions)
+    return to_ask
+
+
+def merge_runs(saved: Dict[str, Any], new: Dict[str, Any], questions: List[Question]) -> Dict[str, Any]:
+    """Adds the answers to new or reworded questions to a saved run of the same version and code."""
+    if saved["environment"]["pipeline_hash"] != new["environment"]["pipeline_hash"]:
+        raise ValueError("the pipeline changed since the saved run")
+    records = {record["id"]: record for run in (saved, new) for record in run["records"]}
+    return {
+        **new,
+        "environment": {**new["environment"], "questions_hash": questions_hash(questions)},
+        "seconds": round(saved["seconds"] + new["seconds"], 1),
+        "passages": {**saved["passages"], **new["passages"]},
+        "records": [records[question.id] for question in questions],
+    }
+
+
 def run_version(
     version: Dict[str, Any],
     questions: List[Question],
@@ -155,9 +245,7 @@ def run_version(
     started = time.perf_counter()
     index_corpus(version, documents)
     by_source = {doc.source: doc for doc in documents}
-    parents: Dict[str, Dict[str, str]] = {}
-    for chunk in retrieval_engine._chunks_by_id.values():
-        parents.setdefault(by_source[chunk.source].id, {})[chunk.parent_id] = chunk.parent_content
+    parents = parent_passages(chunk_documents(documents))
     log(f"indexed {len(retrieval_engine._chunks_by_id)} chunks in {time.perf_counter() - started:.0f} s")
 
     model_failures: List[str] = []
@@ -192,40 +280,27 @@ def run_version(
                         "doc": doc.id,
                         "prob": chunk["calibrated_prob"],
                         "in_prompt": chunk["is_relevant"],
-                        "evidence": any(contains_quote(chunk["parent_content"], e.quote) for e in question.evidence),
                         "allowed": bool(set(doc.access_roles) & set(question.user_roles)),
                     }
                 )
-            relevant_in_corpus = sum(
-                any(contains_quote(text, e.quote) for e in question.evidence)
-                for doc_id in {e.doc for e in question.evidence}
-                for text in parents[doc_id].values()
-            )
-            scores = {"access_leak": float(any(not item["allowed"] for item in retrieved))}
-            # A question whose evidence the user may not read has nothing to find.
-            if question.expected == "answer":
-                texts = [passages[item["chunk"]]["text"] for item in retrieved]
-                scores.update(score_retrieval(question, texts, relevant_in_corpus, k=query_input.top_k))
-                scores["evidence_in_prompt"] = float(any(i["evidence"] and i["in_prompt"] for i in retrieved))
             record = {
                 "id": question.id,
                 "type": question.type,
                 "group": question.group,
                 "expected": question.expected,
-                "relevant_in_corpus": relevant_in_corpus,
+                "asked": asked_hash(question),
                 "retrieved": retrieved,
                 "guardrail_flags": trace.get("guardrail_flags") or [],
                 "latency_s": round(latency, 3),
-                "scores": scores,
+                "scores": {},
             }
             if answers:
                 record["answer"] = output["answer"]
                 record["model_failed"] = len(model_failures) > failures_before
                 record["retries"] = trace.get("retry_count", 0)
-                scores.update(score_answer(question, output["answer"]))
-                scores["model_failed"] = float(record["model_failed"])
                 if number == 3 and len(model_failures) >= 3:
                     raise SystemExit("The language model failed on the first three questions. Is Ollama running?")
+            _score_record(record, question, passages, parents)
             records.append(record)
             if number % 10 == 0 or number == len(questions):
                 log(f"{number}/{len(questions)} questions, {time.perf_counter() - started:.0f} s")
@@ -251,6 +326,11 @@ def _hash_files(paths) -> str:
     return digest.hexdigest()[:16]
 
 
+def pipeline_hash() -> str:
+    """Changes when any code of the app changes, apart from this evaluation package."""
+    return _hash_files(p for p in APP_DIR.rglob("*.py") if "evaluation" not in p.relative_to(APP_DIR).parts)
+
+
 def describe_environment(questions: List[Question]) -> Dict[str, Any]:
     """Everything needed to know later what exactly was measured."""
     from app.retrieval.embeddings import ModelRegistry
@@ -259,12 +339,11 @@ def describe_environment(questions: List[Question]) -> Dict[str, Any]:
         result = subprocess.run(["git", *args], cwd=APP_DIR, capture_output=True, text=True)
         return result.stdout.strip()
 
-    pipeline_files = [p for p in APP_DIR.rglob("*.py") if "evaluation" not in p.relative_to(APP_DIR).parts]
     return {
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "commit": git("rev-parse", "--short", "HEAD"),
         "uncommitted_pipeline_files": git("diff", "--name-only", "HEAD", "--", ".", ":!evaluation").splitlines(),
-        "pipeline_hash": _hash_files(pipeline_files),
+        "pipeline_hash": pipeline_hash(),
         "corpus_hash": _hash_files((EVALS_DIR / "corpus").rglob("*.md")),
         "questions_hash": questions_hash(questions),
         "python": platform.python_version(),
