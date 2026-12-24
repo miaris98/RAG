@@ -171,6 +171,28 @@ class HybridRetrievalEngine:
         except OSError:
             return False
 
+    @staticmethod
+    def _create_milvus_collection(client, collection_name: str, dimension: int) -> None:
+        """Explicit schema: chunk ids are strings ("chk_<sha>"), so the primary key must be VARCHAR.
+
+        The quick-setup form of create_collection makes `id` an INT64 field, which rejects every
+        upsert and leaves the collection empty.
+        """
+        from pymilvus import DataType
+
+        schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=256)
+        schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=dimension)
+        for name in ("doc_id", "parent_id", "tenant_id"):
+            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=256)
+        for name in ("title", "source", "section", "access_roles"):
+            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=1024)
+        for name in ("content", "parent_content"):
+            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=65535)
+        index_params = client.prepare_index_params()
+        index_params.add_index(field_name="vector", index_type="AUTOINDEX", metric_type="COSINE")
+        client.create_collection(collection_name=collection_name, schema=schema, index_params=index_params)
+
     def _push_to_milvus(self, new_chunks: List[ChunkRecord]) -> None:
         if not self._is_milvus_reachable():
             self._milvus_connected = False
@@ -180,11 +202,10 @@ class HybridRetrievalEngine:
 
             client = MilvusClient(uri=f"http://{settings.milvus_host}:{settings.milvus_port}")
             if not client.has_collection(settings.milvus_collection):
-                client.create_collection(
-                    collection_name=settings.milvus_collection,
-                    dimension=len(self._dense_vectors[new_chunks[0].chunk_id]),
-                    metric_type="COSINE",
-                    auto_id=False,
+                self._create_milvus_collection(
+                    client,
+                    settings.milvus_collection,
+                    len(self._dense_vectors[new_chunks[0].chunk_id]),
                 )
             rows = [
                 {
