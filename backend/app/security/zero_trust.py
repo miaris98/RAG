@@ -50,6 +50,10 @@ class ZeroTrustTokenAuthority:
         self._lock = threading.Lock()
         self._seen_jti: Dict[str, float] = {}
 
+    def use_key(self, signing_secret: str) -> None:
+        """Replaces the key, so all earlier tokens stop working."""
+        self._secret = signing_secret.encode("utf-8")
+
     def _refuse_weak_key(self, audience: str) -> None:
         """MCP tokens are the only protection of the MCP server, so they need a real key."""
         weak = len(self._secret) < MIN_KEY_LENGTH or self._secret.decode("utf-8") in PUBLIC_SIGNING_KEYS

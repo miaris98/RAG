@@ -44,7 +44,8 @@ def call(caller: Caller, name: str, approved_text: str = "", **arguments: Any) -
 
     result = asyncio.run(connect_and_call())
     if result.is_error:
-        raise ToolError("\n".join(part.text for part in result.content if part.type == "text"))
+        message = "\n".join(part.text for part in result.content if part.type == "text")
+        raise ToolError(message.removeprefix(f"Error executing tool {name}: "))  # added by the SDK
     return result.structured_content
 
 

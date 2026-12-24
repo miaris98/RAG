@@ -6,7 +6,10 @@ The hostile cases matter most: clients that claim more roles, and documents that
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import httpx
@@ -372,6 +375,27 @@ def test_a_local_client_can_start_the_server_itself(caplog):
     assert not [r for r in caplog.records if r.name.startswith("mcp")], "something else than the protocol was written to stdout"
 
 
+def test_the_server_answers_while_it_still_loads_documents():
+    """A client gives up if the first answer takes too long. The MCP Inspector waits 15 seconds."""
+    loaded = threading.Event()
+    steps = []
+
+    async def talk():
+        server = mcp_server.build_server(READER, prepare=lambda: loaded.wait(20) and steps.append("loaded"))
+        async with Client(server) as client:
+            assert len((await client.list_tools()).tools) == 3
+            steps.append("listed")
+            arguments = {"sql": "SELECT service_name FROM service_inventory"}
+            waiting = asyncio.create_task(client.call_tool("query_live_sql_inventory", arguments))
+            await asyncio.sleep(0.2)
+            assert not waiting.done()
+            loaded.set()
+            assert not (await waiting).is_error
+
+    asyncio.run(talk())
+    assert steps == ["listed", "loaded"]
+
+
 # --- the agent as an MCP client ---
 
 
@@ -444,6 +468,17 @@ def test_the_agent_says_no_if_the_server_asks_about_something_else(documents, ag
     assert stored() == {"handbook", "vault"}
 
 
+def test_an_error_reads_the_same_over_mcp(url, monkeypatch):
+    """The SDK adds words to each error. The measurement showed that this changed an answer of the agent."""
+    problems = []
+    for address in ("", url):
+        monkeypatch.setattr(settings, "agent_mcp_url", address)
+        with pytest.raises(ValueError) as problem:
+            tools._operations().run_sql("SELECT status FROM missing_table", READER)
+        problems.append(str(problem.value))
+    assert problems[0] == problems[1] and "missing_table" in problems[0]
+
+
 def test_a_server_that_is_down_is_an_error_and_not_an_answer(documents, model, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "agent_mcp_url", "http://127.0.0.1:9/mcp")
     model(reply("", call("search_documents", query="wiki backups")), reply("They are kept for ten years."))
@@ -462,3 +497,16 @@ def test_the_token_command_needs_the_signing_key(monkeypatch, capsys):
     monkeypatch.setattr(zero_trust_auth, "_secret", DEFAULT_SIGNING_KEY.encode())
     assert mcp_token.main(["--subject", "rita"]) == 1
     assert json.dumps(capsys.readouterr().out) == '""'
+
+
+def test_the_token_command_finds_the_key_in_the_settings_file(tmp_path):
+    """The README tells people to put the key there. The API gets it from the same file."""
+    key = "made up " * 5
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(BACKEND.parent / "scripts" / "mcp_token.py", tmp_path / "scripts")
+    (tmp_path / ".env").write_text(f'ZERO_TRUST_JWT_SECRET="{key}"\n', encoding="utf-8")
+    environment = {name: value for name, value in os.environ.items() if name != "ZERO_TRUST_JWT_SECRET"}
+    command = [sys.executable, str(tmp_path / "scripts" / "mcp_token.py"), "--subject", "rita"]
+    made = subprocess.run(command, env={**environment, "PYTHONPATH": str(BACKEND)}, capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+    assert ZeroTrustTokenAuthority(key).verify_token(made.stdout.strip(), MCP_AUDIENCE)["sub"] == "rita"

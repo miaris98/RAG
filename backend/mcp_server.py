@@ -9,6 +9,7 @@ its user to confirm the exact action.
 """
 
 import argparse
+import concurrent.futures
 import contextlib
 import functools
 import os
@@ -17,6 +18,7 @@ import threading
 import time
 from typing import Annotated, Any, Callable, Dict, Iterator, List, Optional
 
+import anyio.to_thread
 import uvicorn
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -88,8 +90,17 @@ class McpTokens(TokenVerifier):
 class RagServer(MCPServer):
     """Adds two rules to the server of the SDK: hidden tools for some callers, and no unknown arguments."""
 
-    def __init__(self, stdio_caller: Optional[Caller] = None):
+    def __init__(self, stdio_caller: Optional[Caller] = None, prepare: Optional[Callable[[], Any]] = None):
         self._stdio_caller = stdio_caller
+        self._prepared: Optional[concurrent.futures.Future] = None
+
+        @contextlib.asynccontextmanager
+        async def lifespan(_):
+            """Loads documents in the background, because a client gives up if the first answer takes too long."""
+            with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                self._prepared = pool.submit(prepare) if prepare else None
+                yield
+
         over_http: Dict[str, Any] = {
             "token_verifier": McpTokens(),
             # There is no login page, so no address of one is announced. The verifier checks the audience.
@@ -98,6 +109,8 @@ class RagServer(MCPServer):
         super().__init__(
             "staff-rag",
             instructions=f"Search the internal documents and the live service inventory. {NOTICE}",
+            lifespan=lifespan,
+            log_level=None,  # otherwise the SDK changes the logging of the whole API
             **({} if stdio_caller else over_http),
         )
 
@@ -126,6 +139,8 @@ class RagServer(MCPServer):
         unknown = sorted(set(arguments) - set(tool.input_schema["properties"]))
         if unknown:
             raise ToolError(f"Unknown arguments: {', '.join(unknown)}. Your identity comes from the connection.")
+        if self._prepared:
+            await anyio.to_thread.run_sync(self._prepared.result)
         return await super().call_tool(name, arguments, context)
 
 
@@ -142,8 +157,8 @@ def _readable_errors(function: Callable) -> Callable:
     return wrapper
 
 
-def build_server(stdio_caller: Optional[Caller] = None) -> RagServer:
-    server = RagServer(stdio_caller)
+def build_server(stdio_caller: Optional[Caller] = None, prepare: Optional[Callable[[], Any]] = None) -> RagServer:
+    server = RagServer(stdio_caller, prepare)
     who = server.caller
 
     def log(name: str, summary: str, doc_ids: Optional[List[str]] = None) -> None:
@@ -287,6 +302,12 @@ def serve_in_background() -> Iterator[str]:
         thread.join(timeout=10)
 
 
+def load_sample_documents() -> None:
+    from app.ingestion.pipeline import ingestion_pipeline
+
+    ingestion_pipeline.ingest_sample_corpus()
+
+
 def stdio_caller() -> Caller:
     """Whoever writes the start configuration can read this whole process anyway, so a token would protect nothing."""
     roles = {role.strip().lower() for role in os.getenv("MCP_STDIO_ROLES", "public").split(",") if role.strip()}
@@ -303,12 +324,7 @@ def main() -> None:
     arguments = parser.parse_args()
     # The SDK sends prints to stderr while it runs. Text that waits in the buffer would still end up in the protocol.
     sys.stdout.reconfigure(line_buffering=True)
-    if arguments.sample:
-        from app.ingestion.pipeline import ingestion_pipeline
-
-        with contextlib.redirect_stdout(None):  # stdout belongs to the protocol
-            ingestion_pipeline.ingest_sample_corpus()
-    build_server(stdio_caller()).run()
+    build_server(stdio_caller(), prepare=load_sample_documents if arguments.sample else None).run()
 
 
 if __name__ == "__main__":

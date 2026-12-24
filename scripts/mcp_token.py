@@ -1,4 +1,4 @@
-"""Signs a token for an MCP client. Run it where the API runs, because it needs the same signing key.
+"""Signs a token for an MCP client. It needs the signing key of the API, from the environment or from .env.
 
     python scripts/mcp_token.py --subject rita --roles public,engineering --hours 8
 """
@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -34,4 +35,8 @@ def main(arguments: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+    zero_trust_auth.use_key(os.getenv("ZERO_TRUST_JWT_SECRET", ""))
     sys.exit(main())
