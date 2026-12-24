@@ -39,6 +39,11 @@ jobs:
           PYTHONPATH: .
         run: pytest tests/ -v
 
+      - name: Test the alert rule in the real Prometheus engine
+        run: >-
+          docker run --rm --entrypoint promtool -v "$PWD/observability:/work:ro" -w /work
+          prom/prometheus:v2.51.0 test rules alerts.test.yml
+
       - name: Run Retrieval Regression Gate on the NIST Corpus
         run: python scripts/evaluate.py gate
 

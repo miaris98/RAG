@@ -36,7 +36,7 @@ docker exec -it ollama ollama pull llama3.1
 
 ## 2. Observability & Alerting Runbook
 
-- **Grafana (`:3000`):** Pre-provisioned `Staff+ RAG Observability & Audit Dashboard` (`observability/grafana/dashboards/rag_observability.json`) with **8 panels**:
+- **Grafana (`:3000`):** Pre-provisioned `Staff+ RAG Observability & Audit Dashboard` (`observability/grafana/dashboards/rag_observability.json`) with **11 panels**:
   1. Latency Percentiles (`p50` / `p95` / `p99`)
   2. Queries, Cache Hits, Guardrails & GDPR Erasures
   3. Active Corpus Documents & Chunks
@@ -45,6 +45,13 @@ docker exec -it ollama ollama pull llama3.1
   6. User Feedback Ratings & Satisfaction Rate
   7. Shared-Prefix KV Cache Hits & Amortized Tokens
   8. P4 Bulkhead Compartment Saturation & Rejections (`milvus_vector`, `ollama_llm`, `sql_opsbot`, `web_search`)
+  9. Input Drift (PSI of the questions and of the retrieval scores)
+  10. Refusal Rate and Answers That the Judge Calls Supported
+  11. Cost: Tokens per Minute
+- **Alert `RagInputDrift`** (`observability/alerts.yml`, shown at `:9091/alerts`): the live traffic no longer looks like the first 200 questions.
+  1. `query_embedding`: users ask about other things. Read recent questions in `/traces`, and check if the documents cover them.
+  2. `retrieval_score`: the best passages fit worse. Check the last change of documents or models.
+  3. If the change is wanted, delete `backend/monitor_reference.json` and restart the API.
 - **Gradio Tab 4 (`Compliance Audit & Observability Center`):** One-click live view of the Compliance Dossier, Feedback KPIs, Airbnb Shards & Spotify Clusters, Prefix/Semantic Cache stats, P4 Resilience/Discovery/CQRS/Canary/Chaos status, Agoda SQL Inspector, Distributed Trace Span Waterfalls, SHA-256 Audit Ledger, and raw Prometheus exposition.
 
 ---
@@ -66,6 +73,11 @@ docker exec -it ollama ollama pull llama3.1
 1. Inspect active flags: `GET /ops/feature-flags?subject_key=<tenant_or_user>` (check `X-Release-Track` response header).
 2. Ramp Canary deterministically (`5% -> 25% -> 100%`) or cut over Blue-Green track (`blue` -> `green`) via `POST /ops/feature-flags` or Tab 4's **P4 Microservices Ops** accordion.
 3. Verify error rate, latency `p95`, and `rag_user_satisfaction_rate` before promoting to `100%`; instant rollback sets `active_release_track: "blue"` or `rollout_percentage: 0`.
+
+### A/B Tests
+1. Write a plan in `backend/app/experiments/plans/`, start the API with `EXPERIMENT=<name>`, and run `aa-check` first.
+2. Do not change the plan or the rollout percentage while the test runs. The API refuses a changed plan, and a changed percentage can make the report invalid.
+3. To stop a test at once, set the flag `experiment:<name>` to `enabled: false` with `POST /ops/feature-flags`. Everybody then gets the normal version. Remove `EXPERIMENT` too, because flags are lost at a restart.
 
 ### Gated Chaos Engineering Game-Day Procedure
 1. Chaos is **OFF by default**. Enable strictly during game-day or automated tests via `POST /ops/chaos` (e.g., `target="ollama", mode="failure", failure_rate=1.0`).

@@ -22,5 +22,6 @@ evals/runs/**/*.retrieval.json
 # Saved sessions of the tool-calling agent: they hold questions and passages
 agent_sessions.sqlite*
 
-# A/B tests
+# A/B tests and the reference for drift
 experiments.sqlite*
+monitor_reference.json*

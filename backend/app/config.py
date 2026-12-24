@@ -74,6 +74,12 @@ class RAGSettings:
     experiment: str = field(default_factory=lambda: os.getenv("EXPERIMENT", ""))
     experiments_db: str = field(default_factory=lambda: os.getenv("EXPERIMENTS_DB", "experiments.sqlite"))
 
+    # Monitoring. A judge rate above 0 sends that share of the answers to the judge model on the Ollama server.
+    judge_sample_rate: float = field(default_factory=lambda: float(os.getenv("JUDGE_SAMPLE_RATE", "0")))
+    monitor_reference_file: str = field(
+        default_factory=lambda: os.getenv("MONITOR_REFERENCE_FILE", "monitor_reference.json")
+    )
+
     # Guardrails & SOTA GLiNER-PII Settings
     enable_gliner_pii: bool = field(
         default_factory=lambda: os.getenv("ENABLE_GLINER_PII", "true").lower() == "true"

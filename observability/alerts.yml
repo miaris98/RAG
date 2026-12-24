@@ -1,0 +1,15 @@
+# The one alert of this project. `alerts.test.yml` checks it with `promtool test rules`.
+groups:
+  - name: rag-quality
+    rules:
+      - alert: RagInputDrift
+        expr: max by (signal) (rag_drift_psi) > 0.25
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The live traffic no longer looks like the reference ({{ $labels.signal }})"
+          description: >-
+            PSI is {{ $value | printf "%.2f" }}. For query_embedding, users ask about other things than before: check if
+            the documents cover them. For retrieval_score, the best passages fit worse: check the last change of
+            documents or models. If the change is wanted, delete the reference file to learn a new normal.

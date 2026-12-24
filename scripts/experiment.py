@@ -5,6 +5,7 @@
     python scripts/experiment.py report low-threshold                 # the state or the result of a test
     python scripts/experiment.py simulate                             # writes the two reports about the statistics
     python scripts/experiment.py paired                               # compares the saved evaluation runs in pairs
+    python scripts/experiment.py drift                                # how much drift does the monitor notice?
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ def main(arguments: Optional[List[str]] = None) -> int:
     show.add_argument("--db", default=str(ROOT / "backend" / "experiments.sqlite"), help="the file of the running API")
     commands.add_parser("simulate", help="check the statistics with simulated traffic")
     commands.add_parser("paired", help="compare the saved evaluation runs on the same questions")
+    commands.add_parser("drift", help="simulate drift with the real embedding model")
     options = parser.parse_args(arguments)
 
     try:
@@ -57,6 +59,8 @@ def main(arguments: Optional[List[str]] = None) -> int:
         elif options.command == "simulate":
             save("ab-test-check", simulation.ab_report())
             save("causal-simulation", simulation.causal_report())
+        elif options.command == "drift":
+            save("drift-simulation", simulation.drift_report())
         else:
             save("paired-vs-unpaired", paired.paired_report())
     except ValueError as error:

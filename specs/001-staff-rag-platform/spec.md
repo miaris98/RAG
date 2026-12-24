@@ -43,7 +43,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 
 ### Journey D — Quantitative Evaluation, Judge Audit & Observability
 1. Engineers run `POST /evaluate` (or Tab 3) to execute the 5-mode IR ablation benchmark (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) plus `RAGJudgeEvaluator` (Faithfulness, Relevance, Dropbox filename/citation hallucination check, and 4 examples written in code).
-2. Operators monitor Tab 4, `/traces` (Langfuse-compatible hierarchical span waterfalls), `/metrics/prometheus`, and Grafana's 8-panel dashboard (`:3000`).
+2. Operators monitor Tab 4, `/traces` (Langfuse-compatible hierarchical span waterfalls), `/metrics/prometheus`, and Grafana's 11-panel dashboard (`:3000`).
 
 ### Journey E — Microservices Resilience, Zero Trust & Progressive Delivery
 1. Internal services register heartbeats (`/discovery/register`), pass through `APIGatewayMiddleware` (`429 Retry-After`, `X-Request-Id`, `X-Release-Track`, security headers), and authenticate peer calls via short-lived HS256 JWTs (`POST /security/token`, `X-Service-Token` with `jti` replay protection).
@@ -74,12 +74,13 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-016` | Security | Zero Trust short-lived HS256 JWTs (`exp <= 300s`, `jti` replay cache) + Least-Privilege Secrets & auto-redaction | `test_todo_p4_4_zero_trust_and_secrets.py`, `test_todo_p4_6_runtime_wiring_and_ops_ui.py` |
 | `FR-017` | Compliance | Tamper-evident SHA-256 hash-chained audit ledger, Compliance Dossier & GDPR Article 17 surgical erasure | `test_principal_rag_and_compliance.py`, `test_observability_and_audit_page.py` |
 | `FR-018` | Evaluation | 5-mode IR Ablation (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) + rule-based judge with an optional LLM | `test_rag_pipeline.py`, `test_todo_llm_judge_and_calibration.py` |
-| `FR-019` | Observability | Langfuse-compatible hierarchical span waterfalls, Zendesk feedback loop, Prometheus & 8-panel Grafana dashboard | `test_observability_and_audit_page.py`, `test_release_polish_and_docker_stack.py` |
+| `FR-019` | Observability | Langfuse-compatible hierarchical span waterfalls, Zendesk feedback loop, Prometheus & 11-panel Grafana dashboard | `test_observability_and_audit_page.py`, `test_release_polish_and_docker_stack.py` |
 | `FR-020` | Resilience | Exponential backoff + jitter retries, per-dependency Bulkheads, Circuit Breakers & L0–L3 Degradation Matrix | `test_todo_p4_1_resilience_patterns.py`, `test_todo_p4_6_runtime_wiring_and_ops_ui.py` |
 | `FR-021` | Traffic | Dynamic Service Discovery (TTL heartbeats/eviction), API Gateway Rate Limiter (`429`) & Istio STRICT mTLS mesh | `test_todo_p4_2_discovery_gateway_mesh.py` |
 | `FR-022` | Data | Database-per-Service ownership boundaries, Ingestion/GDPR Sagas with compensating rollbacks & CQRS read model | `test_todo_p4_3_saga_and_cqrs.py` |
 | `FR-023` | Delivery | Immutable K8s & Terraform IaC manifests, Canary `%` Feature Flags, Blue-Green `X-Release-Track` & Gated Chaos | `test_todo_p4_5_iac_progressive_delivery_chaos.py` |
 | `FR-027` | Delivery | A/B tests with a written plan, one fixed variant for each user, separate cache entries, a sample ratio check and a hidden effect until the planned size | `test_phase5_experiments.py`, `test_phase5_simulation.py` |
+| `FR-028` | Observability | Drift of the questions and retrieval scores against a saved reference, refusal rate, tokens, a judged sample of the answers, and one alert that fires on injected drift | `test_phase5_monitoring.py`, `observability/alerts.test.yml` |
 | `FR-024` | Frontend | 4-Tab Gradio Observability, Eval, Compliance & P4 Microservices Ops Studio | `test_todo_p4_6_runtime_wiring_and_ops_ui.py` + live Playwright Chrome checks |
 | `FR-025` | Docs / CI | EDD GitHub Actions gate, live Docker stack smoke runner & zero-drift Spec-Kit integrity tests | `test_release_polish_and_docker_stack.py`, `test_docs_spec_kit_completeness.py` |
 

@@ -45,7 +45,7 @@ flowchart TB
     subgraph Governance["Observability, Evaluation & Compliance"]
         AUD["SHA-256 Audit Ledger\n(PII + Secret Auto-Redaction)"]
         TR["Langfuse-Compatible TraceCollector\n(Hierarchical Span Waterfalls)"]
-        PROM["Prometheus (:9091) -> Grafana (:3000, 8 Panels)"]
+        PROM["Prometheus (:9091) -> Grafana (:3000, 11 Panels), 1 Alert"]
         EVAL["5-Mode IR Ablation & LLM-as-a-Judge"]
     end
 
@@ -93,7 +93,7 @@ stateDiagram-v2
 | `backend/app/guardrails/` | `security.py`, `audit.py` | OWASP LLM01/LLM02 PII & prompt-injection sanitizer plus `TamperEvidentAuditLogger` (SHA-256 hash chain with automatic PII and managed-secret redaction). |
 | `backend/app/ingestion/` | `chunking.py`, `pdf_parser.py`, `pipeline.py` | Structure-aware Parent-Child chunking (tables, fenced code, Python AST + polyglot symbols, Anthropic contextual prefix, optional Ollama contextualizer), NVIDIA layout/table PDF parser, SHA-256 deduplication, and CDC upsert/delete orchestration. |
 | `backend/app/memory/` | `conversation.py` | Session-scoped multi-turn conversational history and deterministic pronoun coreference resolution (`it`, `that`, `they` -> prior subject). |
-| `backend/app/observability/` | `metrics.py`, `tracing.py`, `feedback.py` | Rolling `p50`/`p95`/`p99` latency & Prometheus exposition (including feedback, prefix cache & bulkhead gauges), `CircuitBreaker`, Langfuse-compatible `TraceCollector` with hierarchical ASCII span waterfalls, and Zendesk-style `FeedbackStore`. |
+| `backend/app/observability/` | `metrics.py`, `tracing.py`, `feedback.py`, `quality.py` | `quality.py` watches drift of the questions and of the retrieval scores, refusals, tokens and a judged sample of the answers. Rolling `p50`/`p95`/`p99` latency & Prometheus exposition (including feedback, prefix cache & bulkhead gauges), `CircuitBreaker`, Langfuse-compatible `TraceCollector` with hierarchical ASCII span waterfalls, and Zendesk-style `FeedbackStore`. |
 | `backend/app/resilience/` | `patterns.py`, `progressive_delivery.py`, `chaos.py` | `retry_with_backoff` (exponential backoff + jitter), `BulkheadPool` / `BulkheadRegistry`, `evaluate_degradation_level` (`L0–L3`), `FeatureFlagManager` (deterministic Canary `%` & Blue-Green track), and gated `ChaosController`. |
 | `backend/app/retrieval/` | `embeddings.py`, `entity_graph.py`, `hybrid.py`, `labeled_queries.py`, `postprocessor.py`, `prefix_cache.py`, `reranker.py`, `semantic_cache.py`, `semantic_ids.py` | Thread-safe `ModelRegistry`, 1-hop Entity Knowledge Graph, Tri-Modal `HybridRetrievalEngine` (Pre-Filtered RBAC, Airbnb tenant shards, Spotify 4-level Semantic IDs, Perplexity Late Chunking, RRF `k=60`, freshness/version boost), calibrated Cross-Encoder, MMR + Lost-in-the-Middle postprocessor, Semantic/Labeled/Shared-Prefix caches. |
 | `backend/app/security/` | `zero_trust.py` | Pure-stdlib HS256 `ZeroTrustTokenAuthority` (`ttl_sec <= 300s`, or 12 hours for MCP clients, `iss`/`aud`/`exp` validation, `jti` replay cache) and least-privilege `SecretsProvider` with per-service allow-lists and `redact_secrets()`. |
@@ -112,8 +112,8 @@ stateDiagram-v2
 | `deploy/mesh/` | Istio `STRICT` mTLS `PeerAuthentication` and `DestinationRule` retry/outlier-detection traffic manifests. |
 | `deploy/k8s/` | Immutable Kubernetes `Deployment` (`readOnlyRootFilesystem`, `runAsNonRoot`, digest-pinned), `Service`, `HPA`, `PDB`, and zero-trust `NetworkPolicy`. |
 | `deploy/terraform/` | Immutable Terraform IaC skeleton managing cluster namespace, release-track ConfigMap, and digest pinning. |
-| `observability/` | Prometheus scrape config (`prometheus.yml`) and pre-provisioned Grafana datasource & 8-panel dashboard (`rag_observability.json`). |
+| `observability/` | Prometheus scrape config (`prometheus.yml`), one alert rule for drift (`alerts.yml`) with its Prometheus test (`alerts.test.yml`), and pre-provisioned Grafana datasource & 11-panel dashboard (`rag_observability.json`). |
 | `scripts/docker_stack_smoke_test.py` | Full-stack live integration smoke test verifying all 7 Docker Compose service endpoints end-to-end. |
-| `.github/workflows/edd.yml` | GitHub Actions Eval-Driven Development gate running a key scan, syntax checks, the full pytest suite, the retrieval gate on NIST documents, and the 5-mode smoke test. |
+| `.github/workflows/edd.yml` | GitHub Actions Eval-Driven Development gate running a key scan, syntax checks, the full pytest suite, the test of the alert rule in Prometheus, the retrieval gate on NIST documents, and the 5-mode smoke test. |
 | `scripts/experiment.py` | Command line for A/B tests: the needed number of users, the plans, the report, the simulations and the paired comparison of saved runs. |
 | `evals/` and `scripts/evaluate.py` | Evaluation set, versions, saved runs and reports, and the command that compares two versions. |

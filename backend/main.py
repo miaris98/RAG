@@ -50,6 +50,7 @@ from app.models import (
     StructuredQueryResponse,
     UserFeedbackRequest,
 )
+from app.observability import quality
 from app.observability.feedback import feedback_store
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
@@ -78,10 +79,14 @@ from mcp_server import McpEndpoint
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Starts the RabbitMQ background worker thread on FastAPI startup."""
+    """Starts the RabbitMQ worker, the MCP server and the quality monitor."""
     start_background_worker()
-    async with mcp_endpoint.running():
-        yield
+    quality.quality_monitor.enabled = True
+    try:
+        async with mcp_endpoint.running():
+            yield
+    finally:
+        quality.quality_monitor.enabled = False
 
 
 mcp_endpoint = McpEndpoint()

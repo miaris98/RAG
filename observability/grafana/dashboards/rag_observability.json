@@ -109,6 +109,43 @@
         { "expr": "rag_bulkhead_saturation_ratio", "legendFormat": "Saturation ({{pool}})", "refId": "A" },
         { "expr": "rag_bulkhead_rejected_total", "legendFormat": "Rejected ({{pool}})", "refId": "B" }
       ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "Compares the last 200 questions with the reference. Empty until 400 questions have come.",
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "thresholdsStyle": { "mode": "line" } }, "min": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 0.25 }] } }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "id": 9,
+      "title": "Input Drift (PSI, alert above 0.25 for 5 minutes)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rag_drift_psi", "legendFormat": "{{signal}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "The judge only runs if JUDGE_SAMPLE_RATE is above 0.",
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "id": 10,
+      "title": "Refusal Rate and Answers That the Judge Calls Supported",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rag_refusal_rate", "legendFormat": "refused (last 200)", "refId": "A" },
+        { "expr": "rag_judge_answers_total{label=\"supported\"} / ignoring(label) sum without(label) (rag_judge_answers_total)", "legendFormat": "supported (judged sample)", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "A local model has no price, so tokens stand for the cost.",
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 36 },
+      "id": 11,
+      "title": "Cost: Tokens per Minute",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "60 * rate(rag_llm_tokens_total[5m])", "legendFormat": "{{kind}}", "refId": "A" }
+      ]
     }
   ],
   "refresh": "5s",

@@ -21,6 +21,7 @@ from app.experiments.assignment import Visit, enter, record
 from app.guardrails.audit import audit_logger
 from app.memory.conversation import conversation_memory
 from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
+from app.observability import quality
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
 from app.retrieval.labeled_queries import labeled_query_store
@@ -151,6 +152,7 @@ def _record_observability_and_audit(
     trace_id = trace_collector.record_trace(query_input, output)
     trace["trace_id"] = trace_id
     record(visit, output)
+    quality.quality_monitor.observe(query_input.text, output)
     audit_logger.log_event(
         event_type="rag_query",
         actor_tenant=query_input.tenant_id,

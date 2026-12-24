@@ -104,6 +104,7 @@ services:
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
       - ZERO_TRUST_JWT_SECRET=${ZERO_TRUST_JWT_SECRET:-}
       - EXPERIMENT=${EXPERIMENT:-}
+      - JUDGE_SAMPLE_RATE=${JUDGE_SAMPLE_RATE:-0}
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/resilience', timeout=5)"]
@@ -161,6 +162,7 @@ services:
       - "9091:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
     depends_on:
       - fastapi-backend
     networks:

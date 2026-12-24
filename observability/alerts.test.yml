@@ -1,0 +1,42 @@
+# Runs the real rule in the real Prometheus engine, with made-up values:
+#   docker run --rm --entrypoint promtool -v ./observability:/work -w /work prom/prometheus:v2.51.0 test rules alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: normal traffic, then drift
+    interval: 1m
+    input_series:
+      - series: rag_drift_psi{signal="query_embedding"}
+        values: "0.04x10 0.8x20"
+      - series: rag_drift_psi{signal="retrieval_score"}
+        values: "0.04x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagInputDrift
+        exp_alerts: []
+      - eval_time: 14m # above the limit, but not for 5 minutes yet
+        alertname: RagInputDrift
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: RagInputDrift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              signal: query_embedding
+            exp_annotations:
+              summary: "The live traffic no longer looks like the reference (query_embedding)"
+              description: >-
+                PSI is 0.80. For query_embedding, users ask about other things than before: check if
+                the documents cover them. For retrieval_score, the best passages fit worse: check the last change of
+                documents or models. If the change is wanted, delete the reference file to learn a new normal.
+
+  - name: no data is no alarm
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RagInputDrift
+        exp_alerts: []

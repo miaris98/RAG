@@ -178,6 +178,7 @@ class MetricsCollector:
                 f'rag_circuit_breaker_open{{service="ollama_llm"}} {llm_open}',
                 f'rag_circuit_breaker_open{{service="duckduckgo_web"}} {web_open}',
             ]
+        from app.observability import quality
         from app.observability.feedback import feedback_store
         from app.resilience.patterns import bulkhead_registry
         from app.retrieval.prefix_cache import prefix_cache
@@ -214,6 +215,7 @@ class MetricsCollector:
         )
         for bh_name, bh_stat in bh.items():
             lines.append(f'rag_bulkhead_rejected_total{{pool="{bh_name}"}} {bh_stat["total_rejected"]}')
+        lines.extend(quality.quality_monitor.prometheus_lines())
         return "\n".join(lines) + "\n"
 
 

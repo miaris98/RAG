@@ -13,6 +13,7 @@ from typing import Dict, List
 import numpy as np
 
 from app.experiments.statistics import NORMAL, compare, sample_ratio_p_value, users_needed
+from app.observability.quality import ALARM, WINDOW, population_stability
 from app.resilience.progressive_delivery import FeatureFlagManager
 
 TRUE_EFFECT = 0.10  # the agent gives 10 more right answers in 100, for every kind of question
@@ -220,3 +221,71 @@ def causal_report(runs: int = 500, questions: int = 4000) -> str:
             "",
         ]
     )
+
+
+# --- drift ---
+
+OTHER_TOPICS = (
+    "How do I bake sourdough bread at home?",
+    "What is the best pizza in Naples?",
+    "Which exercises help against back pain?",
+    "How long do I boil an egg?",
+    "Who won the world cup in 2014?",
+    "What is a good book for a rainy day?",
+    "How can I learn to play the guitar?",
+    "Where can I hike near Athens?",
+    "How do I remove a wine stain?",
+    "What should I feed a kitten?",
+    "Which plants survive in a dark room?",
+    "How do I change a bicycle tyre?",
+)
+
+
+def check_drift(usual: np.ndarray, new: np.ndarray, share: float, window: int = WINDOW, repeats: int = 200) -> float:
+    """How often the monitor would raise an alarm if this share of the questions came from `new`."""
+    usual, new = (vectors / np.linalg.norm(vectors, axis=1, keepdims=True) for vectors in (usual, new))
+    rng, alarms = np.random.default_rng(0), 0
+    for _ in range(repeats):
+        reference = usual[rng.integers(0, len(usual), window)]
+        centre = reference.mean(axis=0)
+        centre /= np.linalg.norm(centre)
+        changed = rng.random(window) < share
+        current = np.where(
+            changed[:, None], new[rng.integers(0, len(new), window)], usual[rng.integers(0, len(usual), window)]
+        )
+        alarms += population_stability((1 - reference @ centre).tolist(), (1 - current @ centre).tolist()) > ALARM
+    return alarms / repeats
+
+
+def drift_report() -> str:
+    from app.evaluation.dataset import load_questions
+    from app.retrieval.embeddings import ModelRegistry
+
+    model = ModelRegistry.get_embeddings()
+    if "Fallback" in ModelRegistry.status()["embeddings_backend"]:
+        raise ValueError("The real embedding model did not load, so the result would be misleading.")
+    usual = [q.question for q in load_questions("dev")]
+    live = [q.question for q in load_questions("tools")]
+    vectors, near, far = (np.array(model.embed_documents(list(texts))) for texts in (usual, live, OTHER_TOPICS))
+    lines = [
+        "# How much drift does the monitor notice?",
+        "",
+        "**The traffic is simulated:** questions are drawn at random from small lists, 200 times for each value. The "
+        f"vectors come from the real embedding model. An alarm means PSI above {ALARM} for `query_embedding`.",
+        "",
+        f"| Share of new questions in a window of {WINDOW} | About live service data | About cooking, sport and travel |",
+        "|---:|---:|---:|",
+    ]
+    for share in (0.1, 0.25, 0.5):
+        lines.append(f"| {share:.0%} | {check_drift(vectors, near, share):.0%} | {check_drift(vectors, far, share):.0%} |")
+    lines += [
+        "",
+        "| Window size | False alarms, nothing changed |",
+        "|---:|---:|",
+        *(f"| {size} | {check_drift(vectors, vectors, 0, size):.0%} |" for size in (50, 100, WINDOW)),
+        "",
+        "The monitor is quiet if nothing changes, and it notices a large change. It misses a small one. Real traffic "
+        "changes with the time of day and the season, so expect more false alarms than here.",
+        "",
+    ]
+    return "\n".join(lines)
