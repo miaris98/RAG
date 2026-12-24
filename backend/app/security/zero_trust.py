@@ -15,6 +15,13 @@ from typing import Any, Dict, List, Optional, Set
 
 
 MAX_SHORT_LIVED_TTL_SEC = 300.0
+# MCP clients keep one token in their configuration and send it with every request.
+MCP_AUDIENCE = "rag-mcp"
+MAX_TTL_SEC = {MCP_AUDIENCE: 12 * 3600.0}
+DEFAULT_SIGNING_KEY = "local-dev-zero-trust-signing-key"
+# Everybody can read these in this repository, so everybody could sign a token with them.
+PUBLIC_SIGNING_KEYS = {DEFAULT_SIGNING_KEY, "staff-rag-local-zero-trust-secret"}
+MIN_KEY_LENGTH = 32
 JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b")
 SECRET_PATTERN_RE = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,})\b"
@@ -38,10 +45,18 @@ class ZeroTrustTokenAuthority:
     """Issues and verifies short-lived HS256 service-to-service JWTs with jti replay protection."""
 
     def __init__(self, signing_secret: Optional[str] = None, issuer: str = "staff-rag-zero-trust"):
-        self._secret = (signing_secret or os.getenv("ZERO_TRUST_JWT_SECRET") or "local-dev-zero-trust-signing-key").encode("utf-8")
+        self._secret = (signing_secret or os.getenv("ZERO_TRUST_JWT_SECRET") or DEFAULT_SIGNING_KEY).encode("utf-8")
         self.issuer = issuer
         self._lock = threading.Lock()
         self._seen_jti: Dict[str, float] = {}
+
+    def _refuse_weak_key(self, audience: str) -> None:
+        """MCP tokens are the only protection of the MCP server, so they need a real key."""
+        weak = len(self._secret) < MIN_KEY_LENGTH or self._secret.decode("utf-8") in PUBLIC_SIGNING_KEYS
+        if audience == MCP_AUDIENCE and weak:
+            raise ZeroTrustError(
+                f"Set ZERO_TRUST_JWT_SECRET to a random text of at least {MIN_KEY_LENGTH} characters to use MCP over HTTP."
+            )
 
     def _prune_jti_unlocked(self, now: float) -> None:
         expired = [jti for jti, exp_ts in self._seen_jti.items() if exp_ts < now]
@@ -54,15 +69,19 @@ class ZeroTrustTokenAuthority:
         audience: str = "rag-gateway-api",
         roles: Optional[List[str]] = None,
         ttl_sec: float = 120.0,
+        tenant_id: str = "default",
     ) -> str:
-        if ttl_sec <= 0 or ttl_sec > MAX_SHORT_LIVED_TTL_SEC:
-            raise ValueError(f"Zero Trust service JWT ttl_sec must be in (0, {MAX_SHORT_LIVED_TTL_SEC}].")
+        longest = MAX_TTL_SEC.get(audience.strip(), MAX_SHORT_LIVED_TTL_SEC)
+        if ttl_sec <= 0 or ttl_sec > longest:
+            raise ValueError(f"Zero Trust service JWT ttl_sec must be in (0, {longest}].")
+        self._refuse_weak_key(audience.strip())
         now = time.time()
         header = {"alg": "HS256", "typ": "JWT"}
         payload = {
             "iss": self.issuer,
             "sub": subject.strip(),
             "aud": audience.strip(),
+            "tenant": tenant_id.strip(),
             "roles": sorted({r.strip().lower() for r in (roles or ["public"]) if r and r.strip()}),
             "iat": round(now, 3),
             "exp": round(now + float(ttl_sec), 3),
@@ -80,6 +99,7 @@ class ZeroTrustTokenAuthority:
         expected_audience: str = "rag-gateway-api",
         prevent_replay: bool = True,
     ) -> Dict[str, Any]:
+        self._refuse_weak_key(expected_audience)
         if not token or token.count(".") != 2:
             raise ZeroTrustError("Malformed JWT token.")
         h_b64, p_b64, s_b64 = token.split(".")
@@ -102,8 +122,9 @@ class ZeroTrustTokenAuthority:
         iat = float(claims.get("iat") or 0.0)
         if now > exp:
             raise ZeroTrustError("Service JWT has expired.")
-        if (exp - iat) > MAX_SHORT_LIVED_TTL_SEC + 1.0:
-            raise ZeroTrustError("Service JWT TTL exceeds short-lived Zero Trust policy (300s).")
+        longest = MAX_TTL_SEC.get(expected_audience, MAX_SHORT_LIVED_TTL_SEC)
+        if (exp - iat) > longest + 1.0:
+            raise ZeroTrustError(f"Service JWT TTL exceeds short-lived Zero Trust policy ({longest:.0f}s).")
 
         jti = str(claims.get("jti") or "")
         if prevent_replay and jti:
