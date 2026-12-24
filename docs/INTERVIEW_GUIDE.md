@@ -1,12 +1,16 @@
 # Staff+ RAG & Resilient Microservices Interview Guide
 
-This guide is designed for **Senior / Staff / Principal Applied AI & Systems Design interviews**. Rather than focusing on mathematical formulas, it explains **why** the platform is designed the way it is, **how** the pieces fit together, the **engineering principles** enforced, the **tradeoffs and assumptions** made, and the **known gaps** to address for multi-replica cloud scale.
+This guide is designed for **Senior / Staff / Principal Applied AI & Systems Design interviews**. Rather than focusing on mathematical formulas, it explains **why** the platform is designed the way it is, **how** the pieces fit together, the **engineering principles** enforced, the **tradeoffs and assumptions** made, and the **known gaps**, both in the current code and for multi-replica cloud scale.
+
+Practice questions with spoken answers are in [INTERVIEW_QA_BY_PHASE.md](INTERVIEW_QA_BY_PHASE.md).
 
 ---
 
 ## 1. 90-Second Architecture Pitch
 
-> *"I built a modular, 100% local-capable **Production RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (Dense + BM25 + 1-hop Entity Knowledge Graph) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG + Self-RAG) alongside **4 least-privilege Specialist Subagents**, **MCP**, and **Google A2A**. Finally, it is hardened with **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering."*
+> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, with **MCP** tool definitions ready for a real server. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
+
+Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-beyond-local-showcase). The main ones are that dense search does not query Milvus, callers state their own roles, and there is no running MCP server.
 
 ---
 
@@ -21,39 +25,44 @@ This guide is designed for **Senior / Staff / Principal Applied AI & Systems Des
   - **PDF & Late Chunking:** NVIDIA-style layout/table PDF parsing (`POST /ingest/pdf`) and Perplexity-style late chunking boundary blending.
 
 ### B. Pre-Filtered RBAC & Tri-Modal Hybrid Retrieval (`backend/app/retrieval/`)
-- **Why:** Post-retrieval RBAC filtering leaks existence/timing or causes **recall starvation** (returning 0 results when top-$K$ matches belong to another tenant). Dense-only embeddings miss exact identifiers (`ERR_LEDGER_9042`, `PD-EMEA-8821`), and uncalibrated top-$K$ similarity forces hallucinations when no relevant doc exists.
+- **Why:** Post-retrieval RBAC filtering leaks existence/timing or causes **recall starvation** (returning 0 results when top-$K$ matches belong to another tenant). Dense-only embeddings can rank exact identifiers too low (`ERR_LEDGER_9042`, `PD-EMEA-8821`), and uncalibrated top-$K$ similarity can feed irrelevant text to the model when no relevant doc exists.
 - **How:**
-  - **Pre-Filtering First:** `tenant_id`, `access_roles`, Airbnb tenant shard routing, and Spotify 4-level Semantic IDs filter candidates **before** any vector, BM25, or graph scoring.
-  - **Tri-Modal Fusion:** Dense (Milvus/local) + Sparse (`BM25Okapi`) + 1-hop Entity Knowledge Graph are fused via rank-based RRF, boosted by freshness time-decay and version precedence, then calibrated by a Cross-Encoder and pruned below `RELEVANCE_THRESHOLD=0.25`.
+  - **Pre-Filtering First:** `tenant_id`, `access_roles`, Airbnb tenant shard routing, and Spotify 4-level Semantic IDs filter candidates **before** any vector, BM25, or graph scoring. The filter trusts the `tenant_id` and `user_roles` in the request. Nothing authenticates the caller yet.
+  - **Tri-Modal Fusion:** Dense (cosine scan over in-memory vectors) + Sparse (`BM25Okapi`) + 1-hop Entity Knowledge Graph are fused via rank-based RRF, boosted by freshness time-decay and version precedence, then calibrated by a Cross-Encoder and pruned below `RELEVANCE_THRESHOLD=0.25`.
+  - **Milvus Today:** Ingestion tries to write a copy of each chunk to Milvus. The first search loads up to 100 stored chunks if the in-memory index is empty. No query runs a vector search in Milvus.
   - **Post-Processing:** MMR removes near-duplicate chunks, and Lost-in-the-Middle reordering places highest-confidence evidence at the start and end of the prompt.
 
 ### C. Explicit Cyclic Orchestration, Subagents & Protocols (`backend/app/agent/`, `backend/app/a2a/`, `backend/mcp_server.py`)
-- **Why:** Open-ended ReAct loops are unpredictable with smaller local models—skipping tools, looping, or hallucinating arguments. Meanwhile, enterprise agents need least-privilege isolation and standard interoperability.
+- **Why:** Open-ended ReAct loops are unpredictable with smaller local models—skipping tools, looping, or hallucinating arguments. Multi-agent systems also need least-privilege isolation and standard interoperability.
 - **How:**
-  - **Cyclic LangGraph `StateGraph`:** Guarantees bounded, instrumented execution (`Router -> Retrieve -> CRAG Gate -> [Web Search] -> Synthesize -> Self-RAG Faithfulness Check`), looping back only when faithfulness is low and retries remain.
-  - **4 Least-Privilege Specialist Subagents:** `retrieval_specialist`, `sql_ops_specialist` (strictly read-only `SELECT` against operational SQLite), `compliance_auditor`, and `web_researcher` run in parallel under `SupervisorOrchestrator` with a unified span waterfall.
-  - **MCP & Google A2A:** Exposes 5 RBAC-scoped MCP tools and a Google A2A server (`/.well-known/agent.json`, `POST /a2a`) with **Anti-Confused-Deputy** role ceilings (`PEER_AGENT_ROLE_CEILINGS`) so peer agents cannot escalate privileges.
+  - **Cyclic LangGraph `StateGraph`:** Gives bounded, instrumented execution (`Router -> Retrieve -> CRAG Gate -> [Web Search] -> Synthesize -> Self-RAG Faithfulness Check`), looping back only when faithfulness is low and retries remain. The faithfulness check is a word-overlap score, not a model.
+  - **CRAG Grade Is Not a Router Yet:** The gate labels retrieval as `sufficient`, `ambiguous_web_augmented` or `insufficient_web_fallback`. Web search then runs whenever it is enabled, which is the default, whatever the label. When it is disabled, no label triggers a search.
+  - **4 Least-Privilege Specialist Subagents:** `retrieval_specialist`, `sql_ops_specialist` (strictly read-only `SELECT` against operational SQLite), `web_researcher`, and `compliance_auditor`. Under `SupervisorOrchestrator`, the first three gather evidence in parallel, and the auditor then checks the combined answer. SQL and web run only when needed or enabled. One span waterfall covers all of them. The tool scopes are declared in a registry; the supervisor runs fixed functions and does not check them at runtime.
+  - **MCP:** `backend/mcp_server.py` holds 5 tool descriptions and their Python functions. It has no MCP SDK or transport, so no MCP client can connect yet. The caller passes its own tenant and roles.
+  - **Google A2A:** A working JSON-RPC endpoint (`/.well-known/agent.json`, `POST /a2a`) with **Anti-Confused-Deputy** role ceilings (`PEER_AGENT_ROLE_CEILINGS`). The ceiling is chosen by the `X-Peer-Agent-Id` header, which the peer sets itself, so this limits honest peers but is not authentication.
 
 ### D. Resilient Microservices, Zero Trust & Compliance (`backend/app/resilience/`, `gateway/`, `data/`, `security/`, `guardrails/`)
-- **Why:** In distributed AI systems, a slow LLM or search API can exhaust all worker threads and take down the entire gateway (cascading failure). Compliance requires provable auditability and surgical data erasure.
+- **Why:** In distributed AI systems, a slow LLM or search API can exhaust all worker threads and take down the entire gateway (cascading failure). Compliance requires provable auditability and complete data erasure.
 - **How:**
-  - **Fault Isolation:** Per-dependency `BulkheadPool` compartments (`milvus_vector`, `ollama_llm`, `sql_opsbot`, `web_search`), bounded `retry_with_backoff` with jitter, and `CircuitBreaker` state machines drive an `L0–L3` **Graceful Degradation Matrix** (`GET /health/resilience`). Even if Ollama is down or under Chaos injection, core RAG degrades cleanly to citation-grounded extractive synthesis.
-  - **Data & Traffic:** `APIGatewayMiddleware` enforces sliding-window rate limiting (`429 Retry-After`), request correlation (`X-Request-Id`), and Blue-Green/Canary release headers (`X-Release-Track`). `SagaOrchestrator` provides reverse compensating rollbacks on ingestion/GDPR failure, and `CQRSReadProjection` decouples `O(1)` reads from write stores.
-  - **Zero Trust & GDPR:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) protect `/security/verify` and `/a2a`. `TamperEvidentAuditLogger` scrubs PII and managed secrets automatically and hash-chains every event with SHA-256; `DELETE /documents/{doc_id}` erases data across all stores and logs an immutable GDPR Article 17 record.
+  - **Fault Isolation:** `BulkheadPool` compartments guard the LLM, graph web search and dense search (`milvus_vector`, which today wraps the in-memory scan). A `sql_opsbot` pool is defined but not used yet. Bounded `retry_with_backoff` with jitter and `CircuitBreaker` state machines protect LLM and web calls, and `GET /health/resilience` reports an `L0–L3` degradation level. Even if Ollama is down or under Chaos injection, core RAG degrades cleanly to citation-grounded extractive synthesis.
+  - **Data & Traffic:** `APIGatewayMiddleware` enforces sliding-window rate limiting (`429 Retry-After`), request correlation (`X-Request-Id`), and Blue-Green/Canary release headers (`X-Release-Track`). `SagaOrchestrator` provides reverse compensating rollbacks for `POST /saga/ingest` only; normal ingestion and GDPR erasure do not use it. `CQRSReadProjection` serves a prebuilt snapshot, so reads do not scan the write stores.
+  - **Service Tokens:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) are checked by `/security/verify`, and by `/a2a` only when the caller sends one. `/security/token` issues them without authenticating the caller, so this shows the mechanism rather than real access control.
+  - **Audit Log:** `TamperEvidentAuditLogger` redacts managed secrets first, then PII, from each event summary, and hash-chains events with SHA-256. The log lives in memory.
+  - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It does not delete from Milvus, so a document stored there can return after a restart. It also leaves the document's entry in the CQRS read model, and it checks no permissions.
 
 ---
 
 ## 3. Core Engineering Principles Followed
 
-Codified in [constitution.md](file:///c:/Users/you/Desktop/RAG/.specify/memory/constitution.md) and enforced by automated tests:
+These are the design goals in [constitution.md](../.specify/memory/constitution.md). Tests cover many of them, but not all are fully met. Section 5 lists the exceptions.
 
 1. **Pre-Filtered Security:** Authorization always precedes scoring; caches are strictly tenant- and role-scoped.
-2. **Groundedness Over Fluency:** Every internal claim requires `[Doc i]` citations and evidence quotes; low-confidence retrieval triggers abstention or web fallback rather than hallucination.
+2. **Groundedness Over Fluency:** The prompt asks for `[Doc i]` citations, and the pipeline adds evidence quotes. If a draft has no citations, the source list is appended. Chunks below the relevance threshold are left out of the prompt.
 3. **Idempotency Everywhere:** Content-addressable SHA-256 chunk IDs and CDC versioning make ingestion safe to retry.
-4. **Least Privilege & Zero Trust:** Subagents, SQL OpsBot, secrets, and A2A peers operate under minimal scoped permissions and short-lived replay-protected tokens.
-5. **Failure Isolation & Graceful Degradation:** Slow or failing external dependencies never crash core citation-grounded RAG.
-6. **Database-per-Service & Compensating Sagas:** Services own their datastores behind APIs; multi-store writes roll back cleanly on failure.
-7. **Eval-Driven & Test-Driven Development (EDD + TDD):** Every feature is backed by Red-Green-Verify tests and a CI 5-mode IR regression gate.
+4. **Least Privilege & Zero Trust:** SQL access is read-only, secrets have per-service allow-lists, and A2A peers have role ceilings. Verified caller identity is still missing.
+5. **Failure Isolation & Graceful Degradation:** When the LLM or web search fails, the pipeline still returns an extractive answer with citations.
+6. **Database-per-Service & Compensating Sagas:** Service boundaries are declared in code, and the saga ingestion endpoint rolls back on failure. Everything still runs in one backend process.
+7. **Eval-Driven & Test-Driven Development (EDD + TDD):** CI runs the test suite and a retrieval gate. The gate runs 5 modes but checks only `hybrid_graph_rerank`, on 6 questions, with simple substitutes for the real embedding and reranking models.
 
 ---
 
@@ -61,26 +70,66 @@ Codified in [constitution.md](file:///c:/Users/you/Desktop/RAG/.specify/memory/c
 
 | Decision | Alternative Considered | Why We Chose This | Key Assumption / Cost |
 | :--- | :--- | :--- | :--- |
-| **Explicit LangGraph `StateGraph`** | Open-ended `create_react_agent` loop | Deterministic DAG, bounded latency, per-node observability, reliable with local 8B models | Less ad-hoc flexibility for novel multi-step tool chains outside defined edges |
-| **Pre-Filtered RBAC + Local Hybrid Fallback** | Post-retrieval ACL filtering | Eliminates data leakage and recall starvation; works even when Milvus is offline | Assumes corpus metadata (`tenant_id`, `access_roles`) is accurately tagged at ingestion |
-| **In-Memory Singletons (Audit, CQRS, Discovery, Flags, Cache, `jti`)** | External Redis + PostgreSQL from day 1 | Zero external infra required for local `.venv` demos, fast CI (`<2 min`), deterministic tests | **Single-process assumption:** state is not shared across multiple horizontal replicas |
-| **Pure-Stdlib HS256 JWT + Local `SecretsProvider`** | External Vault + OIDC IdP | Self-contained Zero Trust verification (`jti` replay, `<=300s` TTL) without external auth servers | Assumes symmetric secret rotation is managed via environment/Vault in production |
-| **Rank-Based RRF + Cross-Encoder Calibration** | Linear score blending (`alpha * dense + beta * sparse`) | Scale-invariant across bounded cosine and unbounded BM25 scores | Adds ~15–30ms Cross-Encoder latency on top-$M$ candidates |
+| **Explicit LangGraph `StateGraph`** | Open-ended `create_react_agent` loop | Fixed steps, a bounded number of retries, per-node observability, no reliance on a small model choosing tools | Less ad-hoc flexibility for novel multi-step tool chains outside defined edges |
+| **Pre-Filtered RBAC + Local Hybrid Fallback** | Post-retrieval ACL filtering | Avoids recall starvation and keeps unauthorized chunks out of scoring; works even when Milvus is offline | Assumes documents are tagged correctly at ingestion **and** that the caller's stated tenant and roles are true, which nothing verifies yet |
+| **In-Memory Singletons (Audit, CQRS, Discovery, Flags, Cache, `jti`)** | External Redis + PostgreSQL from day 1 | Zero external infra required for local `.venv` demos, simple CI, repeatable tests | **Single-process assumption:** state is not shared across multiple horizontal replicas |
+| **Pure-Stdlib HS256 JWT + Local `SecretsProvider`** | External Vault + OIDC IdP | Self-contained token verification (`jti` replay, `<=300s` TTL) without external auth servers | Assumes symmetric secret rotation is managed via environment/Vault in production |
+| **Rank-Based RRF + Cross-Encoder Calibration** | Linear score blending (`alpha * dense + beta * sparse`) | Scale-invariant across bounded cosine and unbounded BM25 scores | Reranking is the slow step: mean latency was 318 ms for `hybrid_rerank` against 12 ms for `hybrid_rrf` on a laptop CPU ([baseline](BASELINE.md)) |
 | **Deterministic Extractive Fallback on LLM Failure** | Returning HTTP 500 when Ollama is down | Preserves `core_rag_available: true` (`L1_EXTRACTIVE_DEGRADED`) under outages or Chaos | Fallback answers are extractive/structured rather than abstractive prose |
 
 ---
 
 ## 5. Honest Gaps & Production Roadmap (Beyond Local Showcase)
 
-If asked *"What would you change before deploying this to multi-region production?"*, highlight these concrete gaps:
+### Gaps in the current code
+
+Say these before the interviewer finds them. They follow the Known Gaps list in the [README](../README.md#known-gaps). None are fixed yet.
+
+- **Dense search does not use Milvus.** It scans every authorized vector in memory ([hybrid.py](../backend/app/retrieval/hybrid.py)).
+- **GDPR erasure is incomplete.** It skips Milvus and the CQRS read model ([main.py](../backend/main.py)).
+- **Callers choose their own tenant and roles.** The delete endpoints check no permissions.
+- **There is no running MCP server.** [mcp_server.py](../backend/mcp_server.py) has descriptions and functions only.
+- **The CRAG grade does not change the route.** See `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py).
+- **CI does not test the real models.** It does not install the embedding or reranking packages, so the code falls back to substitutes ([edd.yml](../.github/workflows/edd.yml)).
+
+### Changes for production scale
+
+If asked *"What would you change before deploying this to multi-region production?"*, start with verified caller identity and complete erasure, then add these:
 
 1. **Externalize In-Memory State for Multi-Replica HPA:**
    - Currently, the SHA-256 audit ledger, CQRS read model, Service Discovery registry, Feature Flags, Semantic Cache, and JWT `jti` replay cache live in process memory. Scaling `HorizontalPodAutoscaler` beyond 1 replica requires backing these with **Redis** (caches, rate limits, `jti` replay, flags) and **PostgreSQL / immutable object storage** (audit ledger, CQRS projections).
-2. **Distributed Sparse Search:**
-   - `BM25Okapi` is currently in-memory. At 10M–100M+ chunks, migrate sparse retrieval to **Milvus 2.4+ native Sparse/SPLADE vectors** or **OpenSearch** so dense + sparse hybrid search executes in a single distributed hop.
+2. **Distributed Dense and Sparse Search:**
+   - Both `BM25Okapi` and the dense scan are in memory. For a large corpus, move dense search into Milvus with the tenant and role filter in the query, and migrate sparse retrieval to **Milvus 2.4+ native Sparse/SPLADE vectors** or **OpenSearch** so dense + sparse hybrid search executes in a single distributed hop.
 3. **Asymmetric / KMS-Backed JWT Signing & Live Vault Integration:**
    - Upgrade HS256 shared-secret JWTs to **RS256/EdDSA** with JWKS rotation and wire `SecretsProvider` directly to **HashiCorp Vault** or cloud KMS.
 4. **Live Multi-Container Integration in CI:**
-   - `scripts/docker_stack_smoke_test.py` validates the full 9-container Docker Compose stack, but CI currently runs unit/integration tests in-process without spinning up live Milvus, RabbitMQ, and Ollama containers.
+   - `scripts/docker_stack_smoke_test.py` checks a running Docker Compose stack, but CI only checks that script's syntax. CI tests run in-process without live Milvus, RabbitMQ or Ollama, and without the real embedding and reranking models.
 5. **Real-Time Streaming Evaluation & Drift Alerts:**
    - Add automated background sampling of production queries into `RAGJudgeEvaluator` with Prometheus alerting on faithfulness or satisfaction drops.
+
+---
+
+## 6. Measured Baseline
+
+Before the upgrade, I measured the project as it was. The full tables are in [BASELINE.md](BASELINE.md).
+
+- **Tests:** On Python 3.10, before any change, 91 passed and 3 failed. After the Phase 0 fixes, a clean export on Python 3.12 with only the CI dependencies had 98 passed and 0 failed.
+- **Retrieval:** HitRate@3 was 1.000 in all 5 modes. MRR@3 with the real models was 0.556 for `dense`, 0.833 for `sparse`, 0.667 for `hybrid_rrf`, and 1.000 for both reranking modes.
+- **What it shows:** The old benchmark is too easy. It has 6 questions about a fictional company and scores relevance by keyword match. A hash-based embedder and a word-overlap scorer reach the same MRR as the real models in both reranking modes.
+- **How to use it:** Treat it as a smoke test. Do not quote its 1.000 scores as proof of retrieval quality.
+- **Not measured:** Answer quality has no baseline yet, because no LLM was running and the built-in judge is a word-overlap rule by default.
+
+---
+
+## 7. Upgrade Plan
+
+Only Phase 0 is done. Describe the other phases as plans, not as features.
+
+| Phase | Status | Goal |
+| :--- | :--- | :--- |
+| **0. Baseline** | Done | Fix the failing tests, require the real LangGraph, move to Python 3.12, and record the baseline. |
+| **1. Evals** | Planned | Replace the 6-question benchmark for measuring quality. |
+| **2. LangGraph agent** | Planned | Add an agent that chooses and calls tools. |
+| **3. MCP server** | Planned | Turn the tool descriptions into a server that MCP clients can connect to. |
+| **4. LoRA/QLoRA** | Planned | Fine-tune small models and compare them with the untuned ones ([experiment list](FINE_TUNING_TODO.md)). |
+| **5. A/B tests and monitoring** | Planned | Compare versions with A/B tests and causal analysis, and monitor the results. |

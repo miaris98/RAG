@@ -9,7 +9,8 @@ An interview-ready, production-grade **Retrieval-Augmented Generation (RAG)** mi
 > - [**Data Model, Sagas & CQRS (`specs/001-staff-rag-platform/data-model.md`)**](specs/001-staff-rag-platform/data-model.md) — 21 Pydantic schemas, DB-per-Service boundaries & audit ledger format.
 > - [**API, MCP, Google A2A & Prometheus Contracts (`specs/001-staff-rag-platform/contracts/api-and-protocols.md`)**](specs/001-staff-rag-platform/contracts/api-and-protocols.md) — Zero-drift reference for all 46 endpoints, 5 MCP tools & 4 A2A skills.
 > - [**Operations, Chaos & Security Runbook (`specs/001-staff-rag-platform/operations-runbook.md`)**](specs/001-staff-rag-platform/operations-runbook.md) — Deployment, Grafana, Canary/Blue-Green, Chaos game-days & GDPR SOPs.
-> - [**Staff RAG Interview Guide (`docs/INTERVIEW_GUIDE.md`)**](docs/INTERVIEW_GUIDE.md) — Mathematical formulations (RRF, Cross-Encoder Calibration, NDCG@K), 6 prototype anti-patterns fixed, and system design Q&A.
+> - [**Staff RAG Interview Guide (`docs/INTERVIEW_GUIDE.md`)**](docs/INTERVIEW_GUIDE.md) — Why the platform is designed this way, its trade-offs, its known gaps, and what has been measured.
+> - [**Interview Q&A by Phase (`docs/INTERVIEW_QA_BY_PHASE.md`)**](docs/INTERVIEW_QA_BY_PHASE.md) — Questions with answers and evidence for each finished upgrade phase.
 > - [**Measured Baseline (`docs/BASELINE.md`)**](docs/BASELINE.md) — Test and retrieval results before the upgrade, and why the old benchmark is too easy.
 > - [**50-Company RAG Tech Blog Study (`docs/INDUSTRY_RAG_TODO.md`)**](docs/INDUSTRY_RAG_TODO.md) — Production patterns from Google, Netflix, Anthropic, Uber, DoorDash, Bloomberg, Capital One, and more.
 
@@ -37,6 +38,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 
 - **Dense search does not use Milvus.** It scans vectors held in memory. Milvus only stores a copy, which the first search loads if the in-memory index is empty.
 - **GDPR erasure does not delete from Milvus,** so an erased document that was stored there can return after a restart.
+- **GDPR erasure also skips the CQRS read model,** so the erased document's entry stays in `GET /cqrs/read-model`.
 - **Callers choose their own tenant and roles** in the HTTP API and in the MCP functions, and the delete endpoints check no permissions.
 - **`mcp_server.py` is not a running MCP server yet.** It has tool descriptions and functions, but no MCP SDK or transport.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
