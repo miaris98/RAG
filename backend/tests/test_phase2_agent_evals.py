@@ -1,0 +1,145 @@
+"""Phase 2: the harness runs the agent like any other version and scores its tool choice and cost."""
+
+import json
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from test_phase1_experiment import DOCUMENTS, VERSION, clean_pipeline, fresh_circuit_breaker, question  # noqa: F401
+
+from app.agent import web_tool
+from app.evaluation import experiment
+from app.evaluation.dataset import Question
+from app.evaluation.llm_judge import passages_in_prompt
+from app.evaluation.report import compare_runs
+
+AGENT = {**VERSION, "name": "agent", "system": "agent"}
+
+
+class FakeChatModel(GenericFakeChatModel):
+    """A LangChain model with prepared replies, so that the token counting works as with a real one."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        return ChatResult(generations=[ChatGeneration(message=next(self.messages))])
+
+
+def reply(text="", *calls):
+    return AIMessage(
+        content=text,
+        tool_calls=[{"name": name, "args": args, "id": f"c{i}"} for i, (name, args) in enumerate(calls)],
+        usage_metadata={"input_tokens": 1000, "output_tokens": 10, "total_tokens": 1010},
+        response_metadata={"model_name": "fake"},
+    )
+
+
+def use_model(registry, monkeypatch, *replies):
+    monkeypatch.setattr(registry, "_llm", FakeChatModel(messages=iter([reply("OK"), *replies])))
+
+
+LIVE = Question(
+    id="ld-901", type="live_data", split="tools", group="live", question="How many nodes run in total?", expected="answer",
+    reference_answer="There are 30 nodes.", key_facts=[["30"]], tools=["query_inventory"], check_sql="SELECT 1",
+)
+WEB = Question(
+    id="wb-901", type="web", split="tools", group="web", question="What is the newest version of Zorvex?", expected="answer",
+    reference_answer="Version 4.7.", key_facts=[["4.7"]], tools=["web_search"], web_results="Zorvex news - Version 4.7 is out.",
+)
+COUNT = ("query_inventory", {"sql": "SELECT sum(active_nodes) AS n FROM service_inventory"})
+
+
+def run(version, questions):
+    return experiment.run_version(version, questions, DOCUMENTS, log=lambda _: None)
+
+
+def test_the_agent_runs_like_any_other_version(clean_pipeline, monkeypatch):  # noqa: F811
+    search = ("search_documents", {"query": "report a lost badge to the front desk"})
+    use_model(clean_pipeline, monkeypatch, reply("", search), reply("Within 20 minutes [Doc 1]."))
+    [record] = run(AGENT, [question(901)])["records"]
+    assert record["scores"]["key_facts"] == record["scores"]["evidence_in_prompt"] == record["scores"]["parts_in_prompt"] == 1.0
+    assert record["tools"] == ["search_documents"]
+    assert (record["model_calls"], record["tokens_in"], record["tokens_out"]) == (2, 2000, 20)
+    assert record["scores"]["needed_tools"] == record["scores"]["only_needed_tools"] == 1.0
+
+
+def test_the_pipeline_is_scored_with_the_same_ruler(clean_pipeline, monkeypatch):  # noqa: F811
+    """It always searches the documents, so it cannot use only the tool that a question needs."""
+    use_model(clean_pipeline, monkeypatch, reply("I do not know."))
+    [record] = run(VERSION, [LIVE])["records"]
+    assert "search_documents" in record["tools"]
+    assert record["scores"]["only_needed_tools"] == 0.0
+    assert (record["model_calls"], record["tokens_in"]) == (1, 1000)
+    assert "evidence_in_prompt" not in record["scores"], "no document holds the answer"
+
+
+def test_the_judge_sees_what_the_other_tools_returned(clean_pipeline, monkeypatch):  # noqa: F811
+    use_model(clean_pipeline, monkeypatch, reply("", COUNT), reply("There are 30 nodes."))
+    result = run(AGENT, [LIVE])
+    assert any('"n": 30' in text for text in passages_in_prompt(result, result["records"][0]))
+
+
+def test_web_results_are_simulated_and_only_there_for_tool_questions(clean_pipeline, monkeypatch):  # noqa: F811
+    real_search = web_tool.search_web
+    monkeypatch.setattr(web_tool, "search_web", lambda query: pytest.fail("this would ask the internet"))
+    guard = web_tool.search_web
+    look = ("web_search", {"query": "Zorvex version"})
+    use_model(clean_pipeline, monkeypatch, reply("", look), reply("It is 4.7."), reply("", look), reply("Not found."))
+    web, plain = run(AGENT, [WEB, question(901)])["records"]
+    assert web["scores"]["key_facts"] == 1.0 and web["tools"] == ["web_search"]
+    assert plain["tools"] == [], "the dev questions are asked without web search"
+    assert web_tool.search_web is guard and real_search is not guard
+
+    use_model(clean_pipeline, monkeypatch, reply("Version 4.7."))
+    [record] = run(VERSION, [WEB])["records"]
+    assert "web_search" in record["tools"]
+    assert any("Version 4.7 is out" in text for text in record["tool_results"])
+
+
+def test_a_failed_model_counts_as_wrong_for_the_agent_too(clean_pipeline, monkeypatch, fresh_circuit_breaker):  # noqa: F811
+    use_model(clean_pipeline, monkeypatch)  # no replies left after the warm-up
+    [record] = run(AGENT, [question(901)])["records"]
+    assert record["model_failed"] and record["scores"]["key_facts"] == 0.0
+
+
+def test_grades_are_kept_when_a_repeated_run_gives_the_same_answer(clean_pipeline, monkeypatch):  # noqa: F811
+    use_model(clean_pipeline, monkeypatch, reply("Within 20 minutes [Doc 1]."), reply("In 3 days [Doc 1]."))
+    old = run(VERSION, [question(901), question(903)])
+    for record in old["records"]:
+        record["judge"] = {"content": "correct", "support": "supported", "reference": "r", "judged_by": "j"}
+    use_model(clean_pipeline, monkeypatch, reply("Within 20 minutes [Doc 1]."), reply("In 4 days [Doc 1]."))
+    new = run(VERSION, [question(901), question(903)])
+    experiment.keep_grades(old, new)
+    assert ["judge" in record for record in new["records"]] == [True, False]
+
+
+def test_the_report_says_for_each_question_type_who_is_better():
+    def saved(name, right_types, tokens):
+        records = [
+            {
+                "id": f"{kind[:2]}-{n:03}", "type": kind, "group": f"{kind}-{n}", "latency_s": 1.0, "model_failed": False,
+                "tokens_in": tokens, "tokens_out": 10, "model_calls": 2,
+                "scores": {"correct": float(kind in right_types), "access_leak": 0.0},
+            }
+            for kind in ("single_fact", "live_data", "web") for n in range(12)
+        ]
+        models = {"embeddings_backend": "e", "reranker_backend": "r", "llm_model": "m"}
+        environment = {
+            "created": "now", "commit": "abc", "pipeline_hash": "p", "corpus_hash": "c", "questions_hash": "q",
+            "models": models, "uncommitted_pipeline_files": [],
+        }
+        return {"version": {"name": name, "description": name}, "split": "tools", "answers": True,
+                "environment": environment, "records": records}
+
+    text = compare_runs(saved("fixed", {"single_fact", "web"}, 500), saved("agent", {"single_fact", "live_data"}, 1500))
+    rows = {line.split("|")[1].strip(): line for line in text.splitlines() if line.startswith("|")}
+    assert "**better**" in rows["live_data"] and "**worse**" in rows["web"]
+    assert "no clear difference" in rows["single_fact"]
+    assert "510" in rows["Tokens, median"] and "1510" in rows["Tokens, median"]
+
+
+def test_the_agent_version_uses_the_same_model_as_the_baseline():
+    baseline, agent = experiment.load_version("baseline"), experiment.load_version("agent")
+    assert agent["system"] == "agent"
+    assert agent["env"]["LLM_MODEL"] == baseline["env"]["LLM_MODEL"]
+    assert agent["ingest"] == baseline["ingest"] and agent["query"] == baseline["query"]
+    assert json.loads(json.dumps(agent)) == agent

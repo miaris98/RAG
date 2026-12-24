@@ -15,6 +15,11 @@ METRICS = [
         ("mrr", "Mean reciprocal rank (MRR)", True),
         ("ndcg", "nDCG", True),
         ("evidence_in_prompt", "Evidence reached the model", True),
+        ("parts_in_prompt", "Share of the question's parts whose evidence reached the model", True),
+    ]),
+    ("Tool choice", [
+        ("needed_tools", "Used every tool that the question needs", True),
+        ("only_needed_tools", "Used these tools and no others", True),
     ]),
     ("Answers", [
         ("correct", "Correct, says the LLM judge", True),
@@ -127,20 +132,33 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
     lines += tables
 
     latency = [sorted(r["latency_s"] for r in run["records"]) for run in (a, b)]
-    lines += ["", "## Time per question", "", "| | A | B |", "|---|---:|---:|"]
+    lines += ["", "## Time and cost per question", "", "| | A | B |", "|---|---:|---:|"]
     lines.append(f"| Median | {statistics.median(latency[0]):.2f} s | {statistics.median(latency[1]):.2f} s |")
     p95 = [values[min(len(values) - 1, int(0.95 * len(values)))] for values in latency]
     lines.append(f"| 95th percentile | {p95[0]:.2f} s | {p95[1]:.2f} s |")
+
+    for label, cost in (
+        ("Calls of the language model, mean", lambda records: f"{statistics.mean(r['model_calls'] for r in records):.1f}"),
+        ("Tokens, median", lambda records: f"{statistics.median(r['tokens_in'] + r['tokens_out'] for r in records):.0f}"),
+        ("Tokens written, median", lambda records: f"{statistics.median(r['tokens_out'] for r in records):.0f}"),
+    ):
+        # Older runs did not count tokens.
+        values = [cost(run["records"]) if all("tokens_in" in r for r in run["records"]) else "–" for run in (a, b)]
+        if values != ["–", "–"]:
+            lines.append(f"| {label} | {values[0]} | {values[1]} |")
 
     pairs = [(x, y) for x, y in zip(a["records"], b["records"]) if _overall(x) is not None and _overall(y) is not None]
     if pairs:
         lines += ["", "## Right behaviour by question type", "",
                   "A correct answer, or a refusal where one was expected. These groups are small, so read them as hints.",
-                  "", "| Type | Questions | A | B |", "|---|---:|---:|---:|"]
+                  "", "| Type | Questions | A right | B right | B − A | B is |", "|---|---:|---:|---:|---|---|"]
         for kind in sorted({x["type"] for x, _ in pairs}):
-            chosen = [(x, y) for x, y in pairs if x["type"] == kind]
-            right = [sum(_overall(pair[i]) for pair in chosen) for i in (0, 1)]
-            lines.append(f"| {kind} | {len(chosen)} | {right[0]:.0f} | {right[1]:.0f} |")
+            first, second = ({pair[i]["id"]: _overall(pair[i]) for pair in pairs if pair[0]["type"] == kind} for i in (0, 1))
+            difference = bootstrap_difference(first, second, groups)
+            lines.append(
+                f"| {kind} | {len(first)} | {sum(first.values()):.0f} | {sum(second.values()):.0f} "
+                f"| {_signed(difference)} | {verdict(difference, True)} |"
+            )
         gained = [x["id"] for x, y in pairs if _overall(x) < _overall(y)]
         lost = [x["id"] for x, y in pairs if _overall(x) > _overall(y)]
         lines += ["", f"Right only in B: {', '.join(gained) or 'none'}", "", f"Right only in A: {', '.join(lost) or 'none'}"]
@@ -159,7 +177,8 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
     lines += [
         "- The questions were drafted by Claude. Their `review` field shows if a person approved them or only an AI checked them.",
         "- With this many questions, only large differences can be seen. \"No clear difference\" does not mean \"equal\".",
-        "- Web search and the semantic cache were off, so that runs can be repeated.",
+        "- The semantic cache was off, so that runs can be repeated. "
+        + ("Web search gave simulated results." if a["split"] == "tools" else "Web search was off too."),
     ]
     dirty = sorted(set(env_a["uncommitted_pipeline_files"]) | set(env_b["uncommitted_pipeline_files"]))
     if dirty:

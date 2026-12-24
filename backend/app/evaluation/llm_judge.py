@@ -93,7 +93,9 @@ def text_to_grade(answer: str) -> str:
 
 
 def passages_in_prompt(run: Dict[str, Any], record: Dict[str, Any]) -> List[str]:
-    return [run["passages"][item["chunk"]]["text"] for item in record["retrieved"] if item["in_prompt"]]
+    """Everything that the answer may rest on: passages, and the results of other tools."""
+    passages = [run["passages"][item["chunk"]]["text"] for item in record["retrieved"] if item["in_prompt"]]
+    return passages + record.get("tool_results", [])
 
 
 def _grade(run: Dict[str, Any], record: Dict[str, Any], question: Question, ask: Callable[[str, Any], Dict[str, str]]) -> None:

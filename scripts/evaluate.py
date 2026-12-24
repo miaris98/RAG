@@ -21,6 +21,7 @@ from app.evaluation.dataset import EVALS_DIR, find_problems, load_corpus, load_q
 from app.evaluation.experiment import (  # noqa: E402
     apply_environment,
     is_current,
+    keep_grades,
     load_run,
     load_version,
     merge_runs,
@@ -34,6 +35,7 @@ from app.evaluation.experiment import (  # noqa: E402
 from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures  # noqa: E402
 
 LABELS_FILE = EVALS_DIR / "labels" / "answers.jsonl"
+SPLITS = ("dev", "test", "tools")
 GATE_FILE = EVALS_DIR / "ci_baseline.json"
 # The search code loops over sets, and their order changes from process to process without a fixed seed.
 REPEATABLE = {"PYTHONHASHSEED": "0"}
@@ -59,7 +61,7 @@ def full_runs() -> dict:
 
 
 def all_questions() -> dict:
-    return {q.id: q for split in ("dev", "test") for q in load_questions(split)}
+    return {q.id: q for split in SPLITS for q in load_questions(split)}
 
 
 def validate(args) -> int:
@@ -78,8 +80,9 @@ def run(args) -> int:
     questions, documents = load_questions(args.split), load_corpus()
     path = run_path(args.version, args.split, args.retrieval_only)
     saved, to_ask = None, questions
-    if path.exists() and not args.rerun:
-        saved = load_run(path)
+    before = load_run(path) if path.exists() else None
+    if before and not args.rerun:
+        saved = before
         if is_current(saved, version) and saved["environment"]["pipeline_hash"] == pipeline_hash():
             to_ask = refresh_scores(saved, questions, documents)
             log(f"{len(questions) - len(to_ask)} saved results are still valid, {len(to_ask)} questions to ask")
@@ -89,6 +92,9 @@ def run(args) -> int:
         use_real_models(EVALS_DIR / ".cache")
         result = run_version(version, to_ask, documents, answers=not args.retrieval_only, log=log)
         result = merge_runs(saved, result, questions) if saved else result
+        if before and not args.retrieval_only:
+            keep_grades(before, result)
+            refresh_scores(result, questions, documents)
     else:
         result = saved
     save_run(result, path)
@@ -220,7 +226,7 @@ def main() -> int:
         command.set_defaults(function=function)
         return command
 
-    split = {"choices": ("dev", "test"), "default": "dev"}
+    split = {"choices": SPLITS, "default": "dev"}
     add(validate, "check question files against the corpus").add_argument("files", nargs="*", type=Path)
     command = add(compare, "run and judge two versions if needed, and write a report")
     command.add_argument("a", help="the version to compare with, such as baseline")

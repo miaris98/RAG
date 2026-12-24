@@ -1,0 +1,7 @@
+{
+  "description": "The language model chooses the tools itself. Model, search and relevance threshold are the same as in the baseline",
+  "system": "agent",
+  "env": {"LLM_MODEL": "granite4.1:3b", "AGENT_MAX_SECONDS": "300"},
+  "ingest": {},
+  "query": {}
+}

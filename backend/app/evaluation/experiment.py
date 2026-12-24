@@ -40,6 +40,13 @@ ISOLATED_ENV = {
     "LANGFUSE_SECRET_KEY": "",
     "ENABLE_GLINER_PII": "false",  # this large model would take hours on the corpus; the regex rules stay on
     "HF_HUB_OFFLINE": "1",
+    "AGENT_SESSIONS_DB": ":memory:",
+}
+# What the fixed pipeline calls its tools. The agent uses the names on the right.
+PIPELINE_TOOLS = {
+    "document_retriever": "search_documents",
+    "sql_live_inventory_tool": "query_inventory",
+    "internet_search": "web_search",
 }
 
 
@@ -137,9 +144,34 @@ def index_corpus(version: Dict[str, Any], documents: List[CorpusDocument]) -> No
 def _query_input(version: Dict[str, Any], question: Question):
     from app.models import QueryInput
 
-    # Web results change from day to day and cached answers would mix versions, so both are off.
-    options = {"top_k": TOP_K, "enable_web_search": False, "enable_semantic_cache": False, **version.get("query", {})}
-    return QueryInput(text=question.question, user_roles=question.user_roles, **options)
+    # Cached answers would mix versions. Web search is only on for the tool questions, with simulated results.
+    options = {"top_k": TOP_K, "enable_web_search": question.split == "tools", "enable_semantic_cache": False}
+    return QueryInput(text=question.question, user_roles=question.user_roles, **{**options, **version.get("query", {})})
+
+
+def _ask_pipeline(query_input, question: Question) -> Dict[str, Any]:
+    from app.agent.graph import execute_rag_pipeline
+    from app.agent.sql_tool import sql_inventory_tool
+
+    output = execute_rag_pipeline(query_input)
+    tools = [PIPELINE_TOOLS[name] for name in output["tools"] if name in PIPELINE_TOOLS]
+    results = []
+    if "query_inventory" in tools:
+        results.append(sql_inventory_tool.maybe_answer_from_live_sql(question.question)["markdown"])
+    if "web_search" in tools and question.web_results:
+        results.append(question.web_results)
+    return {**output, "tools": tools, "tool_results": results, "model_calls": 1 + output["trace"].get("retry_count", 0)}
+
+
+def _ask_agent(query_input, question: Question) -> Dict[str, Any]:
+    from app.agent.tool_agent import run_agent
+    from app.agent.tools import Caller
+
+    caller = Caller(subject="evaluation", tenant_id=query_input.tenant_id, roles=tuple(query_input.user_roles))
+    output = run_agent(query_input.text, caller, allow_web=query_input.enable_web_search)
+    calls = output["agent"]["tool_calls"]
+    results = [c["result"] for c in calls if c["status"] == "ok" and c["tool"] != "search_documents"]
+    return {**output, "tool_results": results, "model_calls": output["agent"]["steps"]}
 
 
 def _retrieve_only(query_input) -> Dict[str, Any]:
@@ -187,9 +219,17 @@ def _score_record(
     )
     scores = {"access_leak": float(any(not item["allowed"] for item in retrieved))}
     # A question whose evidence the user may not read has nothing to find.
-    if question.expected == "answer":
+    if question.expected == "answer" and question.evidence:
         scores.update(score_retrieval(question, texts, record["relevant_in_corpus"], k=TOP_K))
         scores["evidence_in_prompt"] = float(any(item["evidence"] and item["in_prompt"] for item in retrieved))
+        read = [text for item, text in zip(retrieved, texts) if item["in_prompt"]]
+        parts = {e.part for e in question.evidence}
+        found = {e.part for e in question.evidence if any(contains_quote(text, e.quote) for text in read)}
+        scores["parts_in_prompt"] = len(found) / len(parts)
+    if "tools" in record:
+        used, needed = set(record["tools"]), set(question.tools)
+        scores["needed_tools"] = float(needed <= used)
+        scores["only_needed_tools"] = float(used == needed)
     if "answer" in record:
         scores.update(score_answer(question, record["answer"]))
         scores["model_failed"] = float(record["model_failed"])
@@ -247,6 +287,19 @@ def merge_runs(saved: Dict[str, Any], new: Dict[str, Any], questions: List[Quest
     }
 
 
+def keep_grades(old: Dict[str, Any], new: Dict[str, Any]) -> None:
+    """Copies the judge's grade where a repeated run gave the same answer from the same passages."""
+
+    def seen(record: Dict[str, Any]) -> tuple:
+        passages = [item["chunk"] for item in record["retrieved"] if item["in_prompt"]]
+        return record["asked"], record["answer"], passages, record.get("tool_results") or []
+
+    graded = {record["id"]: record for record in old["records"] if "judge" in record}
+    for record in new["records"]:
+        if record["id"] in graded and seen(graded[record["id"]]) == seen(record) and not record["model_failed"]:
+            record["judge"] = graded[record["id"]]["judge"]
+
+
 def run_version(
     version: Dict[str, Any],
     questions: List[Question],
@@ -255,8 +308,9 @@ def run_version(
     log: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
     """Indexes the corpus, asks every question and returns the results with all details for a report."""
-    from app.agent import nodes
-    from app.agent.graph import execute_rag_pipeline
+    from langchain_core.callbacks import get_usage_metadata_callback
+
+    from app.agent import nodes, web_tool
     from app.observability.metrics import llm_circuit_breaker
     from app.retrieval.embeddings import ModelRegistry
     from app.retrieval.hybrid import retrieval_engine
@@ -275,6 +329,8 @@ def run_version(
         return original_fallback(query, *rest)
 
     nodes._build_extractive_fallback_answer = recorded_fallback
+    original_web_search = web_tool.search_web
+    ask = _ask_agent if version.get("system") == "agent" else _ask_pipeline
     if answers:
         ModelRegistry.get_llm().invoke("Reply with OK.")  # so that loading the model is not part of the first latency
 
@@ -285,9 +341,13 @@ def run_version(
             query_input = _query_input(version, question)
             failures_before = len(model_failures)
             llm_circuit_breaker.record_success()  # or a failure on one question would block the next ones
+            web_tool.search_web = lambda _, results=question.web_results: results
             begin = time.perf_counter()
-            output = execute_rag_pipeline(query_input) if answers else _retrieve_only(query_input)
+            with get_usage_metadata_callback() as usage:
+                output = ask(query_input, question) if answers else _retrieve_only(query_input)
             latency = time.perf_counter() - begin
+            if output.get("agent", {}).get("stop_reason") == "model_failed":
+                model_failures.append(question.id)
             trace = output["trace"]
 
             retrieved = []
@@ -314,6 +374,14 @@ def run_version(
                 record["answer"] = output["answer"]
                 record["model_failed"] = len(model_failures) > failures_before
                 record["retries"] = trace.get("retry_count", 0)
+                record["tools"] = output["tools"]
+                record["tool_results"] = output["tool_results"]
+                record["model_calls"] = output["model_calls"]
+                for key, name in (("tokens_in", "input_tokens"), ("tokens_out", "output_tokens")):
+                    record[key] = sum(counts[name] for counts in usage.usage_metadata.values())
+                if "agent" in output:
+                    record["stop_reason"] = output["agent"]["stop_reason"]
+                    record["tool_calls"] = output["agent"]["tool_calls"]
                 if number == 3 and len(model_failures) >= 3:
                     raise SystemExit("The language model failed on the first three questions. Is Ollama running?")
             _score_record(record, question, passages, parents)
@@ -322,6 +390,7 @@ def run_version(
                 log(f"{number}/{len(questions)} questions, {time.perf_counter() - started:.0f} s")
     finally:
         nodes._build_extractive_fallback_answer = original_fallback
+        web_tool.search_web = original_web_search
 
     failed = [record["id"] for record in records if record.get("model_failed")]
     if failed:
