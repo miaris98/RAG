@@ -163,15 +163,47 @@ def _ask_pipeline(query_input, question: Question) -> Dict[str, Any]:
     return {**output, "tools": tools, "tool_results": results, "model_calls": 1 + output["trace"].get("retry_count", 0)}
 
 
+def results_with_queries(tool_calls: List[Dict[str, Any]]) -> List[str]:
+    """What the other tools returned. A result such as "n: 30" means nothing without the query that it answers."""
+    return [
+        f"Result of {call['tool']} {json.dumps(call['arguments'], ensure_ascii=False)}:\n{call['result']}"
+        for call in tool_calls
+        if call["status"] == "ok" and call["tool"] != "search_documents"
+    ]
+
+
 def _ask_agent(query_input, question: Question) -> Dict[str, Any]:
     from app.agent.tool_agent import run_agent
     from app.agent.tools import Caller
 
     caller = Caller(subject="evaluation", tenant_id=query_input.tenant_id, roles=tuple(query_input.user_roles))
     output = run_agent(query_input.text, caller, allow_web=query_input.enable_web_search)
-    calls = output["agent"]["tool_calls"]
-    results = [c["result"] for c in calls if c["status"] == "ok" and c["tool"] != "search_documents"]
+    results = results_with_queries(output["agent"]["tool_calls"])
     return {**output, "tool_results": results, "model_calls": output["agent"]["steps"]}
+
+
+def measure_speed(
+    questions: List[Question], documents: List[CorpusDocument], log: Callable[[str], None] = print
+) -> List[Dict[str, Any]]:
+    """Seconds per question. The two systems take turns, so that a hot and slow machine affects both in the same way."""
+    from app.observability.metrics import llm_circuit_breaker
+    from app.retrieval.embeddings import ModelRegistry
+
+    version: Dict[str, Any] = {}
+    index_corpus(version, documents)
+    ModelRegistry.get_llm().invoke("Reply with OK.")  # so that loading the model is not part of the first time
+    times = []
+    for number, question in enumerate(questions):
+        row: Dict[str, Any] = {"id": question.id}
+        systems = [("baseline", _ask_pipeline), ("agent", _ask_agent)]
+        for name, ask in systems if number % 2 == 0 else reversed(systems):
+            llm_circuit_breaker.record_success()
+            begin = time.perf_counter()
+            ask(_query_input(version, question), question)
+            row[name] = round(time.perf_counter() - begin, 2)
+        times.append(row)
+        log(f"{number + 1}/{len(questions)} {row}")
+    return times
 
 
 def _retrieve_only(query_input) -> Dict[str, Any]:

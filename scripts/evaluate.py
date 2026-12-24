@@ -24,6 +24,7 @@ from app.evaluation.experiment import (  # noqa: E402
     keep_grades,
     load_run,
     load_version,
+    measure_speed,
     merge_runs,
     pipeline_hash,
     refresh_scores,
@@ -32,7 +33,7 @@ from app.evaluation.experiment import (  # noqa: E402
     use_ci_substitutes,
     use_real_models,
 )
-from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures  # noqa: E402
+from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures, speed_report  # noqa: E402
 
 LABELS_FILE = EVALS_DIR / "labels" / "answers.jsonl"
 SPLITS = ("dev", "test", "tools")
@@ -157,6 +158,22 @@ def compare(args) -> int:
     return 0
 
 
+def speed(args) -> int:
+    """The times in the other reports depend on how hot the machine was during each run. This comparison does not."""
+    apply_environment(load_version("agent"))
+    from app.config import settings
+
+    questions = load_questions("dev")
+    chosen = questions[:: max(1, len(questions) // args.count)][: args.count]  # evenly, so from every question type
+    use_real_models(EVALS_DIR / ".cache")
+    text = speed_report(measure_speed(chosen, load_corpus(), log), settings.llm_model, {q.id: q.group for q in chosen})
+    path = EVALS_DIR / "reports" / "agent-speed-dev.md"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    log(text)
+    log(f"saved {path.relative_to(ROOT)}")
+    return 0
+
+
 def _need_a_person() -> None:
     if not sys.stdin.isatty():
         raise SystemExit("This command is for a person at a terminal. An AI agent must not give human labels.")
@@ -242,6 +259,8 @@ def main() -> int:
     command = add(judge, "let the LLM judge grade the answers of a saved run")
     command.add_argument("version")
     command.add_argument("--split", **split)
+    command = add(speed, "compare the speed of the agent and the fixed pipeline, taking turns")
+    command.add_argument("--count", type=int, default=16, help="number of dev questions")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
     command = add(label, "label answers to check the LLM judge (for a person)")
     command.add_argument("--count", type=int, default=50)

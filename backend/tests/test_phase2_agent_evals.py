@@ -12,7 +12,7 @@ from app.agent import web_tool
 from app.evaluation import experiment
 from app.evaluation.dataset import Question
 from app.evaluation.llm_judge import passages_in_prompt
-from app.evaluation.report import compare_runs
+from app.evaluation.report import compare_runs, speed_report
 
 AGENT = {**VERSION, "name": "agent", "system": "agent"}
 
@@ -76,6 +76,14 @@ def test_the_judge_sees_what_the_other_tools_returned(clean_pipeline, monkeypatc
     use_model(clean_pipeline, monkeypatch, reply("", COUNT), reply("There are 30 nodes."))
     result = run(AGENT, [LIVE])
     assert any('"n": 30' in text for text in passages_in_prompt(result, result["records"][0]))
+
+
+def test_the_judge_sees_the_query_that_belongs_to_a_result(clean_pipeline, monkeypatch):  # noqa: F811
+    """Without the query, a result such as "n: 30" supports nothing, and a right answer looks invented."""
+    use_model(clean_pipeline, monkeypatch, reply("", COUNT), reply("30 nodes."))
+    result = run(AGENT, [LIVE])
+    [text] = passages_in_prompt(result, result["records"][0])
+    assert "SELECT sum(active_nodes) AS n FROM service_inventory" in text and '"n": 30' in text
 
 
 def test_web_results_are_simulated_and_only_there_for_tool_questions(clean_pipeline, monkeypatch):  # noqa: F811
@@ -160,3 +168,21 @@ def test_a_run_that_stopped_without_an_answer_is_not_a_refusal(clean_pipeline, m
     asked = question(901).model_copy(update={"type": "unanswerable", "expected": "refuse", "evidence": [], "key_facts": []})
     [record] = run(AGENT, [asked])["records"]
     assert record["model_failed"] and record["scores"]["correct_refusal"] == 0.0
+
+
+def test_the_speed_test_lets_both_systems_take_turns(clean_pipeline, monkeypatch):  # noqa: F811
+    """A laptop gets slower when it is hot. The systems must therefore meet the same temperatures."""
+    order = []
+    monkeypatch.setattr(experiment, "_ask_pipeline", lambda *_: order.append("baseline"))
+    monkeypatch.setattr(experiment, "_ask_agent", lambda *_: order.append("agent"))
+    use_model(clean_pipeline, monkeypatch)
+    times = experiment.measure_speed([question(901), question(903)], DOCUMENTS, log=lambda _: None)
+    assert order == ["baseline", "agent", "agent", "baseline"]
+    assert [sorted(row) for row in times] == [["agent", "baseline", "id"]] * 2
+
+
+def test_the_speed_report_compares_the_same_questions():
+    times = [{"id": f"sf-{n:03}", "baseline": 4.0 + n, "agent": 6.0 + n + n % 2 / 2} for n in range(8)]
+    text = speed_report(times, "granite4.1:3b", {row["id"]: row["id"] for row in times})
+    assert "8 questions" in text and "| Median | 7.50 s | 9.75 s |" in text
+    assert "+2.25 s" in text and "**slower**" in text

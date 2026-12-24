@@ -184,3 +184,29 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
     if dirty:
         lines.append(f"- Pipeline files with uncommitted changes during a run: {', '.join(f'`{p}`' for p in dirty)}")
     return "\n".join(lines) + "\n"
+
+
+def speed_report(times: List[Dict[str, Any]], model: str, groups: Dict[str, str]) -> str:
+    """`times` comes from experiment.measure_speed."""
+    first, second = ({row["id"]: row[name] for row in times} for name in ("baseline", "agent"))
+    difference = bootstrap_difference(first, second, groups)
+    result = {"**better**": "**faster**", "**worse**": "**slower**"}.get(verdict(difference, False), "not clearly different")
+    lines = [
+        "# Speed of the agent and the fixed pipeline",
+        "",
+        f"{len(times)} questions of the `dev` set, answered by `{model}`. Both systems answered each question directly one "
+        "after the other, and the one that starts changes every time. A hot machine therefore slows down both.",
+        "",
+        "| | Fixed pipeline | Agent |",
+        "|---|---:|---:|",
+        f"| Median | {statistics.median(first.values()):.2f} s | {statistics.median(second.values()):.2f} s |",
+        f"| Slowest | {max(first.values()):.2f} s | {max(second.values()):.2f} s |",
+        "",
+        f"For the same question, the agent needs {difference.mean:+.2f} s ({difference.low:+.2f} to {difference.high:+.2f}) "
+        f"on average, with the 95 % interval in brackets. It is {result}.",
+        "",
+        "| Question | Fixed pipeline | Agent |",
+        "|---|---:|---:|",
+        *(f"| {row['id']} | {row['baseline']:.2f} s | {row['agent']:.2f} s |" for row in times),
+    ]
+    return "\n".join(lines) + "\n"
