@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -166,3 +167,19 @@ def test_docker_compose_takes_every_key_from_the_environment():
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     for name in KEY_SETTINGS + ("LLM_API_BASE", "LLM_MODEL"):
         assert f"- {name}=${{{name}:-" in compose
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks is not installed")
+@pytest.mark.parametrize("value, blocked", [
+    ("chk_" + "9f3a17c2" + "e5b80d46" + "71ac2e95", False),  # the id of a chunk in a saved evaluation run
+    ("chk_" + "9f3a17c2" + "e5b80d46" + "71ac2e95" + "b1", True),
+    ("sk_" + "live_" + "9f3Ka17cQ2e5Rb80dT46" + "71aXc2eW", True),
+    ("9f3a17c2" + "e5b80d46" + "71ac2e95", True),
+])
+def test_the_key_scan_knows_chunk_ids_but_still_finds_keys(value, blocked):
+    text = f'"answer": "Password Authentication, `{value}`, source=`https://example.org`"\napi_key = "{value}"\n'
+    result = subprocess.run(
+        ["gitleaks", "stdin", "--config", str(REPO_ROOT / ".gitleaks.toml"), "--redact", "--no-banner"],
+        input=text, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == (1 if blocked else 0), result.stderr

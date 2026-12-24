@@ -1,0 +1,8 @@
+# Used by .githooks/pre-commit and by CI. All built-in rules stay on.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ids of document chunks: chk_ and 24 hex digits of a hash. They look like keys next to words such as Authentication."
+regexTarget = "secret"
+regexes = ['''^chk_[0-9a-f]{24}$''']
