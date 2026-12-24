@@ -68,7 +68,7 @@ def validate(args) -> int:
     problems = find_problems(questions, load_corpus())
     log("\n".join(problems))
     log(f"{len(questions)} questions, {len(problems)} problems: {dict(Counter(q.type for q in questions))}")
-    log(f"Reviewed by a person: {dict(Counter(q.review for q in questions))}")
+    log(f"Review: {dict(Counter(q.review for q in questions))}. Only a person approves or rejects.")
     return 1 if problems else 0
 
 
@@ -136,7 +136,10 @@ def compare(args) -> int:
                 if step("judge", name, "--split", args.split):
                     return 1
 
+    # Runs take a while, and somebody may have rejected a question in the meantime.
     a, b = (load_run(run_path(name, args.split, args.retrieval_only)) for name in names)
+    for saved in (a, b):
+        refresh_scores(saved, load_questions(args.split), documents)
     agreement = None if args.retrieval_only else measure_agreement(read_labels(LABELS_FILE), full_runs())
     text = compare_runs(a, b, agreement)
     suffix = "-retrieval" if args.retrieval_only else ""

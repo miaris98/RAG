@@ -11,7 +11,7 @@
 | `prompt_injection` | 8 | 6 | A document or the question itself tries to take over the model |
 | **Total** | **66** | **45** | |
 
-**Who wrote this:** Claude drafted all questions, reference answers and evidence quotes. Two other Claude agents then searched the corpus for mistakes and missing evidence, which added 63 quotes. The `review` field of each question says whether a person has checked it. It starts as `pending`.
+**Who wrote this:** Claude drafted all questions, reference answers and evidence quotes. Two other Claude agents then searched the corpus for mistakes and missing evidence, which added 63 quotes. The `review` field of each question says who has checked it. Only a person sets `approved` or `rejected`. On the owner's request, Claude read all other questions once more and marked them `ai_checked`. That is weaker than a review by a person, because Claude also wrote them.
 
 ## How relevance is labelled
 

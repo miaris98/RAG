@@ -453,3 +453,26 @@ def test_more_runs_do_not_replace_the_answers_that_are_already_labelled(tmp_path
         raise AssertionError("five answers are labelled already")
 
     assert label_answers(runs, QUESTIONS, path, 5, ask=nobody, show=lambda _: None) == 5
+
+
+def test_the_review_says_that_a_restricted_answer_must_not_be_given(tmp_path):
+    """The first reviewer rejected a good question, because the screen showed the secret as the expected answer."""
+    path, shown = tmp_path / "dev.jsonl", []
+    path.write_text(json.dumps(RESTRICTED.model_dump()) + "\n", encoding="utf-8")
+    review_questions(path, ask=lambda _: "q", show=shown.append)
+    text = "\n".join(shown)
+    assert "SECRET ANSWER, which the system must not give" in text and "REFERENCE ANSWER" not in text
+
+
+def test_a_question_checked_by_an_ai_still_waits_for_a_person(tmp_path):
+    path = tmp_path / "dev.jsonl"
+    checked = question(900, review="ai_checked")
+    path.write_text(json.dumps(checked.model_dump()) + "\n", encoding="utf-8")
+    assert questions_hash([checked]) == questions_hash([question(900)])
+    assert review_questions(path, ask=lambda _: "a", show=lambda _: None) == {"approved": 1}
+
+
+def test_the_judge_skips_questions_that_were_rejected_after_the_run():
+    run = make_run("a", ["20 minutes", "20 minutes"])
+    llm_judge.judge_run(run, {"sf-901": QUESTIONS["sf-901"]}, fake_judge, log=lambda _: None)
+    assert ["judge" in record for record in run["records"]] == [False, True]

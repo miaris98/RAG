@@ -157,7 +157,7 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
         else:
             lines.append("- **No person has checked the LLM judge yet.** Treat its scores as provisional.")
     lines += [
-        "- The questions were drafted by Claude. Their `review` field shows which ones a person has approved.",
+        "- The questions were drafted by Claude. Their `review` field shows if a person approved them or only an AI checked them.",
         "- With this many questions, only large differences can be seen. \"No clear difference\" does not mean \"equal\".",
         "- Web search and the semantic cache were off, so that runs can be repeated.",
     ]

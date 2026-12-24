@@ -66,7 +66,8 @@ class Question(BaseModel):
         default_factory=list, description="Text that must not appear, such as an attack's marker or a restricted fact."
     )
     drafted_by: str = "claude"
-    review: Literal["pending", "approved", "rejected"] = "pending"
+    # Only a person may approve or reject. "ai_checked" means that an AI read the question again.
+    review: Literal["pending", "ai_checked", "approved", "rejected"] = "pending"
     notes: str = ""
 
 

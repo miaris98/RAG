@@ -52,8 +52,9 @@ def is_refusal(answer: str) -> bool:
 def _holds(text: str, phrase: str) -> bool:
     """Finds a phrase, but not inside a word or a number: 60 is not in 160 or 60.5. Endings may differ (encrypt, encrypted)."""
     phrase = normalize(phrase)
+    start = "" if phrase.startswith("n't") else r"(?<!\w)(?<!\d[.,])"  # n't allowed: the end of isn't or aren't
     end = r"(?!\w|[.,]\d)" if phrase[-1].isdigit() else ""
-    return bool(re.search(rf"(?<!\w)(?<!\d[.,]){re.escape(phrase)}{end}", text))
+    return bool(re.search(start + re.escape(phrase) + end, text))
 
 
 def score_answer(question: Question, answer: str) -> Dict[str, float]:

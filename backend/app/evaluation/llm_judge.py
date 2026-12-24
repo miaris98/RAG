@@ -103,7 +103,7 @@ def judge_run(
 ) -> None:
     """Adds the judge's labels and scores to a saved run. Labels that the same judge gave before are kept."""
     started = time.perf_counter()
-    todo = [record for record in run["records"] if needs_grade(record)]
+    todo = [record for record in run["records"] if needs_grade(record) and record["id"] in questions]
     for number, record in enumerate(todo, start=1):
         question = questions[record["id"]]
         answer = text_to_grade(record["answer"])

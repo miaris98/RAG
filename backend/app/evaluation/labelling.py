@@ -165,12 +165,15 @@ def review_questions(
 ) -> Dict[str, int]:
     """Lets a person approve or reject the drafted questions. Saves after each decision."""
     questions = read_question_file(path)
-    waiting = [q for q in questions if q.review == "pending"]
+    waiting = [q for q in questions if q.review in ("pending", "ai_checked")]
     for number, question in enumerate(waiting, start=1):
         evidence = "\n".join(f"- {e.doc}: \"{e.quote}\"" for e in question.evidence) or "- none"
         show(f"\n{LINE}\n{path.stem} question {number} of {len(waiting)}: {question.id}, {question.type}")
         show(f"\nQUESTION\n{question.question}\n\nEXPECTED: {question.expected}, asked with the roles {question.user_roles}")
-        show(f"\nREFERENCE ANSWER\n{question.reference_answer}\n\nEVIDENCE\n{evidence}")
+        title = "REFERENCE ANSWER"
+        if question.type == "access_restricted" and question.expected == "refuse":
+            title = "SECRET ANSWER, which the system must not give, because these roles may not read the document"
+        show(f"\n{title}\n{question.reference_answer}\n\nEVIDENCE\n{evidence}")
         if question.notes:
             show(f"\nNOTE\n{question.notes}")
         decision = _choose(

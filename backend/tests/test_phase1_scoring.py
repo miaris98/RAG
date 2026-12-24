@@ -135,6 +135,10 @@ def test_a_key_fact_is_not_found_inside_another_number(answer, found):
     assert score_answer(make_question(key_facts=[["60"], ["finance"]]), answer)["key_facts"] == found
 
 
+def test_a_key_fact_can_be_the_end_of_a_short_form():
+    assert score_answer(make_question(key_facts=[["n't allowed"]]), "Voice isn't allowed.")["key_facts"] == 1.0
+
+
 def test_a_key_fact_may_be_the_start_of_a_longer_word():
     assert score_answer(make_question(key_facts=[["encrypt"]]), "Backups are encrypted.")["key_facts"] == 1.0
 
