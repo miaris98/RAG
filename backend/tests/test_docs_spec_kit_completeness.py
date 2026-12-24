@@ -8,11 +8,13 @@ Enforces zero documentation drift:
 5. All Spec-Kit docs are free of OWASP / prompt-injection / tool-poisoning signatures.
 """
 
+import asyncio
 import re
 from pathlib import Path
 
 from main import app
-from mcp_server import MCP_TOOL_MANIFEST
+from app.agent.operations import Caller
+from mcp_server import build_server
 from app.a2a.server import build_agent_card
 
 
@@ -56,8 +58,8 @@ def test_every_fastapi_route_mcp_tool_and_a2a_skill_documented_in_contracts():
                 missing_routes.append(f"{','.join(methods)} {path}")
     assert not missing_routes, f"Undocumented FastAPI routes in contracts/api-and-protocols.md: {missing_routes}"
 
-    for tool in MCP_TOOL_MANIFEST:
-        assert tool["name"] in contracts_text, f"Undocumented MCP tool: {tool['name']}"
+    for tool in asyncio.run(build_server(Caller("test", roles=("admin",))).list_tools()):
+        assert tool.name in contracts_text, f"Undocumented MCP tool: {tool.name}"
 
     card = build_agent_card("http://localhost:8000")
     for skill in card["skills"]:

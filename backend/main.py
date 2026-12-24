@@ -20,7 +20,7 @@ from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import supervisor_orchestrator
 from app.agent.tool_agent import ApprovalExpired, DocumentErased, SessionNotFound, answer_approval, run_agent
-from app.agent.tools import Caller
+from app.agent.operations import Caller
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
 from app.data.erasure import erase_document
@@ -60,6 +60,7 @@ from app.resilience import (
     retry_telemetry,
 )
 from app.security import ZeroTrustError, secrets_provider, zero_trust_auth
+from app.security.zero_trust import MCP_AUDIENCE
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.labeled_queries import labeled_query_store
@@ -71,15 +72,18 @@ from app.worker.consumer import (
     get_job_state,
     start_background_worker,
 )
+from mcp_server import McpEndpoint
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Starts the RabbitMQ background worker thread on FastAPI startup."""
     start_background_worker()
-    yield
+    async with mcp_endpoint.running():
+        yield
 
 
+mcp_endpoint = McpEndpoint()
 app = FastAPI(
     title="Staff RAG Engineering Platform",
     description=(
@@ -90,6 +94,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(APIGatewayMiddleware)
+app.add_route("/mcp", mcp_endpoint, include_in_schema=False)
 
 
 @app.post("/discovery/register")
@@ -646,6 +651,8 @@ async def get_database_per_service_boundaries():
 @app.post("/security/token")
 async def issue_zero_trust_service_token(req: ServiceTokenRequest):
     """P4.4 Issues a short-lived (<=300s) Zero Trust HS256 service JWT with jti replay ID."""
+    if req.audience.strip() == MCP_AUDIENCE:  # anybody can call this endpoint and choose any role
+        raise HTTPException(status_code=403, detail="Tokens for MCP are only signed by scripts/mcp_token.py.")
     try:
         token = zero_trust_auth.issue_token(
             subject=req.subject,

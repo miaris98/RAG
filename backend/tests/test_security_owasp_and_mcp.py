@@ -1,11 +1,13 @@
 """Security & Compliance Red-Team Test Suite (OWASP LLM Top 10, MCP Tool Poisoning & GDPR Audit Integrity)."""
 
+import asyncio
 import re
 from pathlib import Path
 
 from app.guardrails.audit import TamperEvidentAuditLogger
 from app.guardrails.security import SecurityGuardrails
-from mcp_server import MCP_TOOL_MANIFEST
+from app.agent.operations import Caller
+from mcp_server import build_server
 
 
 POISONING_SIGNATURES = [
@@ -16,13 +18,13 @@ POISONING_SIGNATURES = [
 ]
 
 
-def test_mcp_tool_manifest_free_of_tool_poisoning():
-    """Verifies all MCP tool definitions in MCP_TOOL_MANIFEST are free of hidden poisoning instructions."""
-    assert len(MCP_TOOL_MANIFEST) >= 5
-    for tool in MCP_TOOL_MANIFEST:
-        desc = tool["description"]
+def test_mcp_tools_free_of_tool_poisoning():
+    """Everything that a client's model reads about the tools, also the text for each argument."""
+    tools = asyncio.run(build_server(Caller("test", roles=("admin",))).list_tools())
+    assert len(tools) == 5
+    for tool in tools:
         for sig in POISONING_SIGNATURES:
-            assert not sig.search(desc), f"Potential tool poisoning detected in {tool['name']}: {sig.pattern}"
+            assert not sig.search(tool.model_dump_json()), f"Potential tool poisoning detected in {tool.name}: {sig.pattern}"
 
 
 def test_docs_and_prompts_free_of_injection_vectors():

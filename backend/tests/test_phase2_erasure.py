@@ -1,4 +1,4 @@
-"""Phase 2: the API, MCP and the agent erase a document in the same way."""
+"""Phase 2: the API and the agent erase a document in the same way."""
 
 import pytest
 
@@ -30,7 +30,7 @@ def test_erasure_reaches_every_store_and_the_audit_log(stored_document):
     assert event["event_type"] == "gdpr_article17_erasure" and event["doc_ids"] == [stored_document]
 
 
-def test_api_and_mcp_use_the_same_erasure(stored_document):
+def test_the_api_uses_the_same_erasure(stored_document):
     from fastapi.testclient import TestClient
 
     from main import app
