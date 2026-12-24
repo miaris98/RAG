@@ -87,7 +87,7 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 Say these before the interviewer finds them. They follow the Known Gaps list in the [README](../README.md#known-gaps). None are fixed yet.
 
 - **Dense search does not use Milvus.** It scans every authorized vector in memory ([hybrid.py](../backend/app/retrieval/hybrid.py)).
-- **GDPR erasure is incomplete.** It skips Milvus and the CQRS read model ([main.py](../backend/main.py)).
+- **GDPR erasure is incomplete.** It skips the copy in Milvus ([erasure.py](../backend/app/data/erasure.py)).
 - **Callers choose their own tenant and roles.** The delete endpoints check no permissions.
 - **There is no running MCP server.** [mcp_server.py](../backend/mcp_server.py) has descriptions and functions only.
 - **The CRAG grade does not change the route.** See `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py).

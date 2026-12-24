@@ -4,12 +4,13 @@ import re
 import time
 from typing import Any, Dict, List
 
+from app.agent import web_tool
 from app.agent.state import RAGGraphState
 from app.config import settings
 from app.guardrails.security import guardrails
 from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
-from app.observability.metrics import llm_circuit_breaker, web_circuit_breaker
+from app.observability.metrics import llm_circuit_breaker
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
@@ -198,27 +199,7 @@ def external_web_search(state: RAGGraphState) -> Dict[str, Any]:
     web_text = ""
 
     if state.get("enable_web_search", True):
-        if not web_circuit_breaker.allow_request():
-            web_text = "External web search skipped (Circuit Breaker OPEN)."
-        else:
-            try:
-                from langchain_community.tools import DuckDuckGoSearchRun
-
-                def _run_ddg() -> str:
-                    with bulkhead_registry.get("web_search").slot(timeout_sec=0.2):
-                        chaos_controller.maybe_inject("duckduckgo")
-                        search = DuckDuckGoSearchRun()
-                        return str(search.invoke(query)).strip()
-
-                web_text = retry_with_backoff(
-                    _run_ddg,
-                    max_attempts=2,
-                    base_delay_sec=0.01,
-                    jitter_ratio=0.1,
-                    circuit_breaker=web_circuit_breaker,
-                )
-            except Exception as exc:
-                web_text = f"External web search unavailable ({exc})."
+        web_text = web_tool.search_web(query)
     else:
         web_text = "External web search disabled by request configuration."
 

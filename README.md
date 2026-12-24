@@ -38,8 +38,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 
 - **Dense search does not use Milvus.** It scans vectors held in memory. Milvus only stores a copy, which the first search loads if the in-memory index is empty.
 - **GDPR erasure does not delete from Milvus,** so an erased document that was stored there can return after a restart.
-- **GDPR erasure also skips the CQRS read model,** so the erased document's entry stays in `GET /cqrs/read-model`.
-- **Callers choose their own tenant and roles** in the HTTP API and in the MCP functions, and the delete endpoints check no permissions.
+- **Callers choose their own tenant and roles** in the HTTP API and in the MCP functions, and the delete endpoints check no permissions. Only `/agent/query` and `/agent/approve` take the roles from a signed token, but `POST /security/token` still gives a token with any role to anybody.
 - **`mcp_server.py` is not a running MCP server yet.** It has tool descriptions and functions, but no MCP SDK or transport.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.

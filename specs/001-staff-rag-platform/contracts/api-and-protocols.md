@@ -50,6 +50,8 @@ Every HTTP response from `backend/main.py` includes:
 | `POST` | `/inventory/sql-query` | Strictly read-only `SELECT` query execution against operational SQLite (mutations return `400`). |
 | `GET` | `/agent/subagents` | Lists the 4 registered least-privilege Specialist Subagents and their allowed tool scopes. |
 | `POST` | `/agent/orchestrate` | Dispatches parallel Specialist Subagents under `SupervisorOrchestrator` with RBAC isolation & span waterfall. |
+| `POST` | `/agent/query` | The tool-calling agent answers `{text, session_id?, enable_web_search?}`. Name and roles come only from a signed `X-Service-Token`; without one the caller is an anonymous `public` reader. Extra fields such as `user_roles` return `422`. The result has `status: "done"` with the answer, or `"needs_approval"` with the exact action. A session of another user, or of a role that the caller lost, returns `404`. |
+| `POST` | `/agent/approve` | A person's decision `{session_id, approval_id, approved}` on that action, with a new token of the same user. An approval that is no longer waiting returns `409`. |
 | `GET` | `/.well-known/agent.json` | Google A2A Agent Card discovery manifest advertising skills, streaming support, and DelegatedRBAC auth. |
 | `POST` | `/a2a` | Google A2A JSON-RPC 2.0 (`tasks/send`, `tasks/get`, `tasks/cancel`) & SSE (`tasks/sendSubscribe`); verifies `X-Service-Token` JWT (`401` on invalid/replay) when supplied and enforces `X-Peer-Agent-Id` anti-confused-deputy ceilings. |
 

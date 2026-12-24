@@ -19,14 +19,19 @@ from app.agent.graph import execute_rag_pipeline, stream_rag_pipeline_sse
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import supervisor_orchestrator
+from app.agent.tool_agent import ApprovalExpired, SessionNotFound, answer_approval, run_agent
+from app.agent.tools import Caller
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
+from app.data.erasure import erase_document
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import (
+    AgentApprovalRequest,
+    AgentQueryRequest,
     CDCEventRequest,
     ChaosConfigRequest,
     DocumentInput,
@@ -161,21 +166,14 @@ async def ingest_document_async(doc: DocumentInput):
 @app.delete("/documents/{doc_id}")
 async def gdpr_erase_document(doc_id: str):
     """GDPR Article 17 Right-to-be-Forgotten: surgically deletes doc_id across all stores + logs audit."""
-    chunks_deleted = retrieval_engine.delete_by_doc_id(doc_id)
-    cache_evicted = semantic_cache.invalidate_by_doc_id(doc_id)
-    metrics_collector.record_gdpr_erasure()
-    audit_event = audit_logger.log_event(
-        event_type="gdpr_article17_erasure",
-        doc_ids=[doc_id],
-        summary=f"Erased doc_id={doc_id} ({chunks_deleted} chunks, {cache_evicted} cache entries)",
-        metadata={"chunks_deleted": chunks_deleted, "cache_evicted": cache_evicted},
-    )
+    result = erase_document(doc_id)
     return {
         "status": "erased",
         "doc_id": doc_id,
-        "chunks_deleted": chunks_deleted,
-        "cache_entries_evicted": cache_evicted,
-        "audit_event_hash": audit_event["event_hash"],
+        "chunks_deleted": result["chunks_deleted"],
+        "cache_entries_evicted": result["cache_evicted"],
+        "agent_sessions_deleted": result["agent_sessions_deleted"],
+        "audit_event_hash": result["audit_event_hash"],
     }
 
 
@@ -555,6 +553,38 @@ async def orchestrate_specialist_subagents(req: OrchestrateRequest):
         return supervisor_orchestrator.orchestrate(req)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Multi-agent orchestration failed: {exc}") from exc
+
+
+def _agent_caller(request: Request) -> Caller:
+    """Name and roles come only from the signed token. Without a token the caller is an anonymous public reader."""
+    token = request.headers.get("X-Service-Token", "").strip().removeprefix("Bearer ").strip()
+    if not token:
+        return Caller()
+    try:
+        claims = zero_trust_auth.verify_token(token)
+    except ZeroTrustError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return Caller(subject=claims["sub"], roles=tuple(claims["roles"]))
+
+
+@app.post("/agent/query")
+def ask_tool_agent(req: AgentQueryRequest, request: Request):
+    """The agent chooses its tools itself. It returns `needs_approval` before it adds or deletes a document."""
+    try:
+        return run_agent(req.text, _agent_caller(request), req.session_id, allow_web=req.enable_web_search)
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/agent/approve")
+def decide_on_agent_action(req: AgentApprovalRequest, request: Request):
+    """A person approves or declines the action that the agent waits for."""
+    try:
+        return answer_approval(req.session_id, req.approval_id, req.approved, _agent_caller(request))
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ApprovalExpired as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/.well-known/agent.json")

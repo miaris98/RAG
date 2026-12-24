@@ -18,3 +18,6 @@ secrets/
 # Cached vectors of the evaluation corpus, and runs that take two minutes to repeat
 evals/.cache/
 evals/runs/**/*.retrieval.json
+
+# Saved sessions of the tool-calling agent: they hold questions and passages
+agent_sessions.sqlite*

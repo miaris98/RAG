@@ -1,7 +1,7 @@
 """Pydantic data contracts for ingestion, RBAC, hybrid/graph retrieval, agent traces, and evaluation."""
 
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 ChunkingStrategy = Literal["parent_child", "contextual_recursive", "fixed"]
@@ -314,6 +314,26 @@ class SQLQueryRequest(BaseModel):
     """#25 Agoda OpsBot read-only SQL query payload."""
 
     sql: str = Field(..., min_length=6, max_length=1000, description="Read-only SELECT SQL query.")
+
+
+class AgentQueryRequest(BaseModel):
+    """A question for the tool-calling agent. Roles are not accepted here: they come from the signed token."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=2, max_length=2000)
+    session_id: Optional[str] = Field(default=None, max_length=64, description="Continues a session of the same user.")
+    enable_web_search: bool = Field(default=True)
+
+
+class AgentApprovalRequest(BaseModel):
+    """A person's decision on the one action that the agent waits for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(..., max_length=64)
+    approval_id: str = Field(..., max_length=100, description="The id of the action that was shown to the person.")
+    approved: StrictBool
 
 
 class OrchestrateRequest(BaseModel):

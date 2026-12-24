@@ -67,6 +67,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-010` | Agent | Multi-turn conversational memory with pronoun coreference resolution | `test_principal_rag_and_compliance.py` |
 | `FR-011` | Agent | DoorDash Inverted RAG constrained taxonomy & Ramp rule-grounded structured JSON (`POST /query-structured`) | `test_todo_inverted_rag_and_structured.py` |
 | `FR-012` | Agent | Agoda OpsBot strictly read-only SQLite live inventory fused into RAG synthesis | `test_todo_agoda_sql_inventory_tool.py` |
+| `FR-026` | Agent | Tool-calling LangGraph agent: identity from the server, limits, saved sessions, human approval of every change | `test_phase2_agent.py`, `test_phase2_sql_tool.py`, `test_phase2_erasure.py`, `test_phase2_agent_evals.py` |
 | `FR-013` | Multi-Agent | 4 least-privilege Specialist Subagents orchestrated in parallel with supervisor span waterfall | `test_todo_p3_3_specialist_subagents.py` |
 | `FR-014` | Protocols | RBAC-scoped MCP server (5 tools) & Google A2A server (Agent Card + JSON-RPC 2.0 / SSE + role ceilings) | `test_todo_p3_2_ui_mcp_and_grafana.py`, `test_todo_p3_4_google_a2a_protocol.py` |
 | `FR-015` | Security | OWASP LLM01/LLM02 PII & Prompt Injection Guardrails + MCP/Doc anti-poisoning red-team tests | `test_security_owasp_and_mcp.py`, `test_staff_plus_features.py` |

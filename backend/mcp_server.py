@@ -9,11 +9,11 @@ Exposes strict, schema-validated, RBAC-scoped RAG tools for external AI agents:
 from typing import Any, Dict, List, Optional
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
+from app.data.erasure import erase_document
 from app.guardrails.audit import audit_logger
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import DocumentInput, StructuredQueryRequest
 from app.retrieval.hybrid import retrieval_engine
-from app.retrieval.semantic_cache import semantic_cache
 
 
 MCP_TOOL_MANIFEST: List[Dict[str, Any]] = [
@@ -113,14 +113,14 @@ def mcp_ingest_document(
 
 def mcp_gdpr_erase_document(doc_id: str) -> Dict[str, Any]:
     """MCP tool handler for GDPR Article 17 surgical erasure."""
-    deleted = retrieval_engine.delete_by_doc_id(doc_id)
-    evicted = semantic_cache.invalidate_by_doc_id(doc_id)
-    ev = audit_logger.log_event(
-        event_type="mcp_gdpr_erasure",
-        doc_ids=[doc_id],
-        summary=f"MCP GDPR erasure for doc_id={doc_id}",
-    )
-    return {"status": "erased", "doc_id": doc_id, "chunks_deleted": deleted, "cache_evicted": evicted, "audit_hash": ev["event_hash"]}
+    result = erase_document(doc_id, requested_by="mcp")
+    return {
+        "status": "erased",
+        "doc_id": doc_id,
+        "chunks_deleted": result["chunks_deleted"],
+        "cache_evicted": result["cache_evicted"],
+        "audit_hash": result["audit_event_hash"],
+    }
 
 
 def mcp_query_live_sql_inventory(sql: str) -> Dict[str, Any]:

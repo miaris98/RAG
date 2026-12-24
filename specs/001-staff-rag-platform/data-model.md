@@ -74,9 +74,15 @@ erDiagram
 
 ## 4. Operational SQLite Schema (`backend/app/agent/sql_tool.py`)
 
-Strictly read-only (`SELECT` / `WITH` only; `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `ATTACH`, `PRAGMA`, and multi-statement `;` queries are blocked):
-- **`service_inventory`**: `(service_name, region, status, active_nodes, p95_latency_ms, owner_team, updated_at)`
-- **`active_incidents`**: `(incident_id, service_name, severity, error_code, summary, status, opened_at)`
+Strictly read-only (`SELECT` only; `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `ATTACH`, `PRAGMA`, and multi-statement `;` queries are blocked). SQLite itself allows only reads of these two tables, and stops a query after 2 seconds:
+- **`service_inventory`**: `(service_name, region, status, active_nodes, p95_latency_ms, error_budget_pct)`
+- **`active_incidents`**: `(incident_id, service_name, error_code, severity, owner_rotation, status)`
+
+### Saved agent sessions (`backend/app/agent/sessions.py`)
+
+A local SQLite file (`AGENT_SESSIONS_DB`, ignored by git) holds the LangGraph checkpoints of the tool-calling agent and two tables:
+- **`sessions`**: `(thread_id, used_at)`. The id is a hash of tenant, user and session. Sessions that nobody used for `AGENT_SESSION_DAYS` (30) are deleted.
+- **`session_documents`**: `(thread_id, doc_id)`. Erasing a document deletes every session that read it.
 
 ---
 
@@ -89,13 +95,14 @@ Each event logged via `audit_logger.log_event(...)` passes `summary` through:
 
 ---
 
-## 6. Pydantic v2 Schema Inventory (`backend/app/models.py` — 21 Models)
+## 6. Pydantic v2 Schema Inventory (`backend/app/models.py` — 23 Models)
 
 | Category | Models | Key Fields |
 | :--- | :--- | :--- |
 | **Ingestion & CDC** | `DocumentInput`, `CDCEventRequest`, `ChunkRecord` | `content`, `chunking_strategy`, `tenant_id`, `access_roles`, `version`, `updated_at`, `enable_contextual_enrichment`, `use_llm_contextualizer`, `enable_late_chunking`, `semantic_id`, `shard_id` |
 | **Query & Retrieval** | `QueryInput`, `RetrieveDebugRequest`, `RetrievedChunk`, `CitationItem` | `retrieval_mode`, `top_k`, `session_id`, `max_retries`, `rrf_score`, `rrf_breakdown` (`dense`/`sparse`/`graph`), `calibrated_prob`, `freshness_boost`, `version_boost`, `prompt_position`, `supporting_quote` |
 | **Structured & SQL** | `StructuredQueryRequest`, `StructuredQueryResponse`, `SQLQueryRequest` | `allowed_labels`, `classification_label`, `confidence`, `verifiable_rules_matched`, `citations`, `sql` |
+| **Tool-calling agent** | `AgentQueryRequest`, `AgentApprovalRequest` | `text`, `session_id`, `enable_web_search`, `approval_id`, `approved` |
 | **Multi-Agent** | `OrchestrateRequest`, `SubagentResult`, `OrchestrateResponse` | `force_all_subagents`, `agent_id`, `tools_used`, `compliance_audit`, `trace_id`, `waterfall_markdown` |
 | **Observability & Eval** | `PipelineTrace`, `EvaluationRequest`, `UserFeedbackRequest`, `PrewarmCacheRequest` | `trace_id`, `retrieval_funnel`, `stage_latencies_ms`, `faithfulness_score`, `enable_judge_eval`, `rating`, `queries` |
 | **P4 Microservices** | `ServiceRegistrationRequest`, `ServiceTokenRequest`, `FeatureFlagUpdateRequest`, `ChaosConfigRequest` | `service_name`, `instance_id`, `ttl_sec`, `subject`, `audience`, `flag_name`, `rollout_percentage`, `active_release_track`, `target`, `mode`, `failure_rate`, `latency_ms` |

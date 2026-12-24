@@ -51,6 +51,17 @@ class RAGSettings:
     sparse_weight: float = field(default_factory=lambda: float(os.getenv("SPARSE_WEIGHT", "1.0")))
     relevance_threshold: float = field(default_factory=lambda: float(os.getenv("RELEVANCE_THRESHOLD", "0.25")))
 
+    # Tool-calling agent. A run that reaches a limit stops and says so.
+    agent_max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "6")))
+    agent_max_seconds: float = field(default_factory=lambda: float(os.getenv("AGENT_MAX_SECONDS", "120")))
+    agent_max_tokens: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_TOKENS", "20000")))
+    agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))
+    agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS", "30")))
+    # Only these roles are offered tools that add or delete documents.
+    agent_write_roles: frozenset = field(
+        default_factory=lambda: frozenset(os.getenv("AGENT_WRITE_ROLES", "compliance,admin").split(","))
+    )
+
     # Guardrails & SOTA GLiNER-PII Settings
     enable_gliner_pii: bool = field(
         default_factory=lambda: os.getenv("ENABLE_GLINER_PII", "true").lower() == "true"

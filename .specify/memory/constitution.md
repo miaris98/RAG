@@ -28,7 +28,7 @@
 4. All documentation, prompts, and MCP tool descriptions MUST remain free of OWASP LLM01/LLM02 and MCP tool-poisoning signatures (verified by `test_security_owasp_and_mcp.py` and `test_docs_spec_kit_completeness.py`).
 
 ## Article V — GDPR Article 17 Right to Be Forgotten
-1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, and CQRS Read Projections, and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.
+1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, CQRS Read Projections, and saved agent sessions that read it, and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.
 
 ## Article VI — Resilient Microservices & Graceful Degradation
 1. External/downstream calls (`ollama_llm`, `web_search`, `milvus_vector`, `sql_opsbot`) MUST be isolated behind per-dependency `BulkheadPool` compartments, bounded `retry_with_backoff` with jitter, and `CircuitBreaker` state machines.
@@ -41,7 +41,8 @@
 
 ## Article VIII — Least-Privilege Multi-Agent & Tool Isolation
 1. Specialist Subagents (`retrieval_specialist`, `sql_ops_specialist`, `compliance_auditor`, `web_researcher`) MUST each hold only their minimum required tool scopes and execute under supervisor tracing.
-2. Operational SQL access (`backend/app/agent/sql_tool.py`) MUST strictly allow read-only `SELECT` queries and reject all DML/DDL mutations.
+2. Operational SQL access (`backend/app/agent/sql_tool.py`) MUST strictly allow read-only `SELECT` queries on its two tables, reject all DML/DDL mutations, and stop a query that runs too long.
+3. When a language model chooses the tools (`backend/app/agent/tool_agent.py`), tenant and roles MUST come from the server. No prompt, tool argument or saved session may set them. Every run MUST have a limit on steps, time and tokens, and every action that adds or deletes something MUST wait until a person approves exactly that action.
 
 ## Article IX — Eval-Driven & Test-Driven Development (EDD + TDD)
 1. Every capability MUST be introduced via TDD (Red -> Green -> Live Verification -> Merge) with zero regressions across the full `pytest backend/tests/ -v` suite.
