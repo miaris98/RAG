@@ -27,3 +27,9 @@
 - [ ] **Surface 8-Stage Retrieval Funnel & Tri-Modal RRF Breakdown in Multi-Agent Subagents UI**
   - **Problem:** `POST /agent/orchestrate` (`backend/app/agent/subagents.py`) and `run_multi_agent_supervisor_ui()` (`frontend/app.py`) display subagent summaries and the supervisor waterfall, omitting the 8-stage retrieval funnel and per-chunk RRF `(D / S / G)` explainability table shown in `Stream Live (SSE)`.
   - **Proposed Solution:** Attach `retrieval_funnel` and `retrieved_chunks` from `retrieval_specialist` onto `OrchestrateResponse` and render them in Tab 2's telemetry panel.
+
+---
+
+## Fine-Tuning Experiments
+
+- [ ] **Test the fine-tuning techniques listed in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md)** (weight-update methods, training objectives and common claims, all on one shared task).
