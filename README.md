@@ -10,6 +10,7 @@ An interview-ready, production-grade **Retrieval-Augmented Generation (RAG)** mi
 > - [**API, MCP, Google A2A & Prometheus Contracts (`specs/001-staff-rag-platform/contracts/api-and-protocols.md`)**](specs/001-staff-rag-platform/contracts/api-and-protocols.md) — Zero-drift reference for all 46 endpoints, 5 MCP tools & 4 A2A skills.
 > - [**Operations, Chaos & Security Runbook (`specs/001-staff-rag-platform/operations-runbook.md`)**](specs/001-staff-rag-platform/operations-runbook.md) — Deployment, Grafana, Canary/Blue-Green, Chaos game-days & GDPR SOPs.
 > - [**Staff RAG Interview Guide (`docs/INTERVIEW_GUIDE.md`)**](docs/INTERVIEW_GUIDE.md) — Mathematical formulations (RRF, Cross-Encoder Calibration, NDCG@K), 6 prototype anti-patterns fixed, and system design Q&A.
+> - [**Measured Baseline (`docs/BASELINE.md`)**](docs/BASELINE.md) — Test and retrieval results before the upgrade, and why the old benchmark is too easy.
 > - [**50-Company RAG Tech Blog Study (`docs/INDUSTRY_RAG_TODO.md`)**](docs/INDUSTRY_RAG_TODO.md) — Production patterns from Google, Netflix, Anthropic, Uber, DoorDash, Bloomberg, Capital One, and more.
 
 ---
