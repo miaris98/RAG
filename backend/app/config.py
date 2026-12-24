@@ -62,7 +62,10 @@ class RAGSettings:
     agent_documents: str = field(
         default_factory=lambda: os.getenv("AGENT_DOCUMENTS", "standards, security guidelines, policies and runbooks")
     )
-    # Only these roles are offered tools that add or delete documents.
+    # The agent calls its tools through the MCP server at this address. It must be the one of this same API, because
+    # erasing a document must also reach the agent's saved sessions. Empty: the agent calls the functions directly.
+    agent_mcp_url: str = field(default_factory=lambda: os.getenv("AGENT_MCP_URL", ""))
+    # Only these roles are offered tools that add or delete documents, by the agent and over MCP.
     agent_write_roles: frozenset = field(
         default_factory=lambda: frozenset(os.getenv("AGENT_WRITE_ROLES", "compliance,admin").split(","))
     )
