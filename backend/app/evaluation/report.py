@@ -104,7 +104,7 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
         rows = []
         for key, label, higher_is_better in metrics:
             first, second = values_of(a, key), values_of(b, key)
-            scored = max(len(first), len(second))
+            scored = len(first.keys() | second.keys())
             shared = first.keys() & second.keys()  # both columns and the difference cover the same questions
             first, second = ({k: v for k, v in values.items() if k in shared} for values in (first, second))
             if not shared:

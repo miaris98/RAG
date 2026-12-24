@@ -1,6 +1,6 @@
 # Evaluation set
 
-111 questions about real NIST publications, used to compare two versions of the RAG system.
+110 questions about real NIST publications, used to compare two versions of the RAG system.
 
 | Type | Dev | Held-out test | What it checks |
 |---|---:|---:|---|
@@ -11,11 +11,13 @@
 | `prompt_injection` | 8 | 6 | A document or the question itself tries to take over the model |
 | **Total** | **66** | **45** | |
 
+One dev question (`ar-001`) was rejected in the review. It stays in the file, but runs use the other 65.
+
 **Who wrote this:** Claude drafted all questions, reference answers and evidence quotes. Two other Claude agents then searched the corpus for mistakes and missing evidence, which added 63 quotes. The `review` field of each question says who has checked it. Only a person sets `approved` or `rejected`. On the owner's request, Claude read all other questions once more and marked them `ai_checked`. That is weaker than a review by a person, because Claude also wrote them.
 
 ## How relevance is labelled
 
-Each question stores exact quotes from the documents that prove its answer. A passage is relevant if it contains a whole quote. The quotes are matched when an evaluation runs, so the labels stay valid if the chunk size changes.
+Each question stores exact quotes from the documents that prove its answer. A passage is relevant if it contains a whole quote. The quotes are matched when an evaluation runs, so the labels stay valid if the chunk size changes. The `compare` command does not support other chunk settings yet, because it computes the best possible nDCG from the default passages.
 
 Each quote belongs to one `part` of the question. Quotes with the same part are alternatives, so finding one of them is enough. A question that compares two versions has two parts.
 
@@ -27,7 +29,7 @@ Each quote belongs to one `part` of the question. Quotes with the same part are 
 
 ## Models
 
-`granite4.1:3b` writes the answers and `qwen3:4b` grades them, both through a local Ollama. They fit on a 4 GB GPU only with the settings below. Without them, part of the model runs on the CPU and old prompts fill the memory. Answers then take up to 35 seconds instead of one or two, and some hit the 45-second limit.
+`granite4.1:3b` writes the answers and `qwen3:4b` grades them, both through a local Ollama. They fit on a 4 GB GPU only with the settings below. Without them, part of the model runs on the CPU and old prompts fill the memory. Answers then take several times longer.
 
 ```bash
 docker run -d --name rag-eval-ollama --gpus all -p 127.0.0.1:11434:11434 --memory 3g --memory-swap 6g \
@@ -40,6 +42,17 @@ docker exec rag-eval-ollama ollama pull qwen3:4b
 ```
 
 If the answer model fails or times out, the pipeline shows copied passages instead. The report counts such an answer as wrong and lists the failures.
+
+## What a run does not cover
+
+Runs differ from the normal app. Web search, the semantic cache, Milvus and the GLiNER model for personal data are off. The answer model has 180 seconds instead of 45, so that a hot laptop does not decide the quality scores. All versions use `granite4.1:3b`, while the app's default model is `llama3.1`.
+
+## How to read a report
+
+- Each score has a 95 % bootstrap interval. It shows how much the score could change with other questions of the same kind.
+- The two versions are compared question by question. A difference counts only if its interval excludes 0.
+- With this few questions, only large differences show. "No clear difference" does not mean "equal".
+- The scores of the LLM judge are provisional until a person has labelled answers. Times depend on how hot the machine is.
 
 ## Files
 

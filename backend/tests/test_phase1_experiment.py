@@ -424,6 +424,13 @@ def test_report_compares_faithfulness_on_the_same_answers():
     assert "| 5 of 10 |" in row and row.count("1.00 (") == 2
 
 
+def test_report_counts_questions_that_only_one_version_has_a_grade_for():
+    a, b = judged_run("old", ["20 minutes"] * 5), judged_run("new", ["20 minutes"] * 5)
+    del a["records"][0]["scores"]["correct"], b["records"][1]["scores"]["correct"]
+    [row] = [line for line in compare_runs(a, b).splitlines() if line.startswith("| Correct, says")]
+    assert "| 3 of 5 |" in row
+
+
 def test_report_says_when_the_code_differs_too():
     a, b = judged_run("old", ["20 minutes"]), judged_run("new", ["20 minutes"])
     b["environment"]["pipeline_hash"] = "other"

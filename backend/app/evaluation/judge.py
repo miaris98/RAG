@@ -1,4 +1,4 @@
-"""P2.1: LLM-as-a-Judge & Human-Calibrated RAG Evaluator (Booking.com / Dropbox Dash / Twilio / NVIDIA pattern)."""
+"""P2.1: LLM-as-a-Judge with a rule-based default. Real human labels are in labelling.py. (Booking.com / Dropbox Dash / Twilio / NVIDIA pattern)."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ HUMAN_CALIBRATION_SET: List[Dict[str, Any]] = [
 
 
 class RAGJudgeEvaluator:
-    """Evaluates answer faithfulness, query relevance, and citation/filename hallucination with human calibration."""
+    """Evaluates answer faithfulness, query relevance, and citation/filename hallucination."""
 
     def evaluate_response(
         self,
@@ -123,7 +123,7 @@ class RAGJudgeEvaluator:
         }
 
     def run_human_calibration_check(self) -> Dict[str, Any]:
-        """Measures automated judge agreement and MAE against the human-annotated calibration benchmark."""
+        """Measures automated judge agreement and MAE against the verdicts of the examples above. They were written with the code, and nothing records that a person gave them."""
         agreements = 0
         abs_errors: List[float] = []
         details: List[Dict[str, Any]] = []

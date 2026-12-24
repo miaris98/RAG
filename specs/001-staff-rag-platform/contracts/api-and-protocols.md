@@ -65,7 +65,7 @@ Every HTTP response from `backend/main.py` includes:
 | `GET` | `/compliance/audit-report` | Generates full Executive Compliance & Observability Dossier (JSON + Markdown). |
 | `POST` | `/feedback` | Records Zendesk-style thumbs-up/down feedback linked to `trace_id` and `chunk_ids`. |
 | `GET` | `/feedback` | Returns rolling satisfaction rate and recent feedback entries. |
-| `POST` | `/evaluate` | Runs 5-mode Golden QA IR Ablation Benchmark + `RAGJudgeEvaluator` & human calibration. |
+| `POST` | `/evaluate` | Runs 5-mode Golden QA IR Ablation Benchmark + `RAGJudgeEvaluator`, checked on 4 examples written in code. |
 
 ### P4 Resilient Microservices Control Plane
 | Method | Path | Purpose |

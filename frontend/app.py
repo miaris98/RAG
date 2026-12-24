@@ -1039,7 +1039,7 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
                 eval_top_k = gr.Slider(minimum=1, maximum=10, value=3, step=1, label="Evaluation Cut-off (Top-K)")
                 eval_judge_chk = gr.Checkbox(
                     value=True,
-                    label="Enable P2.1 LLM-as-a-Judge & Human-Calibration Audit",
+                    label="Enable P2.1 LLM-as-a-Judge Audit",
                 )
                 eval_btn = gr.Button("Run Full 5-Mode Retrieval Ablation Study", variant="primary")
             eval_output = gr.Markdown(value="_Click 'Run Full 5-Mode Retrieval Ablation Study' to compute metrics._")

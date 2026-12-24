@@ -1,4 +1,4 @@
-"""TDD tests for P2.1: LLM-as-a-Judge, filename/citation hallucination check, and human calibration."""
+"""TDD tests for P2.1: LLM-as-a-Judge, filename/citation hallucination check, and the written examples."""
 
 from fastapi.testclient import TestClient
 
@@ -46,7 +46,7 @@ def test_judge_detects_hallucinated_filenames_and_invalid_citations():
 
 
 def test_human_calibration_alignment_exceeds_threshold():
-    """Twilio / Booking.com pattern: automated judge must align with human-annotated calibration set."""
+    """Twilio / Booking.com pattern: automated judge must align with the examples in judge.py."""
     cal = rag_judge.run_human_calibration_check()
     assert cal["num_cases"] >= 4
     assert cal["human_agreement_rate"] >= 0.9
@@ -73,4 +73,4 @@ def test_evaluate_endpoint_includes_judge_and_calibration_report():
     assert data["judge_summary"]["mean_faithfulness"] >= 0.5
     assert data["calibration"]["human_agreement_rate"] >= 0.9
     assert "LLM-as-a-Judge" in data["markdown_report"]
-    assert "Human Calibration Agreement" in data["markdown_report"]
+    assert "Agreement with the Written Examples" in data["markdown_report"]

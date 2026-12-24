@@ -255,7 +255,7 @@ class EvaluationRequest(BaseModel):
     )
     enable_judge_eval: bool = Field(
         default=False,
-        description="Run P2.1 LLM-as-a-Judge faithfulness, hallucination audit, and human calibration check.",
+        description="Run P2.1 LLM-as-a-Judge faithfulness, hallucination audit, and the check on 4 written examples.",
     )
     use_llm_judge: bool = Field(
         default=False,

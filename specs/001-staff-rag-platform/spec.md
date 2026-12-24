@@ -42,7 +42,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 2. Live operational questions automatically fuse Agoda OpsBot read-only SQLite service/incident telemetry (`/inventory/sql-status`, `/inventory/sql-query`) with internal RAG documents.
 
 ### Journey D — Quantitative Evaluation, Judge Audit & Observability
-1. Engineers run `POST /evaluate` (or Tab 3) to execute the 5-mode IR ablation benchmark (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) plus `RAGJudgeEvaluator` (Faithfulness, Relevance, Dropbox filename/citation hallucination check, and 4-case human calibration).
+1. Engineers run `POST /evaluate` (or Tab 3) to execute the 5-mode IR ablation benchmark (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) plus `RAGJudgeEvaluator` (Faithfulness, Relevance, Dropbox filename/citation hallucination check, and 4 examples written in code).
 2. Operators monitor Tab 4, `/traces` (Langfuse-compatible hierarchical span waterfalls), `/metrics/prometheus`, and Grafana's 8-panel dashboard (`:3000`).
 
 ### Journey E — Microservices Resilience, Zero Trust & Progressive Delivery
@@ -72,7 +72,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-015` | Security | OWASP LLM01/LLM02 PII & Prompt Injection Guardrails + MCP/Doc anti-poisoning red-team tests | `test_security_owasp_and_mcp.py`, `test_staff_plus_features.py` |
 | `FR-016` | Security | Zero Trust short-lived HS256 JWTs (`exp <= 300s`, `jti` replay cache) + Least-Privilege Secrets & auto-redaction | `test_todo_p4_4_zero_trust_and_secrets.py`, `test_todo_p4_6_runtime_wiring_and_ops_ui.py` |
 | `FR-017` | Compliance | Tamper-evident SHA-256 hash-chained audit ledger, Compliance Dossier & GDPR Article 17 surgical erasure | `test_principal_rag_and_compliance.py`, `test_observability_and_audit_page.py` |
-| `FR-018` | Evaluation | 5-mode IR Ablation (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) + LLM-as-a-Judge & Human Calibration | `test_rag_pipeline.py`, `test_todo_llm_judge_and_calibration.py` |
+| `FR-018` | Evaluation | 5-mode IR Ablation (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) + rule-based judge with an optional LLM | `test_rag_pipeline.py`, `test_todo_llm_judge_and_calibration.py` |
 | `FR-019` | Observability | Langfuse-compatible hierarchical span waterfalls, Zendesk feedback loop, Prometheus & 8-panel Grafana dashboard | `test_observability_and_audit_page.py`, `test_release_polish_and_docker_stack.py` |
 | `FR-020` | Resilience | Exponential backoff + jitter retries, per-dependency Bulkheads, Circuit Breakers & L0–L3 Degradation Matrix | `test_todo_p4_1_resilience_patterns.py`, `test_todo_p4_6_runtime_wiring_and_ops_ui.py` |
 | `FR-021` | Traffic | Dynamic Service Discovery (TTL heartbeats/eviction), API Gateway Rate Limiter (`429`) & Istio STRICT mTLS mesh | `test_todo_p4_2_discovery_gateway_mesh.py` |

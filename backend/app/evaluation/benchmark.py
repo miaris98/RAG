@@ -189,11 +189,11 @@ def run_ablation_benchmark(req: EvaluationRequest) -> Dict[str, Any]:
 
 
 def _format_judge_markdown(judge_summary: Dict[str, Any], calibration: Dict[str, Any]) -> str:
-    """Formats P2.1 LLM-as-a-Judge & Human Calibration summary into Markdown."""
+    """Formats the summary of the judge and its check on the examples in judge.py."""
     lines = [
-        "### P2.1 LLM-as-a-Judge & Human-Calibrated Generation Audit",
-        f"- **Human Calibration Agreement:** `{calibration['human_agreement_rate'] * 100:.1f}%` "
-        f"(`{calibration['num_cases']}` golden cases | MAE: `{calibration['mean_absolute_error']:.3f}`)",
+        "### P2.1 LLM-as-a-Judge Generation Audit",
+        f"- **Agreement with the Written Examples:** `{calibration['human_agreement_rate'] * 100:.1f}%` "
+        f"(`{calibration['num_cases']}` examples from the code, not labelled by users | MAE: `{calibration['mean_absolute_error']:.3f}`)",
         f"- **Mean Faithfulness:** `{judge_summary['mean_faithfulness']:.3f}` | "
         f"**Answer Relevance:** `{judge_summary['mean_answer_relevance']:.3f}` | "
         f"**Citation Grounding:** `{judge_summary['mean_citation_grounding']:.3f}` | "
