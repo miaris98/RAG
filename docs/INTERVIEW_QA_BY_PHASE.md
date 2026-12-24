@@ -1,6 +1,6 @@
 # Interview Questions and Answers by Phase
 
-Each section covers one finished phase of the upgrade. Answers are written to be spoken aloud. The numbers come from [BASELINE.md](BASELINE.md) or from the linked code. For the wider design, see the [interview guide](INTERVIEW_GUIDE.md).
+Each section covers one phase of the upgrade. In Phase 1, one step is still open: no person has checked the LLM judge yet. Answers are written to be spoken aloud. The numbers come from [BASELINE.md](BASELINE.md), the linked reports or the linked code. For the wider design, see the [interview guide](INTERVIEW_GUIDE.md).
 
 ---
 
@@ -8,7 +8,7 @@ Each section covers one finished phase of the upgrade. Answers are written to be
 
 ### 1. Why can a graceful fallback be dangerous in CI?
 
-**Answer:** "A fallback hides a missing dependency. That can be right in production, but in CI it can mean you test the wrong code. My project had this problem. If LangGraph was not installed, the code quietly used a small StateGraph class that I had written myself. CI never installed LangGraph, so the agent tests passed against my substitute and not the real library. I removed the substitute, so a missing package now stops the import. I added LangGraph to the CI install step, and I wrote tests that guard both. My rule now is that a fallback must be visible, and CI should fail when an important dependency is missing."
+**Answer:** "A fallback hides a missing dependency. That can be right in production, but in CI it can mean you test the wrong code. My project had this problem. If LangGraph was not installed, the code quietly used a small StateGraph class that I had written myself. The CI setup did not install LangGraph, so the agent tests there ran against my substitute and not the real library. I removed the substitute, so a missing package now stops the import. I added LangGraph to the CI install step, and I wrote tests that guard both. My rule now is that a fallback must be visible, and CI should fail when an important dependency is missing."
 
 **Evidence:** commit `e892cc3`, [graph.py](../backend/app/agent/graph.py), [test_phase0_baseline_guards.py](../backend/tests/test_phase0_baseline_guards.py), [edd.yml](../.github/workflows/edd.yml)
 
@@ -24,7 +24,7 @@ Each section covers one finished phase of the upgrade. Answers are written to be
 
 ### 3. What does it tell you when a hash embedder matches a real one on your benchmark?
 
-**Answer:** "It tells me the benchmark is too easy, not that the hash embedder is good. I ran the same six questions with the real models and with the simple substitutes that CI uses. Hit rate at three was perfect in every mode for both. In the two reranking modes, both also had a perfect MRR of one. Dense search alone did show a gap, 0.556 against 0.472, but with six questions one changed rank can move MRR by up to 0.17, so I would not trust that gap either. A benchmark is only useful if a worse system scores worse. I kept this one as a smoke test, and a harder evaluation set is planned for Phase 1."
+**Answer:** "It tells me the benchmark is too easy, not that the hash embedder is good. I ran the same six questions with the real models and with the simple substitutes that CI uses. Hit rate at three was perfect in every mode for both. In the two reranking modes, both also had a perfect MRR of one. Dense search alone did show a gap, 0.556 against 0.472, but with six questions one changed rank can move MRR by up to 0.17, so I would not trust that gap either. A benchmark is only useful if a worse system scores worse. I kept this one as a smoke test and built a harder evaluation set in Phase 1."
 
 **Evidence:** [BASELINE.md](BASELINE.md), [benchmark.py](../backend/app/evaluation/benchmark.py), [embeddings.py](../backend/app/retrieval/embeddings.py)
 
@@ -45,3 +45,47 @@ Each section covers one finished phase of the upgrade. Answers are written to be
 **Evidence:** commit `9229d86`, [BASELINE.md](BASELINE.md)
 
 **Likely follow-up:** *Can you compare the test times in your baseline?* No. The runs were split across different numbers of processes, so the times are not directly comparable. The pass and fail counts are the useful part.
+
+---
+
+## Phase 1: Evals
+
+### 1. How do you label which passages are relevant, so that the labels survive a new chunk size?
+
+**Answer:** "I do not label chunk ids, because they change when the chunking changes. For each question I store exact quotes from the documents that prove the answer. A passage counts as relevant if it contains a whole quote, and this is checked when the evaluation runs. Many facts appear in more than one document, so quotes that prove the same thing share a part number, and finding one of them is enough. A question that compares two versions of a standard has two parts, so it only gets full recall if both are found. A script checks that every quote really exists in the corpus."
+
+**Evidence:** [evals/README.md](../evals/README.md), `score_retrieval` in [scoring.py](../backend/app/evaluation/scoring.py), [test_phase1_eval_dataset.py](../backend/tests/test_phase1_eval_dataset.py)
+
+**Likely follow-up:** *What is the weak point?* A passage that proves the answer with a sentence I did not quote counts as irrelevant. Claude drafted the questions, and two other Claude agents then added 63 missing quotes. So the first labels had gaps, and some may be left. No person has approved the questions yet.
+
+### 2. How can an evaluation give you wrong numbers without any error?
+
+**Answer:** "My own harness did it in several ways, and I found them before I trusted a result. The worst one was about failures. When the language model times out, my pipeline shows copied passages. Those passages often contain the right fact, so a dead model could score as a correct answer. Now a failed call always counts as wrong and is listed in the report. Another one was the text match: the number 60 was found inside 160. And saved results were reused after I had changed the settings file. For each problem I wrote a test that failed first. My lesson is to review the measuring code as strictly as the product, because a wrong number looks just like a right one."
+
+**Evidence:** commits `eeff2ed` and `9f2fcb4`, [experiment.py](../backend/app/evaluation/experiment.py), `test_an_answer_without_the_language_model_never_counts_as_good` in [test_phase1_experiment.py](../backend/tests/test_phase1_experiment.py)
+
+**Likely follow-up:** *Can a good production feature harm an evaluation?* Yes, my circuit breaker did. My laptop's GPU got hot and slow, and two answers took longer than the 45-second limit. The breaker then stopped calling the model for 30 seconds each time, which is right for a live service. But 39 other questions failed without ever reaching the model. Now the breaker is reset before each question, and evaluation runs have a longer time limit, so that heat does not decide the quality scores. I repeated that run instead of using its numbers.
+
+### 3. How do you keep API keys away from AI coding agents?
+
+**Answer:** "I treat a written rule as advice and put real checks behind it. The rules for agents are in one file, AGENTS.md. Then there are four checks that do not depend on the agent. The first three cover Claude Code and its subagents. The settings deny reading secret files. A hook looks at every tool call and blocks it if it touches such a file, and if the hook itself fails, the call is blocked too. Credentials are removed from the environment of the commands that the agent starts. And gitleaks scans each commit once the hook is turned on, and the CI workflow scans the whole history. It is not perfect. An agent that hides a file name inside a script could get past the hook, so I also recommend separate development keys with a spending limit."
+
+**Evidence:** commit `d12725e`, [AGENTS.md](../AGENTS.md), [guard_secrets.py](../.claude/hooks/guard_secrets.py), [test_phase1_secret_guard.py](../backend/tests/test_phase1_secret_guard.py)
+
+**Likely follow-up:** *What do you do if a key was committed?* Revoke it first. Deleting it in a new commit does not help, because it stays in the history and may have been copied already.
+
+### 4. How do you prove that a change to a RAG system helped?
+
+**Answer:** "I compare both versions on the same questions and look at the difference for each question, with a 95 percent bootstrap interval. If the interval includes zero, I do not claim an improvement. For example, my pipeline found the evidence for 81 percent of the questions, but the relevance threshold let it through to the model for only 69 percent. So I lowered the threshold. Evidence now reached the model for 77 percent, and that gain was clear, between 2 and 17 points. But correct answers only went from 54 to 59 percent, with an interval from minus 11 to plus 19, so that is not proof of anything. And the system refused less often when it should have, 59 instead of 71 percent, which is also not certain. I kept the old threshold. A better retrieval number is not the goal, better answers are."
+
+**Evidence:** [low-threshold-vs-baseline-dev.md](../evals/reports/low-threshold-vs-baseline-dev.md), [report.py](../backend/app/evaluation/report.py)
+
+**Likely follow-up:** *Why did you not run it on the held-out test set?* The test set is there to confirm a decision to change something, and there was nothing to confirm. Each look at it makes it a bit less independent, so I saved it for the next real candidate.
+
+### 5. How far can you trust an LLM as a judge?
+
+**Answer:** "Only as far as I have checked it against a person. My judge is a different model family from the one that writes the answers, and it has narrow labels: correct, wrong or refused, and supported or unsupported. I built a small tool that shows a person 50 answers without the judge's grades and then calculates Cohen's kappa, which is agreement beyond chance. Until that is done, my reports say that the judge's scores are provisional. I also learned that small technical details matter. When I cut the judge's explanation short to save time, the same answer changed from supported to unsupported. So the judge now writes its full reason before it gives the label."
+
+**Evidence:** [llm_judge.py](../backend/app/evaluation/llm_judge.py), [labelling.py](../backend/app/evaluation/labelling.py), commit `ce6499c`
+
+**Likely follow-up:** *Do you have any other sign that the judge is reasonable?* Two weak ones. It got 15 of 16 labels right on answers that I made up for a test, and for the baseline it agreed with a simple text match of the key facts in 40 of 47 answers. For 2 of 130 answers it gave no usable grade. None of this replaces a check by a person.

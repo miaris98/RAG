@@ -43,6 +43,8 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **`mcp_server.py` is not a running MCP server yet.** It has tool descriptions and functions, but no MCP SDK or transport.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
+- **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
+- **The privacy filter hides section numbers.** It takes numbers such as 5.1.1.2 for IP addresses.
 - **The key that signs service tokens has a public default.** It is only safe on your own machine. Set `ZERO_TRUST_JWT_SECRET` anywhere else. The passwords in `docker-compose.yml` are also local defaults.
 
 ---

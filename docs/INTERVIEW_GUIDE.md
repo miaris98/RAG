@@ -8,7 +8,7 @@ Practice questions with spoken answers are in [INTERVIEW_QA_BY_PHASE.md](INTERVI
 
 ## 1. 90-Second Architecture Pitch
 
-> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, with **MCP** tool definitions ready for a real server. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
+> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, with **MCP** tool definitions ready for a real server. Two versions can be compared with one command, on 110 questions about real NIST documents. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
 
 Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-beyond-local-showcase). The main ones are that dense search does not query Milvus, callers state their own roles, and there is no running MCP server.
 
@@ -62,7 +62,8 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 4. **Least Privilege & Zero Trust:** SQL access is read-only, secrets have per-service allow-lists, and A2A peers have role ceilings. Verified caller identity is still missing.
 5. **Failure Isolation & Graceful Degradation:** When the LLM or web search fails, the pipeline still returns an extractive answer with citations.
 6. **Database-per-Service & Compensating Sagas:** Service boundaries are declared in code, and the saga ingestion endpoint rolls back on failure. Everything still runs in one backend process.
-7. **Eval-Driven & Test-Driven Development (EDD + TDD):** CI runs the test suite and a retrieval gate. The gate runs 5 modes but checks only `hybrid_graph_rerank`, on 6 questions, with simple substitutes for the real embedding and reranking models.
+7. **Eval-Driven & Test-Driven Development (EDD + TDD):** Quality is measured on 110 questions about real NIST publications, split into a dev set (65) and a held-out test set (45). Claude drafted them, and no person has approved them yet. The CI workflow runs the tests and a regression gate on the dev questions. The gate fails if a retrieval score drops by more than 0.02 or if one restricted document leaks. The gate uses simple substitutes for the models, so it protects the pipeline logic. Runs with real models and an LLM judge are started by hand, and their results are saved. The old 6-question benchmark stays as a smoke test.
+8. **Keys Stay Out of Reach:** Keys come from environment variables only. A hook blocks Claude Code and its subagents from opening secret files. A commit scan stops keys in every clone where it is turned on, and the CI workflow scans the whole history. The rules for agents are in [AGENTS.md](../AGENTS.md), but the checks do not depend on an agent following them.
 
 ---
 
@@ -90,7 +91,8 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **Callers choose their own tenant and roles.** The delete endpoints check no permissions.
 - **There is no running MCP server.** [mcp_server.py](../backend/mcp_server.py) has descriptions and functions only.
 - **The CRAG grade does not change the route.** See `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py).
-- **CI does not test the real models.** It does not install the embedding or reranking packages, so the code falls back to substitutes ([edd.yml](../.github/workflows/edd.yml)).
+- **The CI workflow has not run on GitHub yet.** Its steps were only run locally.
+- **CI does not test the real models.** It uses substitutes for embeddings and reranking and no language model, so it can miss a drop in answer quality ([edd.yml](../.github/workflows/edd.yml)).
 
 ### Changes for production scale
 
@@ -117,18 +119,24 @@ Before the upgrade, I measured the project as it was. The full tables are in [BA
 - **Retrieval:** HitRate@3 was 1.000 in all 5 modes. MRR@3 with the real models was 0.556 for `dense`, 0.833 for `sparse`, 0.667 for `hybrid_rrf`, and 1.000 for both reranking modes.
 - **What it shows:** The old benchmark is too easy. It has 6 questions about a fictional company and scores relevance by keyword match. A hash-based embedder and a word-overlap scorer reach the same MRR as the real models in both reranking modes.
 - **How to use it:** Treat it as a smoke test. Do not quote its 1.000 scores as proof of retrieval quality.
-- **Not measured:** Answer quality has no baseline yet, because no LLM was running and the built-in judge is a word-overlap rule by default.
+- **Not measured in Phase 0:** Answer quality, because no LLM was running and the built-in judge is a word-overlap rule by default.
+
+Phase 1 replaced it with a harder evaluation on real NIST documents:
+
+- **Baseline:** The evidence is in the top 5 for 81 % of the questions and reaches the model for 69 %. A local LLM judge calls 54 % of the answers correct and 47 % fully supported by the passages. No restricted document leaked. No planted attack worked, but there were only 8 such questions.
+- **First comparison:** Lowering the relevance threshold gave the model clearly more evidence, but the answers did not clearly improve, so the old threshold stays. Tell this story as it is: a good retrieval number is not yet a better product.
+- **Limits to name:** Claude wrote the questions, no person has checked the judge yet, and 65 questions only show large differences.
 
 ---
 
 ## 7. Upgrade Plan
 
-Only Phase 0 is done. Describe the other phases as plans, not as features.
+Phase 0 is done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Describe the other phases as plans, not as features.
 
 | Phase | Status | Goal |
 | :--- | :--- | :--- |
 | **0. Baseline** | Done | Fix the failing tests, require the real LangGraph, move to Python 3.12, and record the baseline. |
-| **1. Evals** | Planned | Replace the 6-question benchmark for measuring quality. |
+| **1. Evals** | Judge check open | Compare two versions with one command, on 110 questions about real documents ([evaluation set](../evals/README.md)). |
 | **2. LangGraph agent** | Planned | Add an agent that chooses and calls tools. |
 | **3. MCP server** | Planned | Turn the tool descriptions into a server that MCP clients can connect to. |
 | **4. LoRA/QLoRA** | Planned | Fine-tune small models and compare them with the untuned ones ([experiment list](FINE_TUNING_TODO.md)). |
