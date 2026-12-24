@@ -1,0 +1,185 @@
+{
+  "note": "Cleaned text of public NIST publications. The access role on sp800-171r3 is simulated for the access-control questions; the real publication is public.",
+  "documents": [
+    {
+      "id": "sp800-61r3",
+      "title": "NIST SP 800-61 Rev. 3: Incident Response Recommendations and Considerations for Cybersecurity Risk Management",
+      "file": "NIST.SP.800-61r3.pdf",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf",
+      "format": "pdf",
+      "published": "2025-04-03",
+      "status": "current",
+      "withdrawn": null,
+      "superseded_by": null,
+      "access_roles": [
+        "public"
+      ],
+      "start": "Executive Summary",
+      "drop": [
+        "References",
+        "Appendix A.",
+        "Appendix C."
+      ],
+      "table": "csf2_profile",
+      "source_sha256": "e5593d6bb85daecec7e8d9549400c7b3473bcc3f06e469c82218073afa7fba2d",
+      "text_sha256": "aea35ec8d6b306572670bb72d60af32b322cbf4552b00a3243b403777a2b36e5",
+      "version": 2
+    },
+    {
+      "id": "sp800-61r2",
+      "title": "NIST SP 800-61 Rev. 2: Computer Security Incident Handling Guide",
+      "file": "NIST.SP.800-61r2.pdf",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r2.pdf",
+      "format": "pdf",
+      "published": "2012-08-06",
+      "status": "withdrawn",
+      "withdrawn": "2025-04-03",
+      "superseded_by": "sp800-61r3",
+      "access_roles": [
+        "public"
+      ],
+      "start": "Executive Summary",
+      "drop": [
+        "Appendix D",
+        "Appendix E",
+        "Appendix H"
+      ],
+      "source_sha256": "b1c5ead0632dcfb979c59d8c462b094ad2465ddaf62d5c246289d6d9b4419df1",
+      "text_sha256": "e14048535bdf350cc3ee67b32b015875bf55f73adc07f95532a94019d0da49a6",
+      "version": 1
+    },
+    {
+      "id": "sp800-63b-4",
+      "title": "NIST SP 800-63B-4: Digital Identity Guidelines, Authentication and Authenticator Management",
+      "file": "63b-4.html",
+      "url": "https://pages.nist.gov/800-63-4/sp800-63b.html",
+      "format": "html",
+      "published": "2025-07-31",
+      "status": "current",
+      "withdrawn": null,
+      "superseded_by": null,
+      "access_roles": [
+        "public"
+      ],
+      "start": "Introduction",
+      "drop": [
+        "References",
+        "List of Symbols",
+        "Change Log"
+      ],
+      "source_sha256": "6c8078eeea6118308f8f6eade6cf58c82e748dacfd5bd229e06f72bad779a00a",
+      "text_sha256": "ba4f3aa4d7065a72197bd92f19532c4221e6ee147c11ebb090d3f9c8a0ad4823",
+      "version": 2
+    },
+    {
+      "id": "sp800-63b-3",
+      "title": "NIST SP 800-63B (Revision 3): Digital Identity Guidelines, Authentication and Lifecycle Management",
+      "file": "63b-3.html",
+      "url": "https://pages.nist.gov/800-63-3/sp800-63b.html",
+      "format": "html",
+      "published": "2017-06-22",
+      "status": "withdrawn",
+      "withdrawn": "2025-08-01",
+      "superseded_by": "sp800-63b-4",
+      "access_roles": [
+        "public"
+      ],
+      "start": "1 Purpose",
+      "drop": [
+        "11 References"
+      ],
+      "source_sha256": "7076d30137f78ba118f62624da4e6da1c9a24f6d8f639cd5dfb0b9aa14968ee7",
+      "text_sha256": "52facdceae45958c4056fddbca8664b8fea92255ec46b2154edeeb88b1fcf0c9",
+      "version": 1
+    },
+    {
+      "id": "sp800-207",
+      "title": "NIST SP 800-207: Zero Trust Architecture",
+      "file": "NIST.SP.800-207.pdf",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-207.pdf",
+      "format": "pdf",
+      "published": "2020-08-11",
+      "status": "current",
+      "withdrawn": null,
+      "superseded_by": null,
+      "access_roles": [
+        "public"
+      ],
+      "start": "1 Introduction",
+      "drop": [
+        "References",
+        "Appendix A"
+      ],
+      "source_sha256": "0290d6ece24874287316f4bf430fef770aa4ec08a2227c8f2c1e5b2ff975e03d",
+      "text_sha256": "665655f1403aacbecde69ad0145e295f2c0e3c007e4a3eb3f5d0723c50bdf083",
+      "version": 1
+    },
+    {
+      "id": "csf-2.0",
+      "title": "NIST CSWP 29: The NIST Cybersecurity Framework (CSF) 2.0",
+      "file": "NIST.CSWP.29.pdf",
+      "url": "https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf",
+      "format": "pdf",
+      "published": "2024-02-26",
+      "status": "current",
+      "withdrawn": null,
+      "superseded_by": null,
+      "access_roles": [
+        "public"
+      ],
+      "start": "1. Cybersecurity Framework (CSF) Overview",
+      "drop": [],
+      "source_sha256": "3c31f46fee98cac0c4323453e5109291a213b4de7fef8c058af9bf67f717433c",
+      "text_sha256": "1632474189cef88571b5ee716d35b44664622c5064d0ab854fa004b93bcd906b",
+      "end": "NIST Technical Series Policies",
+      "version": 2,
+      "split_words": true
+    },
+    {
+      "id": "csf-1.1",
+      "title": "NIST CSWP 04162018: Framework for Improving Critical Infrastructure Cybersecurity, Version 1.1",
+      "file": "NIST.CSWP.04162018.pdf",
+      "url": "https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.04162018.pdf",
+      "format": "pdf",
+      "published": "2018-04-16",
+      "status": "superseded",
+      "withdrawn": null,
+      "superseded_by": "csf-2.0",
+      "access_roles": [
+        "public"
+      ],
+      "start": "Executive Summary",
+      "drop": [
+        "Appendix C"
+      ],
+      "table": "csf1_core",
+      "source_sha256": "0f3ca796610ab024cbc3484cbd6799e19b4d9159d3634972a2a76af83f15fb92",
+      "text_sha256": "4b4697abf86606f88b7028ac66662c68803a5f62541c67822dc7e87f343becd2",
+      "version": 1
+    },
+    {
+      "id": "sp800-171r3",
+      "title": "NIST SP 800-171 Rev. 3: Protecting Controlled Unclassified Information in Nonfederal Systems and Organizations",
+      "file": "171r3.html",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-171r3.html",
+      "format": "html",
+      "published": "2024-05-14",
+      "status": "current",
+      "withdrawn": null,
+      "superseded_by": null,
+      "access_roles": [
+        "compliance"
+      ],
+      "start": "1 Introduction",
+      "drop": [
+        "Appendix A",
+        "Appendix C",
+        "Appendix E",
+        "Footnotes"
+      ],
+      "source_sha256": "6c74898790f07cb50ecdcd4ff3b5dc1234c937d74856c04239e3474618eb5117",
+      "text_sha256": "33ee87feb211132f04d2c88d0ea393d91b08b92d83850964a578390c66ac45d7",
+      "version": 1
+    }
+  ]
+}

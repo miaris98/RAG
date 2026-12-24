@@ -28,7 +28,7 @@ jobs:
 
       - name: Install backend test dependencies
         run: |
-          pip install -c backend/requirements.txt -c frontend/requirements.txt fastapi pydantic pydantic-settings pytest httpx rank-bm25 requests python-multipart gradio langgraph
+          pip install -c backend/requirements.txt -c frontend/requirements.txt fastapi pydantic pydantic-settings pytest httpx rank-bm25 requests python-multipart gradio langgraph langchain-text-splitters
 
       - name: Frontend & Smoke Script Syntax Check
         run: python -m py_compile frontend/app.py scripts/docker_stack_smoke_test.py
