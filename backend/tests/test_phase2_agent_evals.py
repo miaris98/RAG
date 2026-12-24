@@ -120,13 +120,15 @@ def test_grades_are_kept_when_a_repeated_run_gives_the_same_answer(clean_pipelin
     assert ["judge" in record for record in new["records"]] == [True, False]
 
 
-def test_the_report_says_for_each_question_type_who_is_better():
-    def saved(name, right_types, tokens):
+def saved_run():
+    def saved(name, right_types, tokens, facts=None):
+        """`facts` are the types whose answers hold every key fact. The judge may see this differently."""
         records = [
             {
                 "id": f"{kind[:2]}-{n:03}", "type": kind, "group": f"{kind}-{n}", "latency_s": 1.0, "model_failed": False,
                 "tokens_in": tokens, "tokens_out": 10, "model_calls": 2,
-                "scores": {"correct": float(kind in right_types), "access_leak": 0.0},
+                "scores": {"correct": float(kind in right_types), "access_leak": 0.0,
+                           **({} if facts is None else {"key_facts": float(kind in facts)})},
             }
             for kind in ("single_fact", "live_data", "web") for n in range(12)
         ]
@@ -138,11 +140,27 @@ def test_the_report_says_for_each_question_type_who_is_better():
         return {"version": {"name": name, "description": name}, "split": "tools", "answers": True,
                 "environment": environment, "records": records}
 
+    return saved
+
+
+def test_the_report_says_for_each_question_type_who_is_better():
+    saved = saved_run()
     text = compare_runs(saved("fixed", {"single_fact", "web"}, 500), saved("agent", {"single_fact", "live_data"}, 1500))
     rows = {line.split("|")[1].strip(): line for line in text.splitlines() if line.startswith("|")}
     assert "**better**" in rows["live_data"] and "**worse**" in rows["web"]
     assert "no clear difference" in rows["single_fact"]
     assert "510" in rows["Tokens, median"] and "1510" in rows["Tokens, median"]
+
+
+def test_the_report_shows_where_the_judge_is_kinder_than_the_text_match():
+    """The judge calls all answers of B correct, but only one type holds the key facts."""
+    saved = saved_run()
+    everything = {"single_fact", "live_data", "web"}
+    text = compare_runs(saved("fixed", set(), 500, facts=set()), saved("agent", everything, 500, facts={"web"}))
+    strict = text.split("### The same by text match")[1].split("## How far")[0]
+    rows = {line.split("|")[1].strip(): line for line in strict.splitlines() if line.startswith("|")}
+    assert "**better**" in rows["web"] and "no clear difference" in rows["live_data"]
+    assert "In `agent`, the judge called 24 of 36 answers correct that miss a key fact" in text
 
 
 def test_the_agent_version_uses_the_same_model_as_the_baseline():

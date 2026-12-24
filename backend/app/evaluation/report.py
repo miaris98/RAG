@@ -69,6 +69,20 @@ def _overall(record: Dict[str, Any]) -> Optional[float]:
     return record["scores"].get("correct", record["scores"].get("correct_refusal"))
 
 
+def _by_type(a: List[Dict[str, Any]], b: List[Dict[str, Any]], value: Any, groups: Dict[str, str]) -> List[str]:
+    """One row for each question type. `value` gives the score of a record, or None if it has none."""
+    pairs = [(x, y) for x, y in zip(a, b) if value(x) is not None and value(y) is not None]
+    rows = []
+    for kind in sorted({x["type"] for x, _ in pairs}):
+        first, second = ({pair[i]["id"]: value(pair[i]) for pair in pairs if pair[0]["type"] == kind} for i in (0, 1))
+        difference = bootstrap_difference(first, second, groups)
+        rows.append(
+            f"| {kind} | {len(first)} | {sum(first.values()):.0f} | {sum(second.values()):.0f} "
+            f"| {_signed(difference)} | {verdict(difference, True)} |"
+        )
+    return ["", "| Type | Questions | A right | B right | B − A | B is |", "|---|---:|---:|---:|---|---|", *rows] if rows else []
+
+
 def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[str, Any]] = None) -> str:
     """`agreement` is the result of labelling.measure_agreement, if a person has labelled answers."""
     ids_a, ids_b = [[r["id"] for r in run["records"]] for run in (a, b)]
@@ -150,18 +164,18 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
     pairs = [(x, y) for x, y in zip(a["records"], b["records"]) if _overall(x) is not None and _overall(y) is not None]
     if pairs:
         lines += ["", "## Right behaviour by question type", "",
-                  "A correct answer, or a refusal where one was expected. These groups are small, so read them as hints.",
-                  "", "| Type | Questions | A right | B right | B − A | B is |", "|---|---:|---:|---:|---|---|"]
-        for kind in sorted({x["type"] for x, _ in pairs}):
-            first, second = ({pair[i]["id"]: _overall(pair[i]) for pair in pairs if pair[0]["type"] == kind} for i in (0, 1))
-            difference = bootstrap_difference(first, second, groups)
-            lines.append(
-                f"| {kind} | {len(first)} | {sum(first.values()):.0f} | {sum(second.values()):.0f} "
-                f"| {_signed(difference)} | {verdict(difference, True)} |"
-            )
+                  "A correct answer, or a refusal where one was expected, says the LLM judge. These groups are small, so read "
+                  "them as hints."]
+        lines += _by_type(a["records"], b["records"], _overall, groups)
         gained = [x["id"] for x, y in pairs if _overall(x) < _overall(y)]
         lost = [x["id"] for x, y in pairs if _overall(x) > _overall(y)]
         lines += ["", f"Right only in B: {', '.join(gained) or 'none'}", "", f"Right only in A: {', '.join(lost) or 'none'}"]
+
+        strict = _by_type(a["records"], b["records"], lambda record: record["scores"].get("key_facts"), groups)
+        if strict:
+            lines += ["", "### The same by text match", "",
+                      "Counts an answer only if it holds every key fact. This is stricter than the judge and misses unusual "
+                      "wording. Trust a difference most if both tables show it.", *strict]
 
     lines += ["", "## How far to trust this", ""]
     if a["answers"]:
@@ -174,6 +188,15 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
                 )
         else:
             lines.append("- **No person has checked the LLM judge yet.** Treat its scores as provisional.")
+        for run in (a, b):
+            both = [r["scores"] for r in run["records"] if {"correct", "key_facts"} <= r["scores"].keys()]
+            if both:
+                kind = sum(s["correct"] > s["key_facts"] for s in both)
+                harsh = sum(s["correct"] < s["key_facts"] for s in both)
+                lines.append(
+                    f"- In `{run['version']['name']}`, the judge called {kind} of {len(both)} answers correct that miss a key fact "
+                    f"by text match, and {harsh} wrong that hold all of them."
+                )
     lines += [
         "- The questions were drafted by Claude. Their `review` field shows if a person approved them or only an AI checked them.",
         "- With this many questions, only large differences can be seen. \"No clear difference\" does not mean \"equal\".",
