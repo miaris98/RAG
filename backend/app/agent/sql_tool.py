@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 
@@ -19,14 +20,27 @@ LIVE_SQL_TRIGGER_RE = re.compile(
 )
 
 
+TABLES = ("service_inventory", "active_incidents")
+
+
+def _allow_only_reading(action: int, table: str, *_: Any) -> int:
+    """SQLite asks this for every single step of a query, so a clever spelling cannot get around it."""
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION) or (action == sqlite3.SQLITE_READ and table in TABLES):
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
 class LiveSQLInventoryTool:
     """Thread-safe read-only SQLite live inventory & incident store fused with vector RAG."""
 
-    def __init__(self):
+    def __init__(self, max_seconds: float = 2.0):
         self._lock = threading.Lock()
+        self._max_seconds = max_seconds
         self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._seed_tables()
+        self._conn.set_authorizer(_allow_only_reading)
+        self._conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 100_000)  # no query can fill the memory with one value
 
     def _seed_tables(self) -> None:
         with self._lock:
@@ -74,10 +88,22 @@ class LiveSQLInventoryTool:
             raise ValueError("Destructive or schema-modifying SQL keywords are blocked.")
 
         with self._lock:
-            cur = self._conn.cursor()
-            cur.execute(cleaned)
-            rows = [dict(r) for r in cur.fetchall()[:100]]
-            cols = [desc[0] for desc in (cur.description or [])]
+            deadline = time.monotonic() + self._max_seconds
+            self._conn.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+            try:
+                cur = self._conn.cursor()
+                cur.execute(cleaned)
+                rows = [dict(r) for r in cur.fetchmany(100)]
+                cols = [desc[0] for desc in (cur.description or [])]
+                cur.close()
+            except sqlite3.Error as error:
+                if "interrupted" in str(error):
+                    raise ValueError(f"The query took longer than {self._max_seconds} seconds and was stopped.") from error
+                if "not authorized" in str(error) or "prohibited" in str(error):
+                    raise ValueError(f"Queries may only read the tables {' and '.join(TABLES)}.") from error
+                raise ValueError(f"SQLite could not run the query: {error}") from error
+            finally:
+                self._conn.set_progress_handler(None, 0)
         return {
             "sql": cleaned,
             "columns": cols,
