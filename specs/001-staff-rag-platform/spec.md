@@ -1,7 +1,7 @@
 # System Specification — Staff+ Production RAG Microservices Platform
 
 > **Spec-Kit Artifact:** `specs/001-staff-rag-platform/spec.md`
-> **Status:** Implemented & Verified (`89` automated TDD/security/spec tests, `50/50` industry RAG patterns, `P0–P4.6` complete)
+> **Status:** Implemented & Verified (automated TDD/security/spec tests, `50/50` industry RAG patterns, `P0–P4.6` complete)
 
 ---
 

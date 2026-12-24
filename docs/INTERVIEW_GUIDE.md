@@ -53,7 +53,7 @@ Codified in [constitution.md](file:///c:/Users/you/Desktop/RAG/.specify/memory/c
 4. **Least Privilege & Zero Trust:** Subagents, SQL OpsBot, secrets, and A2A peers operate under minimal scoped permissions and short-lived replay-protected tokens.
 5. **Failure Isolation & Graceful Degradation:** Slow or failing external dependencies never crash core citation-grounded RAG.
 6. **Database-per-Service & Compensating Sagas:** Services own their datastores behind APIs; multi-store writes roll back cleanly on failure.
-7. **Eval-Driven & Test-Driven Development (EDD + TDD):** Every feature is backed by Red-Green-Verify tests (`89` tests) and a CI 5-mode IR regression gate.
+7. **Eval-Driven & Test-Driven Development (EDD + TDD):** Every feature is backed by Red-Green-Verify tests and a CI 5-mode IR regression gate.
 
 ---
 

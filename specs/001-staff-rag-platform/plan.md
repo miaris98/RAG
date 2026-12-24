@@ -106,7 +106,7 @@ stateDiagram-v2
 | `backend/main.py` | FastAPI gateway exposing 46 HTTP/SSE/JSON-RPC endpoints and mounting `APIGatewayMiddleware`. |
 | `backend/mcp_server.py` | RBAC-scoped MCP server exposing 5 read/write/compliance tools with zero tool-poisoning surface. |
 | `backend/debug.py` | CLI diagnostic runner for local corpus seeding, retrieval inspection, and 5-mode ablation benchmarks. |
-| `backend/tests/` | Automated TDD, Security/OWASP, IR Ablation, Subagents, Google A2A, Microservices, Release Polish & Spec-Kit integrity test suite (`89` tests). |
+| `backend/tests/` | Automated TDD, Security/OWASP, IR Ablation, Subagents, Google A2A, Microservices, Release Polish & Spec-Kit integrity test suite. |
 | `frontend/app.py` | 4-Tab Gradio Studio (Ingestion/PDF/CDC, SSE & Multi-Agent Query Studio, 5-Mode Eval & Judge, Compliance Audit & P4 Microservices Ops). |
 | `deploy/mesh/` | Istio `STRICT` mTLS `PeerAuthentication` and `DestinationRule` retry/outlier-detection traffic manifests. |
 | `deploy/k8s/` | Immutable Kubernetes `Deployment` (`readOnlyRootFilesystem`, `runAsNonRoot`, digest-pinned), `Service`, `HPA`, `PDB`, and zero-trust `NetworkPolicy`. |
