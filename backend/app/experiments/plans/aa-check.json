@@ -1,0 +1,11 @@
+{
+  "name": "aa-check",
+  "hypothesis": "Both variants are the same, so there must be no difference. If one shows up, the measurement is broken.",
+  "treatment": {},
+  "treatment_percent": 50,
+  "main_metric": "satisfied",
+  "expected_baseline": 0.54,
+  "smallest_useful_effect": 0.1,
+  "users_per_variant": 400,
+  "guardrails": {"refused": 0.1, "latency_ms": 1000}
+}

@@ -70,6 +70,10 @@ class RAGSettings:
         default_factory=lambda: frozenset(os.getenv("AGENT_WRITE_ROLES", "compliance,admin").split(","))
     )
 
+    # The A/B test that runs now: the name of a plan in app/experiments/plans. Empty: no test.
+    experiment: str = field(default_factory=lambda: os.getenv("EXPERIMENT", ""))
+    experiments_db: str = field(default_factory=lambda: os.getenv("EXPERIMENTS_DB", "experiments.sqlite"))
+
     # Guardrails & SOTA GLiNER-PII Settings
     enable_gliner_pii: bool = field(
         default_factory=lambda: os.getenv("ENABLE_GLINER_PII", "true").lower() == "true"

@@ -79,6 +79,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-021` | Traffic | Dynamic Service Discovery (TTL heartbeats/eviction), API Gateway Rate Limiter (`429`) & Istio STRICT mTLS mesh | `test_todo_p4_2_discovery_gateway_mesh.py` |
 | `FR-022` | Data | Database-per-Service ownership boundaries, Ingestion/GDPR Sagas with compensating rollbacks & CQRS read model | `test_todo_p4_3_saga_and_cqrs.py` |
 | `FR-023` | Delivery | Immutable K8s & Terraform IaC manifests, Canary `%` Feature Flags, Blue-Green `X-Release-Track` & Gated Chaos | `test_todo_p4_5_iac_progressive_delivery_chaos.py` |
+| `FR-027` | Delivery | A/B tests with a written plan, one fixed variant for each user, separate cache entries, a sample ratio check and a hidden effect until the planned size | `test_phase5_experiments.py`, `test_phase5_simulation.py` |
 | `FR-024` | Frontend | 4-Tab Gradio Observability, Eval, Compliance & P4 Microservices Ops Studio | `test_todo_p4_6_runtime_wiring_and_ops_ui.py` + live Playwright Chrome checks |
 | `FR-025` | Docs / CI | EDD GitHub Actions gate, live Docker stack smoke runner & zero-drift Spec-Kit integrity tests | `test_release_polish_and_docker_stack.py`, `test_docs_spec_kit_completeness.py` |
 

@@ -379,6 +379,8 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
             "agent_tools_ms": round(state["tool_seconds"] * 1000, 2),
         },
         total_latency_ms=round((state["model_seconds"] + state["tool_seconds"]) * 1000, 2),
+        tokens_in=state["tokens_in"],
+        tokens_out=state["tokens_out"],
     )
     return {
         "messages": [AIMessage(content=checked, id=last.id if text and isinstance(last, AIMessage) else None)],

@@ -55,6 +55,14 @@ class FeatureFlagManager:
             self._flags[flag_name] = entry
             return dict(entry)
 
+    def exists(self, flag_name: str) -> bool:
+        with self._lock:
+            return flag_name in self._flags
+
+    def is_enabled(self, flag_name: str) -> bool:
+        with self._lock:
+            return bool(self._flags.get(flag_name, {}).get("enabled"))
+
     def evaluate(self, flag_name: str, subject_key: str = "default") -> bool:
         """Deterministically evaluates whether subject_key falls in the canary percentage bucket."""
         with self._lock:

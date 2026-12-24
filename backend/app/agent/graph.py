@@ -2,7 +2,7 @@
 
 import json
 import time
-from typing import Any, Dict, Iterator
+from typing import Any, Dict, Iterator, Optional
 
 from langgraph.graph import END, StateGraph
 
@@ -17,6 +17,7 @@ from app.agent.nodes import (
     verify_faithfulness_self_rag,
 )
 from app.agent.state import RAGGraphState
+from app.experiments.assignment import Visit, enter, record
 from app.guardrails.audit import audit_logger
 from app.memory.conversation import conversation_memory
 from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
@@ -66,7 +67,7 @@ def build_rag_state_graph():
 rag_compiled_graph = build_rag_state_graph()
 
 
-def _build_initial_state(query_input: QueryInput) -> RAGGraphState:
+def _build_initial_state(query_input: QueryInput, visit: Optional[Visit] = None) -> RAGGraphState:
     return {
         "query": query_input.text,
         "retrieval_mode": query_input.retrieval_mode,
@@ -83,6 +84,7 @@ def _build_initial_state(query_input: QueryInput) -> RAGGraphState:
         "critique_history": [],
         "tools_used": [],
         "stage_latencies_ms": {},
+        **(visit.settings if visit else {}),
     }
 
 
@@ -113,6 +115,8 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         session_id=query_input.session_id,
         stage_latencies_ms=final_state.get("stage_latencies_ms") or {},
         total_latency_ms=total_ms,
+        tokens_in=final_state.get("tokens_in", 0),
+        tokens_out=final_state.get("tokens_out", 0),
         retrieved_chunks=retrieved_models,
         retrieval_funnel=final_state.get("retrieval_funnel") or {},
         citations=citation_models,
@@ -127,8 +131,11 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
     }
 
 
-def _record_observability_and_audit(query_input: QueryInput, output: Dict[str, Any]) -> None:
+def _record_observability_and_audit(
+    query_input: QueryInput, output: Dict[str, Any], visit: Optional[Visit] = None
+) -> None:
     trace = output["trace"]
+    trace["experiment"] = visit.shown if visit else None  # not the one of a cached answer
     metrics_collector.record_query(
         latency_ms=trace["total_latency_ms"],
         cache_hit=trace["cache_hit"],
@@ -143,6 +150,7 @@ def _record_observability_and_audit(query_input: QueryInput, output: Dict[str, A
     chunk_ids = [c["chunk_id"] for c in trace.get("retrieved_chunks", []) if c.get("chunk_id")]
     trace_id = trace_collector.record_trace(query_input, output)
     trace["trace_id"] = trace_id
+    record(visit, output)
     audit_logger.log_event(
         event_type="rag_query",
         actor_tenant=query_input.tenant_id,
@@ -183,6 +191,7 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
         return out
 
     # 1. Role-Scoped Semantic Query Cache (skip when session_id has follow-up context)
+    visit = enter(query_input)
     if query_input.enable_semantic_cache and not query_input.session_id:
         cached = semantic_cache.lookup(
             query=query_input.text,
@@ -190,20 +199,22 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             user_roles=query_input.user_roles,
             retrieval_mode=query_input.retrieval_mode,
             enable_web_search=query_input.enable_web_search,
+            variant=visit.cache_scope if visit else "",
         )
         if cached is not None:
             cache_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
             trace["total_latency_ms"] = cache_ms
+            trace["tokens_in"] = trace["tokens_out"] = 0  # this answer cost nothing
             tools = list(cached["tools"])
             if "semantic_cache" not in tools:
                 tools.insert(0, "semantic_cache")
             out = {"answer": cached["answer"], "tools": tools, "trace": trace}
-            _record_observability_and_audit(query_input, out)
+            _record_observability_and_audit(query_input, out, visit)
             return out
 
-    final_state: RAGGraphState = rag_compiled_graph.invoke(_build_initial_state(query_input))
+    final_state: RAGGraphState = rag_compiled_graph.invoke(_build_initial_state(query_input, visit))
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     output = _package_output(query_input, final_state, total_ms)
 
@@ -221,9 +232,10 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             enable_web_search=query_input.enable_web_search,
             response_payload=output,
             doc_ids=contributing_docs,
+            variant=visit.cache_scope if visit else "",
         )
 
-    _record_observability_and_audit(query_input, output)
+    _record_observability_and_audit(query_input, output, visit)
     return output
 
 
@@ -231,6 +243,7 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
     """Yields Server-Sent Events (SSE) for real-time LangGraph node progression and final output."""
     t_start = time.perf_counter()
 
+    visit = enter(query_input)
     if query_input.enable_semantic_cache and not query_input.session_id:
         cached = semantic_cache.lookup(
             query=query_input.text,
@@ -238,19 +251,21 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
             user_roles=query_input.user_roles,
             retrieval_mode=query_input.retrieval_mode,
             enable_web_search=query_input.enable_web_search,
+            variant=visit.cache_scope if visit else "",
         )
         if cached is not None:
             cache_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
             trace["total_latency_ms"] = cache_ms
+            trace["tokens_in"] = trace["tokens_out"] = 0  # this answer cost nothing
             out = {"answer": cached["answer"], "tools": ["semantic_cache"] + cached["tools"], "trace": trace}
-            _record_observability_and_audit(query_input, out)
+            _record_observability_and_audit(query_input, out, visit)
             yield f"data: {json.dumps({'event': 'stage', 'node': 'semantic_cache', 'status': 'hit', 'latency_ms': cache_ms})}\n\n"
             yield f"data: {json.dumps({'event': 'final', **out})}\n\n"
             return
 
-    state = _build_initial_state(query_input)
+    state = _build_initial_state(query_input, visit)
     for step in rag_compiled_graph.stream(state):
         for node_name, updates in step.items():
             if isinstance(updates, dict):
@@ -274,7 +289,8 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
             enable_web_search=query_input.enable_web_search,
             response_payload=output,
             doc_ids=contributing_docs,
+            variant=visit.cache_scope if visit else "",
         )
 
-    _record_observability_and_audit(query_input, output)
+    _record_observability_and_audit(query_input, output, visit)
     yield f"data: {json.dumps({'event': 'final', **output})}\n\n"

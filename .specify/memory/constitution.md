@@ -8,7 +8,7 @@
 ## Article I — Pre-Filtered Multi-Tenant RBAC (Zero Recall Starvation, Zero Leakage)
 1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`.
 2. Post-retrieval filtering is strictly prohibited because it risks both unauthorized data exposure and empty top-$K$ result sets (recall starvation).
-3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries.
+3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries. While an A/B test runs, they MUST also hold the variant, or the two variants would share answers.
 4. Peer agent requests arriving via Google A2A (`POST /a2a`) MUST enforce **Anti-Confused-Deputy role ceilings** (`PEER_AGENT_ROLE_CEILINGS`), intersecting requested roles with the peer's maximum permitted role ceiling.
 
 ## Article II — Groundedness, Citation Traceability & Calibrated Abstention
@@ -52,3 +52,4 @@
    - **Regression gate:** `python scripts/evaluate.py gate` measures retrieval on the NIST evaluation corpus (`evals/`). It MUST fail when a metric drops more than 0.02 below `evals/ci_baseline.json`, or when a user is given a document that their roles do not allow. A lower expectation MUST be committed together with the reason for it.
    - **Smoke test:** the 5-mode ablation on the 6 questions about the fictional company (`HitRate@3 >= 0.90`, `MRR@3 >= 0.90` for `hybrid_graph_rerank`). It only shows that the pipeline works.
 3. Runs that use a language model are started by hand, and their results are saved in `evals/`. The held-out test questions MUST NOT be used for tuning or training. Only labels given by a person may be called human labels, and simulated data MUST be marked as simulated.
+4. Before an A/B test starts, its hypothesis, main metric, guardrails and number of users MUST be written down in `backend/app/experiments/plans/`. A plan MUST NOT change after the first user. The report MUST hide the effect until the planned number of users is reached, and MUST reject a test with a wrong split.

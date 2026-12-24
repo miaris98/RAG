@@ -3,7 +3,7 @@
 Why this matters in Staff RAG Interviews:
 - A naive query cache keys only on exact string match and ignores RBAC roles or document updates.
 - Our SemanticQueryCache:
-  1. Keys entries by (tenant_id, sorted user_roles, retrieval_mode, enable_web_search).
+  1. Keys entries by (tenant_id, sorted user_roles, retrieval_mode, enable_web_search, A/B test variant).
   2. Computes cosine similarity between the incoming query embedding and cached queries (>= 0.92).
   3. Tracks contributing `doc_id`s per cache entry so re-ingesting/updating a document
      automatically invalidates only affected cache entries.
@@ -29,7 +29,7 @@ def _cosine(vec_a: List[float], vec_b: List[float]) -> float:
 
 @dataclass
 class SemanticCacheEntry:
-    cache_key_scope: Tuple[str, Tuple[str, ...], str, bool]
+    cache_key_scope: Tuple[str, Tuple[str, ...], str, bool, str]
     query_text: str
     query_vector: List[float]
     response_payload: Dict[str, Any]
@@ -54,9 +54,10 @@ class SemanticQueryCache:
         user_roles: List[str],
         retrieval_mode: str,
         enable_web_search: bool,
-    ) -> Tuple[str, Tuple[str, ...], str, bool]:
+        variant: str = "",
+    ) -> Tuple[str, Tuple[str, ...], str, bool, str]:
         normalized_roles = tuple(sorted({r.strip().lower() for r in user_roles if r and r.strip()}))
-        return (tenant_id, normalized_roles, retrieval_mode, bool(enable_web_search))
+        return (tenant_id, normalized_roles, retrieval_mode, bool(enable_web_search), variant)
 
     def lookup(
         self,
@@ -65,9 +66,10 @@ class SemanticQueryCache:
         user_roles: List[str],
         retrieval_mode: str,
         enable_web_search: bool,
+        variant: str = "",
     ) -> Optional[Dict[str, Any]]:
         """Finds a semantically matching cached response within the exact same RBAC & mode scope."""
-        scope = self._make_scope(tenant_id, user_roles, retrieval_mode, enable_web_search)
+        scope = self._make_scope(tenant_id, user_roles, retrieval_mode, enable_web_search, variant)
         norm_query = query.strip().lower()
 
         # Fast path: exact normalized string match avoids running a Bi-Encoder forward pass
@@ -124,9 +126,10 @@ class SemanticQueryCache:
         enable_web_search: bool,
         response_payload: Dict[str, Any],
         doc_ids: Set[str],
+        variant: str = "",
     ) -> None:
         """Stores a completed RAG response along with its contributing doc_ids for future invalidation."""
-        scope = self._make_scope(tenant_id, user_roles, retrieval_mode, enable_web_search)
+        scope = self._make_scope(tenant_id, user_roles, retrieval_mode, enable_web_search, variant)
         embedder = ModelRegistry.get_embeddings()
         q_vec = embedder.embed_query(query)
 

@@ -25,6 +25,7 @@ from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
 from app.data.erasure import erase_document
 from app.evaluation.benchmark import run_ablation_benchmark
+from app.experiments.assignment import record_outcome
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
@@ -360,6 +361,7 @@ async def record_user_feedback(req: UserFeedbackRequest):
         user_roles=req.user_roles,
         comment=req.comment,
     )
+    record_outcome(req.trace_id, "satisfied", float(req.rating == "up"))
     audit_logger.log_event(
         event_type="user_feedback_recorded",
         actor_roles=req.user_roles,

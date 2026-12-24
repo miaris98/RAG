@@ -43,6 +43,8 @@ Every HTTP response from `backend/main.py` includes:
 | `POST` | `/cache/prewarm` | Instacart-style offline head-query pre-warming into role-scoped Semantic & Prefix caches. |
 | `GET` | `/cache/stats` | Returns Semantic Query Cache and LinkedIn Shared-Prefix KV Prompt Cache statistics. |
 
+**A/B tests:** `/query-stream` and `/submit-job` accept an optional `user_key`, any text that stays the same for one user. If a test runs (`EXPERIMENT`), it decides the variant, and only its hash is stored. Requests without it get the normal version and do not count. `trace.experiment` shows the variant. `POST /feedback` with the `trace_id` adds the user's rating to the test. The caller is trusted to send its own key.
+
 ### Live SQL OpsBot, Multi-Agent Subagents & Google A2A
 | Method | Path | Purpose |
 | :--- | :--- | :--- |

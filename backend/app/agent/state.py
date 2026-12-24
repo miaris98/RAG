@@ -18,6 +18,7 @@ class RAGGraphState(TypedDict, total=False):
     enable_guardrails: bool
     session_id: str
     max_retries: int
+    relevance_threshold: float  # only set by an A/B test
 
     # Cyclic Self-Correction State
     retry_count: int
@@ -57,3 +58,5 @@ class RAGGraphState(TypedDict, total=False):
     # Telemetry & Tool Audit
     tools_used: List[str]
     stage_latencies_ms: Dict[str, float]
+    tokens_in: int
+    tokens_out: int

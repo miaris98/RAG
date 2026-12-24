@@ -80,7 +80,7 @@ stateDiagram-v2
 
 ## 3. Complete Repository Module Blueprint
 
-### Backend Application Packages (`backend/app/`) — All 14 Packages
+### Backend Application Packages (`backend/app/`) — All 15 Packages
 
 | Package | Modules | Responsibility |
 | :--- | :--- | :--- |
@@ -88,6 +88,7 @@ stateDiagram-v2
 | `backend/app/agent/` | `graph.py`, `nodes.py`, `state.py`, `sql_tool.py`, `structured.py`, `subagents.py`, `tool_agent.py`, `tools.py`, `operations.py`, `mcp_client.py`, `sessions.py`, `web_tool.py` | Tool-calling LangGraph agent with limits, saved sessions and human approval of every change (`tool_agent.py`). Cyclic LangGraph CRAG/Self-RAG pipeline (wired to bulkheads, retries & chaos), Agoda read-only SQLite OpsBot, DoorDash/Ramp structured taxonomy classifier, and 4-specialist parallel `SupervisorOrchestrator`. |
 | `backend/app/data/` | `saga.py`, `cqrs.py`, `erasure.py` | One `erase_document` for the API, MCP and the agent. `SagaOrchestrator`, `execute_ingestion_saga`, `execute_gdpr_erasure_saga` with reverse compensating transactions, `CQRSReadProjection` O(1) read snapshots, and `DATABASE_PER_SERVICE_BOUNDARIES`. |
 | `backend/app/evaluation/` | `dataset.py`, `experiment.py`, `scoring.py`, `llm_judge.py`, `labelling.py`, `report.py`, `benchmark.py`, `metrics.py`, `judge.py` | NIST question set, comparison of two versions, LLM judge and human labels. Older smoke test: golden QA 5-mode IR ablation suite (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) and `RAGJudgeEvaluator` (Faithfulness, Relevance, Dropbox filename/citation hallucination audit, 4 examples written in code). |
+| `backend/app/experiments/` | `plans.py`, `store.py`, `assignment.py`, `statistics.py`, `analysis.py`, `simulation.py`, `paired.py` | A/B tests: written plans that cannot change after the start, fixed assignment of each user, visits and outcomes in SQLite, confidence intervals, sample ratio check. Simulated traffic with a known effect, to check the statistics and to show the limits of causal analysis. |
 | `backend/app/gateway/` | `discovery.py`, `middleware.py` | Dynamic `ServiceRegistry` (TTL heartbeats & stale-instance eviction) and `APIGatewayMiddleware` (per-client sliding-window `429 Retry-After` rate limiting, `X-Request-Id`, `X-Release-Track`, security headers). |
 | `backend/app/guardrails/` | `security.py`, `audit.py` | OWASP LLM01/LLM02 PII & prompt-injection sanitizer plus `TamperEvidentAuditLogger` (SHA-256 hash chain with automatic PII and managed-secret redaction). |
 | `backend/app/ingestion/` | `chunking.py`, `pdf_parser.py`, `pipeline.py` | Structure-aware Parent-Child chunking (tables, fenced code, Python AST + polyglot symbols, Anthropic contextual prefix, optional Ollama contextualizer), NVIDIA layout/table PDF parser, SHA-256 deduplication, and CDC upsert/delete orchestration. |
@@ -114,4 +115,5 @@ stateDiagram-v2
 | `observability/` | Prometheus scrape config (`prometheus.yml`) and pre-provisioned Grafana datasource & 8-panel dashboard (`rag_observability.json`). |
 | `scripts/docker_stack_smoke_test.py` | Full-stack live integration smoke test verifying all 7 Docker Compose service endpoints end-to-end. |
 | `.github/workflows/edd.yml` | GitHub Actions Eval-Driven Development gate running a key scan, syntax checks, the full pytest suite, the retrieval gate on NIST documents, and the 5-mode smoke test. |
+| `scripts/experiment.py` | Command line for A/B tests: the needed number of users, the plans, the report, the simulations and the paired comparison of saved runs. |
 | `evals/` and `scripts/evaluate.py` | Evaluation set, versions, saved runs and reports, and the command that compares two versions. |

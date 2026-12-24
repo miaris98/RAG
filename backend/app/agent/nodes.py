@@ -126,6 +126,9 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
         dense_weight=float(state.get("dense_weight", settings.dense_weight)),
         sparse_weight=float(state.get("sparse_weight", settings.sparse_weight)),
     )
+    if "relevance_threshold" in state:
+        for chunk in chunks:
+            chunk.is_relevant = chunk.calibrated_prob >= state["relevance_threshold"]
     relevant_objs = context_postprocessor.lost_in_the_middle_reorder([c for c in chunks if c.is_relevant])
     pos_map: Dict[str, int] = {}
     for pos_idx, rel_chk in enumerate(relevant_objs, start=1):
@@ -356,16 +359,21 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         web_results=web_results,
     )
     prompt = prompt_bundle["full_prompt"]
+    tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them
 
     if not llm_circuit_breaker.allow_request():
         draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
     else:
         try:
             def _invoke_llm() -> str:
+                nonlocal tokens_in, tokens_out
                 with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
                     chaos_controller.maybe_inject("ollama")
                     llm = ModelRegistry.get_llm()
                     response = llm.invoke(prompt)
+                    usage = getattr(response, "usage_metadata", None) or {}
+                    tokens_in += usage.get("input_tokens", 0)
+                    tokens_out += usage.get("output_tokens", 0)
                     return str(response.content).strip()
 
             draft = retry_with_backoff(
@@ -392,6 +400,8 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         "final_answer": draft,
         "tools_used": tools,
         "stage_latencies_ms": latencies,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
     }
 
 

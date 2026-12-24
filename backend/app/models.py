@@ -189,6 +189,12 @@ class QueryInput(BaseModel):
         default=None,
         description="Optional session ID for multi-turn conversational memory & coreference resolution.",
     )
+    user_key: Optional[str] = Field(
+        default=None,
+        max_length=200,
+        description="A stable id of the user, for A/B tests only. Send a pseudonym, not a name. Without it, the "
+        "question takes part in no test.",
+    )
     max_retries: int = Field(
         default=1,
         ge=0,
@@ -234,6 +240,9 @@ class PipelineTrace(BaseModel):
     session_id: Optional[str] = None
     stage_latencies_ms: Dict[str, float] = Field(default_factory=dict)
     total_latency_ms: float = 0.0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    experiment: Optional[Dict[str, str]] = None
     retrieved_chunks: List[RetrievedChunk] = Field(default_factory=list)
     retrieval_funnel: Dict[str, Any] = Field(default_factory=dict)
     citations: List[CitationItem] = Field(default_factory=list)
