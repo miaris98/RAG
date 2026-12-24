@@ -4,10 +4,13 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from main import app
-from app.guardrails.audit import audit_logger
+from app.guardrails import audit
+from app.guardrails.audit import TamperEvidentAuditLogger, audit_logger
+from app.guardrails.security import SecurityGuardrails
 from app.observability.metrics import llm_circuit_breaker
 from app.resilience import bulkhead_registry, chaos_controller
 from app.security import secrets_provider
+from app.security.zero_trust import SecretsProvider
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -138,6 +141,26 @@ def test_p4_6_audit_logger_automatically_redacts_managed_secrets():
     assert secret_val not in ev["summary"], "Managed secret leaked into SHA-256 audit ledger summary!"
     assert "[REDACTED_SECRET]" in ev["summary"]
     assert audit_logger.verify_chain() is True
+
+
+def test_secret_partly_matched_by_the_pii_model_is_still_fully_redacted(monkeypatch):
+    """A PII model may mark only part of a secret. The rest must not reach the audit log."""
+    secret = "vlt_demo_first_half_SECOND_HALF_998877"
+
+    class PartialNER:
+        def predict_entities(self, text, labels, threshold):
+            start = text.find("vlt_demo_first_half")
+            if start < 0:
+                return []
+            return [{"start": start, "end": start + len("vlt_demo_first_half"), "label": "api key", "score": 0.9}]
+
+    monkeypatch.setattr(audit, "guardrails", SecurityGuardrails(ner_model=PartialNER()))
+    monkeypatch.setattr(audit, "secrets_provider", SecretsProvider(static_secrets={"demo": secret}))
+
+    event = TamperEvidentAuditLogger().log_event(event_type="demo", summary=f"Used {secret} for login")
+
+    assert "SECOND_HALF" not in event["summary"]
+    assert event["summary"] == "Used [REDACTED_SECRET] for login"
 
 
 def test_p4_6_gradio_tab4_exposes_microservices_ops_controls():
