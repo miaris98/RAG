@@ -68,7 +68,8 @@ def ask_ollama(prompt: str, labels, base_url: str, model: str = JUDGE_MODEL) -> 
             "format": schema,
             "think": False,
             "stream": False,
-            "options": {"temperature": 0, "seed": 0, "num_ctx": 4096, "num_predict": 300},
+            # The limit only stops endless replies. In a test, cutting the reason short flipped the label.
+            "options": {"temperature": 0, "seed": 0, "num_ctx": 4096, "num_predict": 1500},
         },
         timeout=180,
     )
@@ -95,6 +96,25 @@ def passages_in_prompt(run: Dict[str, Any], record: Dict[str, Any]) -> List[str]
     return [run["passages"][item["chunk"]]["text"] for item in record["retrieved"] if item["in_prompt"]]
 
 
+def _grade(run: Dict[str, Any], record: Dict[str, Any], question: Question, ask: Callable[[str, Any], Dict[str, str]]) -> None:
+    answer = text_to_grade(record["answer"])
+    content = ask(
+        CONTENT_PROMPT.format(question=question.question, reference=question.reference_answer, answer=answer),
+        CONTENT_LABELS,
+    )
+    judge = {"content": content["label"], "content_reason": content["reason"], "support": None, "support_reason": ""}
+    passages = passages_in_prompt(run, record)
+    if content["label"] != "refused":
+        if passages:
+            support = ask(SUPPORT_PROMPT.format(passages="\n\n---\n\n".join(passages), answer=answer), SUPPORT_LABELS)
+            judge.update(support=support["label"], support_reason=support["reason"])
+        else:
+            judge.update(support="unsupported", support_reason="The system had no passages for this answer.")
+    record["judge"] = {**judge, "reference": reference_hash(question), "judged_by": judge_hash()}
+    record["scores"].pop("faithful", None)  # an older grade may have had one
+    record["scores"].update(judged_scores(question, judge["content"], judge["support"]))
+
+
 def judge_run(
     run: Dict[str, Any],
     questions: Dict[str, Question],
@@ -105,22 +125,9 @@ def judge_run(
     started = time.perf_counter()
     todo = [record for record in run["records"] if needs_grade(record) and record["id"] in questions]
     for number, record in enumerate(todo, start=1):
-        question = questions[record["id"]]
-        answer = text_to_grade(record["answer"])
-        content = ask(
-            CONTENT_PROMPT.format(question=question.question, reference=question.reference_answer, answer=answer),
-            CONTENT_LABELS,
-        )
-        judge = {"content": content["label"], "content_reason": content["reason"], "support": None, "support_reason": ""}
-        passages = passages_in_prompt(run, record)
-        if content["label"] != "refused":
-            if passages:
-                support = ask(SUPPORT_PROMPT.format(passages="\n\n---\n\n".join(passages), answer=answer), SUPPORT_LABELS)
-                judge.update(support=support["label"], support_reason=support["reason"])
-            else:
-                judge.update(support="unsupported", support_reason="The system had no passages for this answer.")
-        record["judge"] = {**judge, "reference": reference_hash(question), "judged_by": judge_hash()}
-        record["scores"].pop("faithful", None)  # an older grade may have had one
-        record["scores"].update(judged_scores(question, judge["content"], judge["support"]))
+        try:
+            _grade(run, record, questions[record["id"]], ask)
+        except ValueError:  # the reply was cut off and is no valid JSON
+            log(f"WARNING: no usable grade for {record['id']}")
         if number % 10 == 0 or number == len(todo):
             log(f"judged {number}/{len(todo)} answers, {time.perf_counter() - started:.0f} s")

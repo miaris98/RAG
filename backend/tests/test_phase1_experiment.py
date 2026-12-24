@@ -493,6 +493,17 @@ def test_one_failed_question_does_not_block_the_next_ones(clean_pipeline, monkey
     assert "WARNING: the language model failed on 1 of 2 questions: sf-903" in logged
 
 
+def test_one_unusable_reply_of_the_judge_does_not_stop_the_others():
+    def judge(prompt, labels):
+        return json.loads('{"reason": "cut o') if "one hour" in prompt.split("ANSWER TO")[1] else fake_judge(prompt, labels)
+
+    run, logged = make_run("a", ["one hour", "20 minutes"]), []
+    llm_judge.judge_run(run, QUESTIONS, judge, log=logged.append)
+    assert [llm_judge.needs_grade(record) for record in run["records"]] == [True, False]
+    assert "correct" not in run["records"][0]["scores"], "no grade must not look like a bad grade"
+    assert "WARNING: no usable grade for sf-900" in logged
+
+
 def test_answers_can_be_labelled_after_a_question_was_rejected(tmp_path):
     runs = {"dev/a": judged_run("a", ["20 minutes", "one hour"])}
     replies = iter(["w", "u"])
