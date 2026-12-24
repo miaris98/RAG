@@ -92,7 +92,9 @@ services:
       - RABBITMQ_HOST=rabbitmq
       - MILVUS_HOST=milvus-standalone
       - OLLAMA_BASE_URL=http://ollama:11434
-      - LLM_MODEL=llama3.1
+      - LLM_MODEL=${LLM_MODEL:-llama3.1}
+      - LLM_API_BASE=${LLM_API_BASE:-}
+      - LLM_API_KEY=${LLM_API_KEY:-ollama}
       - EMBEDDING_MODEL=all-MiniLM-L6-v2
       - RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
       - RELEVANCE_THRESHOLD=0.25

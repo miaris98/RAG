@@ -82,3 +82,9 @@ docker exec -it ollama ollama pull llama3.1
 - **Zero Trust Service Token Issuance & Verification:** Services request short-lived HS256 JWTs (`ttl_sec <= 300`) via `POST /security/token` and pass `X-Service-Token: Bearer <jwt>` on `POST /security/verify` or `POST /a2a`. Replayed `jti` values are immediately rejected (`401`).
 - **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record.
 - **Audit Tamper Investigation:** If `rag_audit_chain_valid == 0` or `GET /audit-logs` returns `chain_valid: false`, treat as a P0 integrity incident, snapshot `/audit-logs`, and freeze write paths immediately.
+
+### API Key Handling
+- **Storage:** Keys come only from environment variables. `.env.example` lists the names. Docker Compose passes them on from `.env`, which git ignores. Use a separate key with a spending limit for each environment.
+- **Rotation:** Replace each key about every 90 days, and at once when somebody who knew it leaves. `ZERO_TRUST_JWT_SECRET` can change at any time, because service tokens live at most 300 seconds.
+- **Checks:** `gitleaks` scans every commit (`.githooks/pre-commit`) and the whole history in CI. `AGENTS.md` describes the extra limits for AI agents.
+- **A key leaked:** 1. Revoke it at the provider first. 2. Create a new one and restart the services. 3. Look through the provider's usage log for calls that are not yours. 4. Then remove the key from the files. It stays in the git history and in copies, so removing it never replaces step 1.

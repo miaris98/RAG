@@ -43,6 +43,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **`mcp_server.py` is not a running MCP server yet.** It has tool descriptions and functions, but no MCP SDK or transport.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
 - **CI does not test the real embedding and reranking models.** Its retrieval gate runs on simple built-in substitutes and 6 questions about a fictional company.
+- **The key that signs service tokens has a public default.** It is only safe on your own machine. Set `ZERO_TRUST_JWT_SECRET` anywhere else. The passwords in `docker-compose.yml` are also local defaults.
 
 ---
 
@@ -119,6 +120,15 @@ docker-compose logs -f fastapi-backend
 docker-compose down
 ```
 
+### API Keys (Optional)
+The default setup runs local models and needs no key. For a hosted model or Langfuse, copy `.env.example` to `.env` and fill in only what you need. Git ignores `.env`. Docker Compose reads it by itself. In fast local mode, add `--env-file ..\.env` to the `uvicorn` command.
+
+Before you commit, install [gitleaks](https://github.com/gitleaks/gitleaks/releases) and turn on the scan that stops commits with keys in them:
+```powershell
+git config core.hooksPath .githooks
+```
+CI scans the whole history again. AI coding agents have extra limits in this repository: a check stops them from reading `.env` or printing keys. [AGENTS.md](AGENTS.md) lists the rules, what enforces them, and what they do not catch.
+
 ---
 
 ## Step 2: 5-Minute Live Interview Demo Script
@@ -170,7 +180,10 @@ python backend/debug.py
 
 ```text
 RAG/
-├── .github/workflows/edd.yml      # CI Eval-Driven Development (pytest + 5-mode ablation gate)
+├── AGENTS.md                      # Rules for AI agents, above all for API keys (CLAUDE.md loads it)
+├── .claude/                       # Deny rules and a check before every tool call that keep agents away from keys
+├── .githooks/pre-commit           # gitleaks scan of every commit
+├── .github/workflows/edd.yml      # CI Eval-Driven Development (key scan + pytest + 5-mode ablation gate)
 ├── observability/
 │   ├── prometheus.yml             # Scrapes fastapi-backend:8000/metrics/prometheus every 5s
 │   └── grafana/                   # Pre-provisioned Prometheus datasource & RAG dashboard

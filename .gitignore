@@ -5,3 +5,12 @@ graphify-out/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Keys and passwords: never commit them, see AGENTS.md
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+.claude/settings.local.json
