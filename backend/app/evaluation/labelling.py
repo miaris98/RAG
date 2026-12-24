@@ -88,6 +88,7 @@ def label_answers(
 ) -> int:
     """Shows one answer after the other without the judge's opinion or the version. Saves after each label."""
     references = {question.id: reference_hash(question) for question in questions.values()}
+    runs = {name: {**run, "records": [r for r in run["records"] if r["id"] in questions]} for name, run in runs.items()}
     done = {(label["run"], label["id"]) for label in read_labels(path) if _is_valid(label, runs, references)}
     chosen = choose_answers(runs, count, labelled=done)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -30,6 +30,8 @@ from app.evaluation.scoring import judged_scores, score_answer, score_retrieval
 
 APP_DIR = Path(__file__).resolve().parents[1]
 TOP_K = 5
+# The app gives up after 45 s. A laptop GPU that is slowed down by heat would then decide the quality scores.
+LLM_TIMEOUT_S = 180
 # A test run must not write to a real database or tracing service.
 ISOLATED_ENV = {
     "MILVUS_HOST": "127.0.0.1",
@@ -109,6 +111,7 @@ def use_real_models(cache_dir: Path) -> None:
     if "Fallback" in status["embeddings_backend"] + status["reranker_backend"]:
         raise SystemExit("The real embedding and reranking models did not load, so the results would be misleading.")
     ModelRegistry._embeddings = CachedEmbeddings(model, settings.embedding_model, cache_dir / "embeddings.sqlite")
+    ModelRegistry._llm = ModelRegistry.get_llm().bind(timeout=LLM_TIMEOUT_S)
 
 
 def index_corpus(version: Dict[str, Any], documents: List[CorpusDocument]) -> None:
@@ -254,6 +257,7 @@ def run_version(
     """Indexes the corpus, asks every question and returns the results with all details for a report."""
     from app.agent import nodes
     from app.agent.graph import execute_rag_pipeline
+    from app.observability.metrics import llm_circuit_breaker
     from app.retrieval.embeddings import ModelRegistry
     from app.retrieval.hybrid import retrieval_engine
 
@@ -280,6 +284,7 @@ def run_version(
         for number, question in enumerate(questions, start=1):
             query_input = _query_input(version, question)
             failures_before = len(model_failures)
+            llm_circuit_breaker.record_success()  # or a failure on one question would block the next ones
             begin = time.perf_counter()
             output = execute_rag_pipeline(query_input) if answers else _retrieve_only(query_input)
             latency = time.perf_counter() - begin
@@ -318,6 +323,9 @@ def run_version(
     finally:
         nodes._build_extractive_fallback_answer = original_fallback
 
+    failed = [record["id"] for record in records if record.get("model_failed")]
+    if failed:
+        log(f"WARNING: the language model failed on {len(failed)} of {len(records)} questions: {', '.join(failed)}")
     return {
         "version": version,
         "split": questions[0].split,

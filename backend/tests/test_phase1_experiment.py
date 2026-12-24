@@ -476,3 +476,26 @@ def test_the_judge_skips_questions_that_were_rejected_after_the_run():
     run = make_run("a", ["20 minutes", "20 minutes"])
     llm_judge.judge_run(run, {"sf-901": QUESTIONS["sf-901"]}, fake_judge, log=lambda _: None)
     assert ["judge" in record for record in run["records"]] == [False, True]
+
+
+def test_one_failed_question_does_not_block_the_next_ones(clean_pipeline, monkeypatch, fresh_circuit_breaker):
+    """The circuit breaker stops calling the model for 30 s. In one run, 2 slow answers spoiled 39 others that way."""
+    class FailsOnce(FakeAnswerModel):
+        def invoke(self, prompt):
+            self.fail = "parking" in prompt.lower()
+            return super().invoke(prompt)
+
+    monkeypatch.setattr(clean_pipeline, "_llm", FailsOnce())
+    slow = question(903, question="When does the parking garage close every evening?")
+    logged = []
+    run = experiment.run_version(VERSION, [slow, question(901)], DOCUMENTS, log=logged.append)
+    assert [record["model_failed"] for record in run["records"]] == [True, False]
+    assert "WARNING: the language model failed on 1 of 2 questions: sf-903" in logged
+
+
+def test_answers_can_be_labelled_after_a_question_was_rejected(tmp_path):
+    runs = {"dev/a": judged_run("a", ["20 minutes", "one hour"])}
+    replies = iter(["w", "u"])
+    kept = {"sf-901": QUESTIONS["sf-901"]}
+    label_answers(runs, kept, tmp_path / "answers.jsonl", 2, ask=lambda _: next(replies), show=lambda _: None)
+    assert [label["id"] for label in read_labels(tmp_path / "answers.jsonl")] == ["sf-901"]
