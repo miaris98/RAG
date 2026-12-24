@@ -3,6 +3,7 @@
 import pytest
 
 from app.evaluation.dataset import EVALS_DIR
+from app.evaluation.experiment import load_run
 from app.experiments import paired, simulation
 
 
@@ -72,6 +73,18 @@ def test_pairing_sees_a_small_gain_that_two_separate_groups_would_miss():
 def test_only_runs_with_the_same_questions_can_be_paired():
     with pytest.raises(ValueError, match="same questions"):
         paired.compare_paired(fake_run([True] * 5), fake_run([True] * 6))
+
+
+def test_the_report_warns_if_the_code_changed_between_the_runs(monkeypatch):
+    """Then a difference can come from the code, and not from the version that is compared."""
+    codes = iter(["old", "new"] * len(paired.SAVED))
+    monkeypatch.setattr(paired, "load_run", lambda path: {**load_run(path), "environment": {"pipeline_hash": next(codes)}})
+    text = paired.paired_report()
+    assert text.count("different code") == len(paired.SAVED)
+
+
+def test_the_saved_runs_used_the_same_code():
+    assert "different code" not in paired.paired_report()
 
 
 def test_the_saved_report_matches_the_saved_runs():

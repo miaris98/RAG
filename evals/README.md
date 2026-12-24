@@ -53,7 +53,7 @@ docker exec rag-eval-ollama ollama pull granite4.1:3b
 docker exec rag-eval-ollama ollama pull qwen3:4b
 ```
 
-The context length matters. It also changes the answers a little, even at temperature 0, so compare only runs from the same server settings. With Ollama's default of 4096 tokens on this GPU, the server cut off the start of long prompts without an error. The agent notices this and stops, but the fixed pipeline does not.
+Answers can change a little from one run to the next, even at temperature 0. So compare only runs from the same server settings, and do not trust a difference of a few questions. The context length matters too. With Ollama's default of 4096 tokens on this GPU, the server cut off the start of long prompts without an error. The agent notices this and stops, but the fixed pipeline does not.
 
 If the answer model fails or times out, the pipeline shows copied passages instead. The report counts such an answer as wrong and lists the failures.
 

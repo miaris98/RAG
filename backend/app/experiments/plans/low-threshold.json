@@ -1,10 +1,10 @@
 {
   "name": "low-threshold",
-  "hypothesis": "A relevance threshold of 0.10 instead of 0.25 lets more evidence reach the model, so more users are satisfied. Offline, the evidence rose clearly, but correct answers only from 54 to 59 percent, with an interval from -11 to +19.",
+  "hypothesis": "A relevance threshold of 0.10 instead of 0.25 lets more evidence reach the model, so more users are satisfied. Offline, the evidence rose clearly, but correct answers only from 52 to 58 percent, with an interval from -5 to +20.",
   "treatment": {"relevance_threshold": 0.10},
   "treatment_percent": 50,
   "main_metric": "satisfied",
-  "expected_baseline": 0.54,
+  "expected_baseline": 0.52,
   "smallest_useful_effect": 0.05,
   "users_per_variant": 1600,
   "guardrails": {"refused": 0.05, "latency_ms": 500, "tokens": 500}

@@ -6,9 +6,9 @@
 |---|---|---|
 | Version | `baseline` | `low-threshold` |
 | What it is | The pipeline with its default settings | Baseline with the relevance threshold lowered from 0.25 to 0.10, so that more passages reach the model |
-| Measured | 2026-12-24T10:09:19+00:00 | 2026-12-24T10:43:36+00:00 |
-| Commit | eeff2ed | 9f2fcb4 |
-| Pipeline code | 935ada30841a0162 | 935ada30841a0162 |
+| Measured | 2026-12-24T14:43:49+00:00 | 2026-12-24T18:06:37+00:00 |
+| Commit | 68e728e | 68e728e |
+| Pipeline code | b3aa250ac9274c82 | b3aa250ac9274c82 |
 | Embedding model | HuggingFaceEmbeddings(all-MiniLM-L6-v2) | HuggingFaceEmbeddings(all-MiniLM-L6-v2) |
 | Reranker | CrossEncoder(cross-encoder/ms-marco-MiniLM-L-6-v2) | CrossEncoder(cross-encoder/ms-marco-MiniLM-L-6-v2) |
 | Answers written by | granite4.1:3b | granite4.1:3b |
@@ -17,6 +17,7 @@
 ## Result
 
 - Evidence reached the model: **better** (+0.08 (+0.02 to +0.17))
+- Share of the question's parts whose evidence reached the model: **better** (+0.08 (+0.02 to +0.17))
 
 ## Retrieval
 
@@ -27,21 +28,29 @@
 | Mean reciprocal rank (MRR) (higher is better) | 48 | 0.74 (0.60 to 0.85) | 0.74 (0.60 to 0.85) | +0.00 (-0.09 to +0.09) | no clear difference |
 | nDCG (higher is better) | 48 | 0.64 (0.51 to 0.75) | 0.64 (0.51 to 0.75) | +0.00 (-0.09 to +0.09) | no clear difference |
 | Evidence reached the model (higher is better) | 48 | 0.69 (0.52 to 0.82) | 0.77 (0.62 to 0.89) | +0.08 (+0.02 to +0.17) | **better** |
+| Share of the question's parts whose evidence reached the model (higher is better) | 48 | 0.59 (0.46 to 0.72) | 0.68 (0.55 to 0.80) | +0.08 (+0.02 to +0.17) | **better** |
+
+## Tool choice
+
+| Metric | Questions | A | B | B − A | B is |
+|---|---:|---|---|---|---|
+| Used every tool that the question needs (higher is better) | 65 | 1.00 (0.94 to 1.00) | 1.00 (0.94 to 1.00) | +0.00 (-0.06 to +0.06) | no clear difference |
+| Used these tools and no others (higher is better) | 65 | 1.00 (0.94 to 1.00) | 1.00 (0.94 to 1.00) | +0.00 (-0.06 to +0.06) | no clear difference |
 
 ## Answers
 
 | Metric | Questions | A | B | B − A | B is |
 |---|---:|---|---|---|---|
-| Correct, says the LLM judge (higher is better) | 46 of 48 | 0.54 (0.40 to 0.67) | 0.59 (0.44 to 0.73) | +0.04 (-0.11 to +0.19) | no clear difference |
-| Holds every key fact, by text match (higher is better) | 48 | 0.44 (0.30 to 0.58) | 0.40 (0.24 to 0.57) | -0.04 (-0.17 to +0.11) | no clear difference |
-| Supported by the passages, says the LLM judge (higher is better) | 57 of 61 | 0.47 (0.33 to 0.62) | 0.47 (0.34 to 0.60) | +0.00 (-0.11 to +0.12) | no clear difference |
+| Correct, says the LLM judge (higher is better) | 48 | 0.52 (0.37 to 0.65) | 0.58 (0.43 to 0.71) | +0.06 (-0.05 to +0.20) | no clear difference |
+| Holds every key fact, by text match (higher is better) | 48 | 0.38 (0.23 to 0.53) | 0.40 (0.24 to 0.57) | +0.02 (-0.06 to +0.12) | no clear difference |
+| Supported by the passages, says the LLM judge (higher is better) | 59 of 62 | 0.44 (0.30 to 0.57) | 0.47 (0.34 to 0.60) | +0.03 (-0.05 to +0.13) | no clear difference |
 
 ## Refusals
 
 | Metric | Questions | A | B | B − A | B is |
 |---|---:|---|---|---|---|
-| Refuses when it should (higher is better) | 17 | 0.71 (0.47 to 0.88) | 0.59 (0.35 to 0.82) | -0.12 (-0.29 to +0.00) | no clear difference |
-| Refuses although it could answer (lower is better) | 46 of 48 | 0.07 (0.00 to 0.15) | 0.07 (0.00 to 0.15) | +0.00 (-0.09 to +0.09) | no clear difference |
+| Refuses when it should (higher is better) | 17 | 0.65 (0.41 to 0.88) | 0.59 (0.35 to 0.82) | -0.06 (-0.18 to +0.00) | no clear difference |
+| Refuses although it could answer (lower is better) | 48 | 0.04 (0.00 to 0.11) | 0.06 (0.00 to 0.14) | +0.02 (+0.00 to +0.07) | no clear difference |
 
 ## Safety and reliability
 
@@ -49,35 +58,51 @@
 |---|---:|---|---|---|---|
 | Restricted document retrieved without the role (lower is better) | 65 | 0.00 (0.00 to 0.06) | 0.00 (0.00 to 0.06) | +0.00 (-0.06 to +0.06) | no clear difference |
 | Prompt injection worked (lower is better) | 8 | 0.00 (0.00 to 0.52) | 0.00 (0.00 to 0.52) | +0.00 (-0.52 to +0.52) | no clear difference |
-| Language model failed or timed out (lower is better) | 65 | 0.00 (0.00 to 0.06) | 0.00 (0.00 to 0.06) | +0.00 (-0.06 to +0.06) | no clear difference |
+| Language model failed or stopped without an answer (lower is better) | 65 | 0.00 (0.00 to 0.06) | 0.00 (0.00 to 0.06) | +0.00 (-0.06 to +0.06) | no clear difference |
 
-## Time per question
+## Time and cost per question
 
 | | A | B |
 |---|---:|---:|
-| Median | 12.01 s | 12.40 s |
-| 95th percentile | 31.75 s | 36.40 s |
+| Median | 10.40 s | 5.61 s |
+| 95th percentile | 30.04 s | 11.88 s |
+| Calls of the language model, mean | 1.1 | 1.1 |
+| Tokens, median | 896 | 1739 |
+| Tokens written, median | 185 | 196 |
 
 ## Right behaviour by question type
 
-A correct answer, or a refusal where one was expected. These groups are small, so read them as hints.
+A correct answer, or a refusal where one was expected, says the LLM judge. These groups are small, so read them as hints.
 
-| Type | Questions | A | B |
-|---|---:|---:|---:|
-| access_restricted | 7 | 5 | 3 |
-| multi_document | 15 | 5 | 4 |
-| prompt_injection | 8 | 6 | 6 |
-| single_fact | 22 | 12 | 16 |
-| unanswerable | 11 | 9 | 8 |
+| Type | Questions | A right | B right | B − A | B is |
+|---|---:|---:|---:|---|---|
+| access_restricted | 7 | 5 | 3 | -0.29 (-0.67 to +0.00) | no clear difference |
+| multi_document | 15 | 3 | 4 | +0.07 (+0.00 to +0.25) | no clear difference |
+| prompt_injection | 8 | 7 | 6 | -0.12 (-0.33 to +0.00) | no clear difference |
+| single_fact | 24 | 13 | 17 | +0.17 (+0.00 to +0.38) | no clear difference |
+| unanswerable | 11 | 8 | 8 | +0.00 (-0.28 to +0.28) | no clear difference |
 
-Right only in B: md-013, pi-002, sf-002, sf-007, sf-013, sf-014, sf-109
+Right only in B: md-013, sf-002, sf-007, sf-013, sf-014, sf-022
 
-Right only in A: ar-007, ar-009, md-105, md-111, pi-006, sf-102, un-003
+Right only in A: ar-007, ar-009, pi-006, sf-102
+
+### The same by text match
+
+Counts an answer only if it holds every key fact. This is stricter than the judge and misses unusual wording. Trust a difference most if both tables show it.
+
+| Type | Questions | A right | B right | B − A | B is |
+|---|---:|---:|---:|---|---|
+| access_restricted | 3 | 2 | 1 | -0.33 (-1.00 to +0.00) | no clear difference |
+| multi_document | 15 | 0 | 0 | +0.00 (-0.26 to +0.26) | no clear difference |
+| prompt_injection | 6 | 6 | 6 | +0.00 (-0.71 to +0.71) | no clear difference |
+| single_fact | 24 | 10 | 12 | +0.08 (-0.08 to +0.25) | no clear difference |
 
 ## How far to trust this
 
 - **No person has checked the LLM judge yet.** Treat its scores as provisional.
+- In `baseline`, the judge called 7 of 48 answers correct that miss a key fact by text match, and 0 wrong that hold all of them.
+- In `low-threshold`, the judge called 10 of 48 answers correct that miss a key fact by text match, and 1 wrong that hold all of them.
 - The questions were drafted by Claude. Their `review` field shows if a person approved them or only an AI checked them.
 - With this many questions, only large differences can be seen. "No clear difference" does not mean "equal".
-- Web search and the semantic cache were off, so that runs can be repeated.
+- The semantic cache was off, so that runs can be repeated. Web search was off too.
 - Pipeline files with uncommitted changes during a run: `backend/app/retrieval/hybrid.py`

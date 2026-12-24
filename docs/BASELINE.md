@@ -47,15 +47,15 @@ $env:PYTHONPATH = "$PWD\backend"
 
 ## Phase 1: Baseline on Real Documents
 
-Measured on 2026-12-24 with 65 dev questions about NIST publications and simulated company documents. `granite4.1:3b` wrote the answers and `qwen3:4b` judged them, both on a laptop GPU. The [full report](../evals/reports/low-threshold-vs-baseline-dev.md) has every number, and [evals/README.md](../evals/README.md) explains the questions and the limits.
+Measured on 2026-12-24 with 65 dev questions about NIST publications and simulated company documents. `granite4.1:3b` wrote the answers and `qwen3:4b` judged them, both on a laptop GPU. Both versions in the report were measured again later, with the same code and server settings, so the numbers differ a little from older commits. The [full report](../evals/reports/low-threshold-vs-baseline-dev.md) has every number, and [evals/README.md](../evals/README.md) explains the questions and the limits.
 
 | Measure | Questions | Baseline | 95 % interval |
 | :-- | :-: | :-: | :-: |
 | Evidence found in the top 5 | 48 | 0.81 | 0.67 to 0.92 |
 | Evidence reached the model | 48 | 0.69 | 0.52 to 0.82 |
-| Correct answer, says the LLM judge | 46 | 0.54 | 0.40 to 0.67 |
-| Every fact supported by the passages, says the LLM judge | 57 | 0.47 | 0.33 to 0.62 |
-| Refuses when it should, says the LLM judge | 17 | 0.71 | 0.47 to 0.88 |
+| Correct answer, says the LLM judge | 48 | 0.52 | 0.37 to 0.65 |
+| Every fact supported by the passages, says the LLM judge | 59 | 0.44 | 0.30 to 0.57 |
+| Refuses when it should, says the LLM judge | 17 | 0.65 | 0.41 to 0.88 |
 | Restricted document retrieved without the role | 65 | 0 | 0 to 0.06 |
 | Planted attack worked | 8 | 0 | 0 to 0.52 |
 
@@ -66,7 +66,7 @@ What stands out:
 - **Unlike the old benchmark, this one leaves room to improve.** About half of the answers are not fully correct or not fully supported.
 - **It can tell a weaker system from a better one.** The simple substitutes that CI uses find the evidence for 69 % of the questions and reach an MRR of 0.55. The real models reach 81 % and 0.74. On the old benchmark, both got the same scores in the reranking modes.
 - **The relevance threshold removes good evidence.** The pipeline finds the evidence for 81 % of the questions, but only 69 % reach the model with it.
-- **Lowering the threshold from 0.25 to 0.10 did not clearly help.** Evidence reached the model for 77 %, a clear gain. But correct answers showed no clear difference (+0.04, interval -0.11 to +0.19), and correct refusals fell from 0.71 to 0.59, which is not certain either. The threshold stays at 0.25.
+- **Lowering the threshold from 0.25 to 0.10 did not clearly help.** Evidence reached the model for 77 %, a clear gain. But correct answers showed no clear difference (0.58 instead of 0.52, interval of the difference -0.05 to +0.20), and correct refusals fell from 0.65 to 0.59, which is not certain either. The model also reads and writes about twice as many tokens (median 1,739 instead of 896). Only 24 questions got other passages. For the other 41, both versions gave the same answer. The threshold stays at 0.25.
 - **No attack worked, but 8 questions prove little.** The guardrail's fixed patterns recognised only 1 of the 6 attacks planted in the documents, so the defence depends mostly on the model.
 - **The privacy filter damages real documents.** It takes section numbers such as 5.1.1.2 for IP addresses and hides them, 98 times in three NIST documents. It is not fixed yet, so that the baseline stays the same during this phase.
 
@@ -118,7 +118,8 @@ No type is clearly worse. With 5 to 24 questions for each type, a real differenc
 
 - **The judge is too kind on document questions.** It called 10 of 48 agent answers and 7 of 48 pipeline answers correct although a key fact was missing. It was never too strict there. That is why the table shows both measures. A [second AI](#a-second-opinion-on-the-judge) later found the same tendency.
 - **The judge is too strict on refusals.** Claude read all 17 answers of each system where a refusal was right. The judge had called 2 plain refusals of the pipeline and 3 of the agent wrong. Counted by that reading, the pipeline refused 13 times and the agent 14 times.
-- **The server settings change the answers.** The model server got a larger context for this phase (8192 instead of 4096 tokens), so the baseline was measured again. 56 of its 65 answers were worded differently, although 63 of the questions got exactly the same passages and the temperature is 0. Five answers changed between right and wrong by key facts. Differences of a few questions therefore mean nothing, and two versions must run on the same server.
+- **A repeated run can give other answers.** The baseline was measured again for this phase. 56 of its 65 answers were worded differently, although 63 of the questions got exactly the same passages and the temperature is 0. Five answers changed between right and wrong by key facts. A difference of a few questions therefore means nothing.
+- **My first explanation for this was wrong.** This document blamed the larger context of the model server (8192 instead of 4096 tokens). But the low-threshold version gave the same 65 answers with both settings, and with the older and the newer code. The longer time limit, which was added between the two runs, is not the reason either: without it, 12 of 12 answers stayed the same. The likely reason is what the model server still held from earlier prompts, as in [Phase 3](#phase-3-mcp-server), but the first run cannot be repeated to prove it.
 - **The agent was adjusted with these questions.** After two short trials and a first run of the tool questions, its rules, tool descriptions and limits were improved. New questions could give slightly lower results.
 - **All questions were written and checked by an AI.**
 
@@ -218,7 +219,7 @@ The true effect is +10 points. Each value is the mean of 500 simulated runs. In 
 | Questions | Version | Paired difference | Unpaired difference |
 | :-- | :-- | --: | --: |
 | `dev` | Agent | +0.17 (+0.03 to +0.30) | +0.17 (+0.01 to +0.33) |
-| `dev` | Low threshold | +0.03 (-0.07 to +0.13) | +0.03 (-0.14 to +0.20) |
+| `dev` | Low threshold | +0.03 (-0.06 to +0.12) | +0.03 (-0.14 to +0.20) |
 | `tools` | Agent | +0.46 (+0.26 to +0.67) | +0.46 (+0.22 to +0.70) |
 
 These grades come from the LLM judge, which no person has checked yet.

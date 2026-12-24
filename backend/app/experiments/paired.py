@@ -62,9 +62,16 @@ def paired_report() -> str:
         "Difference, unpaired | McNemar p |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    ratios = []
+    ratios, warnings = [], []
     for split, name in SAVED:
-        r = compare_paired(*(load_run(EVALS_DIR / "runs" / split / f"{v}.json") for v in ("baseline", name)))
+        baseline, other = (load_run(EVALS_DIR / "runs" / split / f"{v}.json") for v in ("baseline", name))
+        if baseline["environment"]["pipeline_hash"] != other["environment"]["pipeline_hash"]:
+            warnings += [
+                "",
+                f"**Warning: `{name}` on `{split}` ran with different code than the baseline,** so the difference can "
+                "come from both.",
+            ]
+        r = compare_paired(baseline, other)
         ratios.append(((r.unpaired.high - r.unpaired.low) / (r.paired.high - r.paired.low)) ** 2)
         paired = f"{r.paired.mean:+.2f} ({r.paired.low:+.2f} to {r.paired.high:+.2f})"
         unpaired = f"{r.unpaired.difference:+.2f} ({r.unpaired.low:+.2f} to {r.unpaired.high:+.2f})"
@@ -73,6 +80,7 @@ def paired_report() -> str:
             f"| {r.p_value:.3f} |"
         )
     lines += [
+        *warnings,
         "",
         f"The answers are the same in both columns, and only the method differs. Without pairs, the same precision would "
         f"need about {min(ratios):.1f} to {max(ratios):.1f} times as many questions.",

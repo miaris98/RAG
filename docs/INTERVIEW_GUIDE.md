@@ -133,7 +133,7 @@ Before the upgrade, I measured the project as it was. The full tables are in [BA
 
 Phase 1 replaced it with a harder evaluation on real NIST documents:
 
-- **Baseline:** The evidence is in the top 5 for 81 % of the questions and reaches the model for 69 %. A local LLM judge calls 54 % of the answers correct and 47 % fully supported by the passages. No restricted document leaked. No planted attack worked, but there were only 8 such questions.
+- **Baseline:** The evidence is in the top 5 for 81 % of the questions and reaches the model for 69 %. A local LLM judge calls 52 % of the answers correct and 44 % fully supported by the passages. No restricted document leaked. No planted attack worked, but there were only 8 such questions.
 - **First comparison:** Lowering the relevance threshold gave the model clearly more evidence, but the answers did not clearly improve, so the old threshold stays. Tell this story as it is: a good retrieval number is not yet a better product.
 - **Limits to name:** Claude wrote the questions, no person has checked the judge yet, and 65 questions only show large differences.
 
