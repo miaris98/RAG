@@ -130,9 +130,11 @@ def test_fastapi_endpoints_and_langgraph_job_lifecycle():
     assert submit.status_code == 200
     job_id = submit.json()["job_id"]
 
-    # Poll until completed
+    # Poll until completed. With no LLM server running, the first job spends about 10 s on refused
+    # connections before it falls back to the extractive answer, so allow well over that.
     final_job = None
-    for _ in range(30):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
         poll = client.get(f"/get-job/{job_id}")
         assert poll.status_code == 200
         data = poll.json()
