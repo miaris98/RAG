@@ -12,6 +12,7 @@ from app.experiments.store import ExperimentStore
 
 VARIANTS = ("control", "treatment")
 SPLIT_ALARM = 0.001  # low on purpose: a wrong alarm would throw a good test away
+MIN_USERS = 30  # in each variant. The intervals mean little before that
 
 
 def _per_user(visits: List[Dict[str, Any]], metric: str) -> Dict[str, List[float]]:
@@ -27,7 +28,7 @@ def _per_user(visits: List[Dict[str, Any]], metric: str) -> Dict[str, List[float
 
 
 def _guardrail(difference: Optional[Comparison], limit: float) -> str:
-    if difference is None:
+    if difference is None or min(difference.n_control, difference.n_treatment) < MIN_USERS:
         return "too few users"
     if difference.high <= limit:
         return "ok"

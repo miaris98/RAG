@@ -254,6 +254,12 @@ def test_nobody_sees_the_effect_before_the_planned_size(running):
     assert "refused" in text, "guardrails are visible from the start"
 
 
+def test_a_guardrail_is_not_ok_after_two_users(running):
+    """Two users without a refusal give the interval 0 to 0. That looks certain, but proves nothing."""
+    text = analysis.report(analysis.analyse(fill(running, users=(2, 2)), running))
+    assert "too few users" in text and "| ok |" not in text
+
+
 def test_a_skewed_split_makes_the_result_invalid(running):
     result = analysis.analyse(fill(running, 0.3, 0.9, users=(120, 55)), running)
     assert result["status"] == "invalid" and result["main"] is None
