@@ -57,6 +57,11 @@ class RAGSettings:
     agent_max_tokens: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_TOKENS", "20000")))
     agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))
     agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS", "30")))
+    # Tells the agent's model what a document search can find. Titles are not listed automatically, because anyone
+    # who can upload a document could then write into the instructions of the model.
+    agent_documents: str = field(
+        default_factory=lambda: os.getenv("AGENT_DOCUMENTS", "standards, security guidelines, policies and runbooks")
+    )
     # Only these roles are offered tools that add or delete documents.
     agent_write_roles: frozenset = field(
         default_factory=lambda: frozenset(os.getenv("AGENT_WRITE_ROLES", "compliance,admin").split(","))

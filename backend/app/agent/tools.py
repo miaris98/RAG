@@ -70,6 +70,7 @@ class Tool:
     run: Callable[[Any, Caller, List[Dict[str, Any]]], ToolResult]
     # Only for tools that change something: says in words what will happen. It must not change anything itself.
     preview: Optional[Callable[[Any, Caller, List[Dict[str, Any]]], str]] = field(default=None)
+    sends_out: bool = False  # the arguments go to a service outside the company
 
     @property
     def writes(self) -> bool:
@@ -94,6 +95,11 @@ class SearchArguments(Arguments):
 def shown(passages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The passages that the model has read. [Doc n] is the one at position n."""
     return sorted((p for p in passages if p["prompt_position"]), key=lambda p: p["prompt_position"])
+
+
+def any_restricted(passages: List[Dict[str, Any]]) -> bool:
+    """True if the model has read something that not everybody may read."""
+    return any("public" not in {role.strip().lower() for role in p["access_roles"]} for p in shown(passages))
 
 
 def _retrieve(query: str, caller: Caller) -> List[Dict[str, Any]]:
@@ -258,8 +264,7 @@ def _delete(arguments: DeleteArguments, caller: Caller, passages: List[Dict[str,
 READING_TOOLS = (
     Tool(
         "search_documents",
-        "Searches the internal documents, such as standards, security guidelines, policies and runbooks. "
-        "Returns numbered passages.",
+        f"Searches our document collection and returns numbered passages. It holds {settings.agent_documents}.",
         SearchArguments,
         _search,
     ),
@@ -284,6 +289,7 @@ WEB_TOOL = Tool(
     "Searches the public internet. Use it for current facts about products and organizations outside our company.",
     WebArguments,
     _search_web,
+    sends_out=True,
 )
 WRITING_TOOLS = (
     Tool(

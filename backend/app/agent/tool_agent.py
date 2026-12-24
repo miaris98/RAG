@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from app.agent.graph import _record_observability_and_audit
 from app.agent.nodes import _build_extractive_fallback_answer, _format_citations_bibliography, verify_faithfulness_self_rag
 from app.agent.sessions import agent_sessions
-from app.agent.tools import Caller, Tool, ToolError, available_tools, shown
+from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
 from app.config import settings
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
@@ -100,6 +100,7 @@ class AgentState(TypedDict, total=False):
     messages: Annotated[List[AnyMessage], add_messages]
     roles: List[str]  # the roles that the session has used so far
     allow_web: bool
+    read_restricted: bool  # stays true, because later questions see the earlier answers
     # The rest starts again with each question.
     question: str
     question_id: str
@@ -251,7 +252,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
     reply = state["messages"][-1]
     change = _change(reply, context)
     passages, log, answers = state["passages"], list(state["tool_calls"]), []
-    erased = state["erased"]
+    erased, restricted = state["erased"], state.get("read_restricted", False)
 
     for number, call in enumerate(reply.tool_calls):
         entry = {"tool": call["name"], "arguments": call["args"], "status": "error", "evidence": False}
@@ -265,6 +266,11 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                 raise ToolError("You already made this call. Use its result above, or try something else.")
             tool = tools[call["name"]]
             arguments = tool.arguments(**call["args"])
+            if tool.sends_out and restricted:
+                raise ToolError(
+                    "You have read a document that is not public, so nothing may be sent to the internet any more. "
+                    "Answer from what you have."
+                )
             if tool.writes:
                 if call is not change:
                     raise ToolError("Only one change at a time. Ask for this one again later.")
@@ -277,6 +283,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
             entry.update(status="ok", evidence=result.evidence, result=result.summary or text)
             if result.passages is not None:
                 passages = result.passages
+                restricted = restricted or any_restricted(passages)
                 agent_sessions.remember_documents(context.thread_id, {p["doc_id"] for p in passages})
             erased = erased or bool(result.erased_document)
         except ValueError as error:
@@ -292,6 +299,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
         "passages": passages,
         "tool_calls": log,
         "erased": erased,
+        "read_restricted": restricted,
         "tool_seconds": state["tool_seconds"] + now() - started,
     }
 
@@ -354,6 +362,7 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     )
     return {
         "messages": [AIMessage(content=checked, id=last.id if text and isinstance(last, AIMessage) else None)],
+        "read_restricted": state.get("read_restricted", False) or any_restricted(passages),
         "output": {
             "answer": checked + _format_citations_bibliography(citations),
             "tools": tools_used,

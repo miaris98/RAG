@@ -42,7 +42,7 @@
 ## Article VIII — Least-Privilege Multi-Agent & Tool Isolation
 1. Specialist Subagents (`retrieval_specialist`, `sql_ops_specialist`, `compliance_auditor`, `web_researcher`) MUST each hold only their minimum required tool scopes and execute under supervisor tracing.
 2. Operational SQL access (`backend/app/agent/sql_tool.py`) MUST strictly allow read-only `SELECT` queries on its two tables, reject all DML/DDL mutations, and stop a query that runs too long.
-3. When a language model chooses the tools (`backend/app/agent/tool_agent.py`), tenant and roles MUST come from the server. No prompt, tool argument or saved session may set them. Every run MUST have a limit on steps, time and tokens, and every action that adds or deletes something MUST wait until a person approves exactly that action.
+3. When a language model chooses the tools (`backend/app/agent/tool_agent.py`), tenant and roles MUST come from the server. No prompt, tool argument or saved session may set them. Every run MUST have a limit on steps, time and tokens, and every action that adds or deletes something MUST wait until a person approves exactly that action. After the agent has read a restricted document, it MUST NOT send anything to an outside service in that session.
 
 ## Article IX — Eval-Driven & Test-Driven Development (EDD + TDD)
 1. Every capability MUST be introduced via TDD (Red -> Green -> Live Verification -> Merge) with zero regressions across the full `pytest backend/tests/ -v` suite.

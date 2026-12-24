@@ -9,10 +9,11 @@ from itertools import count
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from app.agent import tool_agent
+from app.agent import tool_agent, web_tool
 from app.agent.sessions import AgentSessions
 from app.agent.tool_agent import ApprovalExpired, Limits, SessionNotFound, answer_approval, run_agent
 from app.agent.tools import Caller, available_tools
+from app.config import settings
 from app.data import erasure
 from app.evaluation.experiment import use_ci_substitutes
 from app.guardrails.audit import audit_logger
@@ -304,6 +305,60 @@ def test_without_the_language_model_the_user_still_gets_the_passages(model, docu
     result = run_agent("How long are backups of the wiki kept?", READER)
     assert result["agent"]["stop_reason"] == "model_failed"
     assert "35 days" in result["answer"]
+
+
+def test_the_model_is_told_what_the_documents_are_about():
+    """Set by the operator. Titles of uploaded documents must not get into the instructions."""
+    assert settings.agent_documents in available_tools(READER, True)["search_documents"].description
+
+
+# --- nothing confidential leaves through a search ---
+
+
+@pytest.fixture
+def sent_to_the_web(monkeypatch):
+    queries = []
+    monkeypatch.setattr(web_tool, "search_web", lambda query: queries.append(query) or "A result from the web.")
+    return queries
+
+
+def test_the_web_is_closed_after_a_restricted_document_was_read(model, documents, sent_to_the_web):
+    """A planted instruction could otherwise make the model send what it read as a search query."""
+    engineer = Caller(subject="eva", roles=("public", "engineering"))
+    llm = model(
+        reply("", call("search_documents", query="vault door code Lisbon office")),
+        reply("", call("web_search", query=SECRET)),
+        reply("It is in the red binder [Doc 1]."),
+    )
+    first = run_agent("Where is the vault door code for the Lisbon office?", engineer)
+    assert "red binder" in llm.prompts[1][-1].content  # the agent has read it
+    assert sent_to_the_web == []
+
+    # The next question of the session still sees the earlier answer.
+    model(reply("", call("web_search", query="red binder")), reply("I cannot search the web."))
+    run_agent("Look that up on the web.", engineer, first["session_id"])
+    assert sent_to_the_web == []
+
+
+def test_the_web_is_also_closed_after_passages_were_shown_without_a_model(model, documents, sent_to_the_web):
+    engineer = Caller(subject="eva", roles=("public", "engineering"))
+    model(*[ConnectionError("no server")] * 4)
+    first = run_agent("Where is the vault door code for the Lisbon office?", engineer)
+    assert "red binder" in first["answer"]
+    llm_circuit_breaker.record_success()  # the server is back
+    model(reply("", call("web_search", query="red binder")), reply("I cannot search the web."))
+    run_agent("Look that up on the web.", engineer, first["session_id"])
+    assert sent_to_the_web == []
+
+
+def test_public_documents_do_not_close_the_web(model, documents, sent_to_the_web):
+    model(
+        reply("", call("search_documents", query="wiki backups")),
+        reply("", call("web_search", query="usual backup retention")),
+        reply("35 days [Doc 1]."),
+    )
+    run_agent("How long are backups of the wiki kept, and what is usual?", READER)
+    assert sent_to_the_web == ["usual backup retention"]
 
 
 # --- nothing is written without a person ---
