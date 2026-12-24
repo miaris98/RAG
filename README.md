@@ -107,7 +107,7 @@ $env:BACKEND_URL = "http://127.0.0.1:8000"
 ```
 
 ### Option B — Full Docker Compose Stack (Includes Milvus, RabbitMQ, Ollama, Prometheus, Grafana, MinIO, Attu)
-Make sure **Docker Desktop** is running, then start all 9 containers:
+Make sure **Docker Desktop** is running, then start all 10 containers:
 ```powershell
 docker-compose up -d --build
 ```

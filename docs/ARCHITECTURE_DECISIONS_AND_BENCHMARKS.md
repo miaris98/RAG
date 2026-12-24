@@ -1,6 +1,6 @@
 # Architectural Design Decisions, Tradeoffs & Measured Benchmarks (100+ Document Docker Stack Report)
 
-> **Benchmark Environment:** Live 9-container Docker Compose stack (`fastapi-backend`, `frontend`, `milvus-standalone`, `milvus-etcd`, `milvus-minio`, `rabbitmq`, `ollama`, `rag-prometheus`, `rag-grafana`, `attu`) measured via `scripts/generate_100_docs_and_measure.py`.
+> **Benchmark Environment:** Live 10-container Docker Compose stack (`fastapi-backend`, `frontend`, `milvus-standalone`, `milvus-etcd`, `milvus-minio`, `rabbitmq`, `ollama`, `rag-prometheus`, `rag-grafana`, `attu`) measured via `scripts/generate_100_docs_and_measure.py`.
 > **Corpus Scale:** `103` documents (`10` generated multi-line PDFs with tables + `90` Markdown/Python runbooks + `3` seeded enterprise docs) -> `322` child chunks, `300` parent windows, `125` Knowledge Graph entities.
 
 ---
