@@ -39,7 +39,10 @@ jobs:
           PYTHONPATH: .
         run: pytest tests/ -v
 
-      - name: Run 5-Mode Retrieval Ablation Regression Gate
+      - name: Run Retrieval Regression Gate on the NIST Corpus
+        run: python scripts/evaluate.py gate
+
+      - name: Run 5-Mode Retrieval Ablation Smoke Test
         working-directory: backend
         env:
           PYTHONPATH: .
@@ -51,5 +54,5 @@ jobs:
           s = {r['mode']: r for r in res['summaries']}
           assert s['hybrid_graph_rerank']['hit_rate_at_k'] >= 0.9, 'HitRate@3 regression!'
           assert s['hybrid_graph_rerank']['mrr_at_k'] >= 0.9, 'MRR@3 regression!'
-          print('EDD Regression Gate PASSED:', s['hybrid_graph_rerank'])
+          print('EDD smoke test passed:', s['hybrid_graph_rerank'])
           "

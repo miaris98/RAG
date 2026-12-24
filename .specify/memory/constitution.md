@@ -45,4 +45,7 @@
 
 ## Article IX — Eval-Driven & Test-Driven Development (EDD + TDD)
 1. Every capability MUST be introduced via TDD (Red -> Green -> Live Verification -> Merge) with zero regressions across the full `pytest backend/tests/ -v` suite.
-2. CI (`.github/workflows/edd.yml`) enforces both full test passage and the 5-mode IR Ablation Gate (`HitRate@3 >= 0.90`, `MRR@3 >= 0.90` for `hybrid_graph_rerank`), plus zero documentation drift (`test_docs_spec_kit_completeness.py`).
+2. CI (`.github/workflows/edd.yml`) enforces full test passage, zero documentation drift (`test_docs_spec_kit_completeness.py`) and two retrieval checks:
+   - **Regression gate:** `python scripts/evaluate.py gate` measures retrieval on the NIST evaluation corpus (`evals/`). It MUST fail when a metric drops more than 0.02 below `evals/ci_baseline.json`, or when a user is given a document that their roles do not allow. A lower expectation MUST be committed together with the reason for it.
+   - **Smoke test:** the 5-mode ablation on the 6 questions about the fictional company (`HitRate@3 >= 0.90`, `MRR@3 >= 0.90` for `hybrid_graph_rerank`). It only shows that the pipeline works.
+3. Runs that use a language model are started by hand, and their results are saved in `evals/`. The held-out test questions MUST NOT be used for tuning or training. Only labels given by a person may be called human labels, and simulated data MUST be marked as simulated.

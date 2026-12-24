@@ -37,4 +37,6 @@ git config core.hooksPath .githooks
 - Write the failing test first, and keep commits small.
 - Run the tests with Python 3.12 from the repository root, with `PYTHONPATH=backend`.
 - Never invent results. Call data "human-labelled" only if a person labelled it, and mark simulated data as simulated.
+- Never run `scripts/evaluate.py review` or `label`, and never write to `evals/labels/`. Those labels must come from a person.
+- Tune with the `dev` questions only. Use the `test` questions once, to confirm a decision.
 - Do not push, publish or spend money without the owner's permission.

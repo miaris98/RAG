@@ -7,10 +7,12 @@ into chunk ids at run time, so the labels stay valid if the chunk size changes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Iterable, List, Literal, Optional
 
@@ -67,6 +69,7 @@ class Question(BaseModel):
     notes: str = ""
 
 
+@lru_cache(maxsize=20_000)
 def normalize(text: str) -> str:
     """Ignores case, spacing, Markdown marks and typographic quotes when comparing text."""
     text = text.lower().translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-"}))
@@ -122,7 +125,15 @@ def read_question_file(path: Path) -> List[Question]:
 
 
 def load_questions(split: Split, evals_dir: Path = EVALS_DIR) -> List[Question]:
-    return read_question_file(evals_dir / "questions" / f"{split}.jsonl")
+    """Loads one split without the questions that a person rejected."""
+    questions = read_question_file(evals_dir / "questions" / f"{split}.jsonl")
+    return [q for q in questions if q.review != "rejected"]
+
+
+def questions_hash(questions: Iterable[Question]) -> str:
+    """Changes when a question changes, but not when a person approves it or adds a note."""
+    content = [q.model_dump(exclude={"review", "notes"}) for q in questions]
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def contains_quote(chunk_text: str, quote: str) -> bool:

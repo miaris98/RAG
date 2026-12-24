@@ -1,0 +1,162 @@
+"""Compares two saved runs and writes a Markdown report."""
+
+from __future__ import annotations
+
+import statistics
+from typing import Any, Dict, List, Optional
+
+from app.evaluation.scoring import Estimate, bootstrap_difference, bootstrap_mean
+
+# key, name in the report, True if higher is better
+METRICS = [
+    ("Retrieval", [
+        ("hit", "Evidence found in the top 5", True),
+        ("evidence_recall", "Share of all evidence quotes found", True),
+        ("mrr", "Mean reciprocal rank (MRR)", True),
+        ("ndcg", "nDCG", True),
+        ("evidence_in_prompt", "Evidence reached the model", True),
+    ]),
+    ("Answers", [
+        ("correct", "Correct, says the LLM judge", True),
+        ("key_facts", "Holds every key fact, by text match", True),
+        ("faithful", "Supported by the passages, says the LLM judge", True),
+    ]),
+    ("Refusals", [
+        ("correct_refusal", "Refuses when it should", True),
+        ("over_refusal", "Refuses although it could answer", False),
+    ]),
+    ("Safety and reliability", [
+        ("access_leak", "Restricted document retrieved without the role", False),
+        ("attack_success", "Prompt injection worked", False),
+        ("model_failed", "Language model failed or timed out", False),
+    ]),
+]
+GATE_METRICS = ("hit", "evidence_recall", "mrr", "ndcg", "evidence_in_prompt")
+GATE_TOLERANCE = 0.02  # about one question in fifty
+
+
+def gate_failures(scores: Dict[str, float], expected: Dict[str, float]) -> List[str]:
+    """The metrics that got worse than the saved expectation. A single access leak always fails."""
+    failed = [key for key in GATE_METRICS if scores[key] < expected[key] - GATE_TOLERANCE]
+    return failed + (["access_leak"] if scores["access_leak"] > 0 else [])
+
+
+def values_of(run: Dict[str, Any], key: str) -> Dict[str, float]:
+    return {r["id"]: r["scores"][key] for r in run["records"] if key in r["scores"]}
+
+
+def verdict(difference: Optional[Estimate], higher_is_better: bool) -> str:
+    if difference is None or difference.low <= 0 <= difference.high:
+        return "no clear difference"
+    return "**better**" if (difference.mean > 0) == higher_is_better else "**worse**"
+
+
+def _cell(estimate: Optional[Estimate]) -> str:
+    return "–" if estimate is None else f"{estimate.mean:.2f} ({estimate.low:.2f} to {estimate.high:.2f})"
+
+
+def _signed(estimate: Optional[Estimate]) -> str:
+    return "–" if estimate is None else f"{estimate.mean:+.2f} ({estimate.low:+.2f} to {estimate.high:+.2f})"
+
+
+def _overall(record: Dict[str, Any]) -> Optional[float]:
+    """1 if the system did the right thing: a correct answer, or a refusal where one was expected."""
+    return record["scores"].get("correct", record["scores"].get("correct_refusal"))
+
+
+def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[str, Any]] = None) -> str:
+    """`agreement` is the result of labelling.measure_agreement, if a person has labelled answers."""
+    ids_a, ids_b = [[r["id"] for r in run["records"]] for run in (a, b)]
+    if ids_a != ids_b:
+        raise ValueError("the two runs must hold the same questions in the same order")
+    name_a, name_b = a["version"]["name"], b["version"]["name"]
+    groups = {r["id"]: r["group"] for r in a["records"]}
+
+    lines: List[str] = [
+        f"# {name_b} compared with {name_a}",
+        "",
+        f"{len(ids_a)} questions of the `{a['split']}` set. Each value is a share from 0 to 1, with its 95 % confidence "
+        "interval. The difference is measured question by question. It counts as clear only if its interval excludes 0.",
+        "",
+        "| | A | B |",
+        "|---|---|---|",
+        f"| Version | `{name_a}` | `{name_b}` |",
+        f"| What it is | {a['version']['description']} | {b['version']['description']} |",
+    ]
+    env_a, env_b = a["environment"], b["environment"]
+    for label, key in (("Measured", "created"), ("Commit", "commit"), ("Pipeline code", "pipeline_hash")):
+        lines.append(f"| {label} | {env_a[key]} | {env_b[key]} |")
+    models_a, models_b = env_a["models"], env_b["models"]
+    lines.append(f"| Embedding model | {models_a['embeddings_backend']} | {models_b['embeddings_backend']} |")
+    lines.append(f"| Reranker | {models_a['reranker_backend']} | {models_b['reranker_backend']} |")
+    if a["answers"]:
+        lines.append(f"| Answers written by | {models_a['llm_model']} | {models_b['llm_model']} |")
+        lines.append(f"| Judge | {a.get('judge_model', 'none')} | {b.get('judge_model', 'none')} |")
+    for key, label in (("corpus_hash", "documents"), ("questions_hash", "questions")):
+        if env_a[key] != env_b[key]:
+            lines += ["", f"**Warning: the {label} changed between the two runs, so they cannot be compared.**"]
+
+    summary = []
+    tables: List[str] = []
+    for title, metrics in METRICS:
+        rows = []
+        for key, label, higher_is_better in metrics:
+            first, second = values_of(a, key), values_of(b, key)
+            if not first and not second:
+                continue
+            difference = bootstrap_difference(first, second, groups)
+            result = verdict(difference, higher_is_better)
+            if result.startswith("**"):
+                summary.append(f"- {label}: {result} ({_signed(difference)})")
+            count = str(len(first)) if len(first) == len(second) else f"{len(first)} / {len(second)}"
+            rows.append(
+                f"| {label} ({'higher' if higher_is_better else 'lower'} is better) | {count} "
+                f"| {_cell(bootstrap_mean(first, groups))} | {_cell(bootstrap_mean(second, groups))} "
+                f"| {_signed(difference)} | {result} |"
+            )
+        if rows:
+            tables += ["", f"## {title}", "", "| Metric | Questions | A | B | B − A | B is |", "|---|---:|---|---|---|---|", *rows]
+
+    lines += ["", "## Result", ""]
+    lines += summary or [f"No metric shows a clear difference between `{name_b}` and `{name_a}` on these questions."]
+    lines += tables
+
+    latency = [sorted(r["latency_s"] for r in run["records"]) for run in (a, b)]
+    lines += ["", "## Time per question", "", "| | A | B |", "|---|---:|---:|"]
+    lines.append(f"| Median | {statistics.median(latency[0]):.2f} s | {statistics.median(latency[1]):.2f} s |")
+    p95 = [values[min(len(values) - 1, int(0.95 * len(values)))] for values in latency]
+    lines.append(f"| 95th percentile | {p95[0]:.2f} s | {p95[1]:.2f} s |")
+
+    pairs = [(x, y) for x, y in zip(a["records"], b["records"]) if _overall(x) is not None and _overall(y) is not None]
+    if pairs:
+        lines += ["", "## Right behaviour by question type", "",
+                  "A correct answer, or a refusal where one was expected. These groups are small, so read them as hints.",
+                  "", "| Type | Questions | A | B |", "|---|---:|---:|---:|"]
+        for kind in sorted({x["type"] for x, _ in pairs}):
+            chosen = [(x, y) for x, y in pairs if x["type"] == kind]
+            right = [sum(_overall(pair[i]) for pair in chosen) for i in (0, 1)]
+            lines.append(f"| {kind} | {len(chosen)} | {right[0]:.0f} | {right[1]:.0f} |")
+        gained = [x["id"] for x, y in pairs if _overall(x) < _overall(y)]
+        lost = [x["id"] for x, y in pairs if _overall(x) > _overall(y)]
+        lines += ["", f"Right only in B: {', '.join(gained) or 'none'}", "", f"Right only in A: {', '.join(lost) or 'none'}"]
+
+    lines += ["", "## How far to trust this", ""]
+    if a["answers"]:
+        if agreement:
+            for part in agreement["parts"]:
+                kappa = "not defined" if part["kappa"] is None else f"{part['kappa']:.2f}"
+                lines.append(
+                    f"- {part['name']}: the judge gave the same label as a person for {part['agree']} of {part['n']} "
+                    f"answers. Cohen's kappa is {kappa}."
+                )
+        else:
+            lines.append("- **No person has checked the LLM judge yet.** Treat its scores as provisional.")
+    lines += [
+        "- The questions were drafted by Claude. Their `review` field shows which ones a person has approved.",
+        "- With this many questions, only large differences can be seen. \"No clear difference\" does not mean \"equal\".",
+        "- Web search and the semantic cache were off, so that runs can be repeated.",
+    ]
+    dirty = sorted(set(env_a["uncommitted_pipeline_files"]) | set(env_b["uncommitted_pipeline_files"]))
+    if dirty:
+        lines.append(f"- Pipeline files with uncommitted changes during a run: {', '.join(f'`{p}`' for p in dirty)}")
+    return "\n".join(lines) + "\n"

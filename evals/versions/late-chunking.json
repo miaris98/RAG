@@ -1,0 +1,6 @@
+{
+  "description": "Baseline, and every chunk vector is blended with the vector of the start of its document",
+  "env": {"LLM_MODEL": "granite4.1:3b"},
+  "ingest": {"enable_late_chunking": true},
+  "query": {}
+}

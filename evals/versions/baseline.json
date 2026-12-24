@@ -1,0 +1,6 @@
+{
+  "description": "The pipeline with its default settings",
+  "env": {"LLM_MODEL": "granite4.1:3b"},
+  "ingest": {},
+  "query": {}
+}

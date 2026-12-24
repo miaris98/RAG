@@ -1,0 +1,6 @@
+{
+  "description": "Baseline without the entity graph",
+  "env": {"LLM_MODEL": "granite4.1:3b"},
+  "ingest": {},
+  "query": {"retrieval_mode": "hybrid_rerank"}
+}

@@ -1,38 +1,217 @@
-"""Command line for the evaluation set. Run `python scripts/evaluate.py --help`."""
+"""Command line for the evaluation set.
+
+  python scripts/evaluate.py compare baseline context-prefix --split dev
+
+runs both versions if needed, lets the judge grade the answers and writes a report.
+"""
 
 import argparse
-import os
+import json
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-# The large personal-data model would take hours on this corpus. The regex rules stay on.
-os.environ.setdefault("ENABLE_GLINER_PII", "false")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from app.evaluation.dataset import EVALS_DIR, find_problems, load_corpus, load_questions, read_question_file  # noqa: E402
+from app.evaluation.experiment import (  # noqa: E402
+    apply_environment,
+    load_run,
+    load_version,
+    run_version,
+    save_run,
+    use_ci_substitutes,
+    use_real_models,
+)
+from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures  # noqa: E402
+
+LABELS_FILE = EVALS_DIR / "labels" / "answers.jsonl"
+GATE_FILE = EVALS_DIR / "ci_baseline.json"
+
+
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def run_path(version: str, split: str, retrieval_only: bool) -> Path:
+    return EVALS_DIR / "runs" / split / f"{version}{'.retrieval' if retrieval_only else ''}.json"
+
+
+def full_runs() -> dict:
+    """All saved runs with answers, by a short name such as dev/baseline."""
+    paths = sorted((EVALS_DIR / "runs").glob("*/*.json"))
+    return {f"{p.parent.name}/{p.stem}": load_run(p) for p in paths if not p.stem.endswith(".retrieval")}
+
+
+def all_questions() -> dict:
+    return {q.id: q for split in ("dev", "test") for q in load_questions(split)}
 
 
 def validate(args) -> int:
-    from app.evaluation.dataset import EVALS_DIR, find_problems, load_corpus, read_question_file
-
     paths = args.files or sorted((EVALS_DIR / "questions").glob("*.jsonl"))
     questions = [q for path in paths for q in read_question_file(path)]
     problems = find_problems(questions, load_corpus())
-    print("\n".join(problems))
-    print(f"{len(questions)} questions, {len(problems)} problems: {dict(Counter(q.type for q in questions))}")
+    log("\n".join(problems))
+    log(f"{len(questions)} questions, {len(problems)} problems: {dict(Counter(q.type for q in questions))}")
+    log(f"Reviewed by a person: {dict(Counter(q.review for q in questions))}")
     return 1 if problems else 0
 
 
+def run(args) -> int:
+    version = load_version(args.version)
+    apply_environment(version)
+    use_real_models(EVALS_DIR / ".cache")
+    result = run_version(version, load_questions(args.split), load_corpus(), answers=not args.retrieval_only, log=log)
+    path = run_path(args.version, args.split, args.retrieval_only)
+    save_run(result, path)
+    log(f"saved {path.relative_to(ROOT)} after {result['seconds']} s")
+    return 0
+
+
+def judge(args) -> int:
+    from app.config import settings
+    from app.evaluation.llm_judge import JUDGE_MODEL, ask_ollama, judge_run
+
+    path = run_path(args.version, args.split, retrieval_only=False)
+    result = load_run(path)
+    judge_run(result, all_questions(), lambda prompt, labels: ask_ollama(prompt, labels, settings.ollama_base_url), log)
+    result["judge_model"] = JUDGE_MODEL
+    save_run(result, path)
+    return 0
+
+
+def compare(args) -> int:
+    from app.evaluation.labelling import measure_agreement, read_labels
+
+    def step(*command: str) -> None:
+        # Each version needs its own settings, and only one process may hold the models at a time.
+        subprocess.run([sys.executable, __file__, *command], check=True)
+
+    names = (args.a, args.b)
+    for name in names:
+        load_version(name)
+    for name in names:
+        path = run_path(name, args.split, args.retrieval_only)
+        if args.rerun or not path.exists():
+            log(f"--- running {name}")
+            step("run", name, "--split", args.split, *(["--retrieval-only"] if args.retrieval_only else []))
+    if not args.retrieval_only:
+        for name in names:
+            if any("judge" not in record for record in load_run(run_path(name, args.split, False))["records"]):
+                log(f"--- judging {name}")
+                step("judge", name, "--split", args.split)
+
+    a, b = (load_run(run_path(name, args.split, args.retrieval_only)) for name in names)
+    kept = {q.id for q in load_questions(args.split)}
+    for result in (a, b):
+        result["records"] = [record for record in result["records"] if record["id"] in kept]
+    agreement = None if args.retrieval_only else measure_agreement(read_labels(LABELS_FILE), full_runs())
+    text = compare_runs(a, b, agreement)
+    suffix = "-retrieval" if args.retrieval_only else ""
+    path = EVALS_DIR / "reports" / f"{args.b}-vs-{args.a}-{args.split}{suffix}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    log(text)
+    log(f"saved {path.relative_to(ROOT)}")
+    return 0
+
+
+def _need_a_person() -> None:
+    if not sys.stdin.isatty():
+        raise SystemExit("This command is for a person at a terminal. An AI agent must not give human labels.")
+
+
+def review(args) -> int:
+    from app.evaluation.labelling import review_questions
+
+    _need_a_person()
+    log(str(review_questions(EVALS_DIR / "questions" / f"{args.split}.jsonl")))
+    return 0
+
+
+def label(args) -> int:
+    from app.evaluation.labelling import label_answers
+
+    _need_a_person()
+    total = label_answers(full_runs(), all_questions(), LABELS_FILE, args.count)
+    log(f"{total} answers have a human label. See the agreement with: python scripts/evaluate.py agreement")
+    return 0
+
+
+def agreement(args) -> int:
+    from app.evaluation.labelling import measure_agreement, read_labels
+
+    labels = read_labels(LABELS_FILE)
+    result = measure_agreement(labels, full_runs())
+    if result is None:
+        log("No human labels yet. Start with: python scripts/evaluate.py label")
+        return 1
+    for part in result["parts"]:
+        kappa = "not defined" if part["kappa"] is None else f"{part['kappa']:.2f}"
+        log(f"{part['name']}: same label for {part['agree']} of {part['n']} answers, Cohen's kappa {kappa}")
+        for pair, count in sorted(part["disagreements"].items()):
+            log(f"  {pair}: {count}")
+    return 0
+
+
+def gate(args) -> int:
+    """Fast check for CI: built-in substitutes instead of real models, no language model, always the same result."""
+    version = load_version("baseline")
+    apply_environment(version)
+    use_ci_substitutes()
+    result = run_version(version, load_questions("dev"), load_corpus(), answers=False, log=log)
+    scores = {}
+    for key in (*GATE_METRICS, "access_leak"):
+        values = [record["scores"][key] for record in result["records"] if key in record["scores"]]
+        scores[key] = round(sum(values) / len(values), 4)
+    if args.update:
+        GATE_FILE.write_text(json.dumps(scores, indent=2) + "\n", encoding="utf-8", newline="\n")
+        log(f"saved {scores}")
+        return 0
+    expected = json.loads(GATE_FILE.read_text(encoding="utf-8"))
+    failed = gate_failures(scores, expected)
+    for key, value in scores.items():
+        log(f"{key:<20}{value:.4f}   expected {expected[key]:.4f}{'   FAILED' if key in failed else ''}")
+    log("Regression gate FAILED" if failed else f"Regression gate passed in {result['seconds']} s")
+    return 1 if failed else 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    command = commands.add_parser("validate", help="check question files against the corpus")
-    command.add_argument("files", nargs="*", type=Path)
-    command.set_defaults(run=validate)
+    def add(function, help_text: str):
+        command = commands.add_parser(function.__name__, help=help_text)
+        command.set_defaults(function=function)
+        return command
+
+    split = {"choices": ("dev", "test"), "default": "dev"}
+    add(validate, "check question files against the corpus").add_argument("files", nargs="*", type=Path)
+    command = add(compare, "run and judge two versions if needed, and write a report")
+    command.add_argument("a", help="the version to compare with, such as baseline")
+    command.add_argument("b", help="the new version")
+    command.add_argument("--split", **split)
+    command.add_argument("--retrieval-only", action="store_true", help="skip the language model; takes a minute or two")
+    command.add_argument("--rerun", action="store_true", help="repeat runs that are already saved")
+    command = add(run, "run one version and save the results")
+    command.add_argument("version")
+    command.add_argument("--split", **split)
+    command.add_argument("--retrieval-only", action="store_true")
+    command = add(judge, "let the LLM judge grade the answers of a saved run")
+    command.add_argument("version")
+    command.add_argument("--split", **split)
+    add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
+    command = add(label, "label answers to check the LLM judge (for a person)")
+    command.add_argument("--count", type=int, default=50)
+    add(agreement, "how well the LLM judge agrees with the human labels")
+    command = add(gate, "fast regression check for CI")
+    command.add_argument("--update", action="store_true", help="save the current scores as the new expectation")
 
     args = parser.parse_args()
-    return args.run(args)
+    return args.function(args)
 
 
 if __name__ == "__main__":

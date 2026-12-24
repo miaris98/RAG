@@ -137,7 +137,7 @@ Scaling the corpus from 3 sample documents to **103 documents (`322` chunks)** i
 2. **Decentralized Data Integrity (`backend/app/data/`):** `SagaOrchestrator` executes reverse compensating rollbacks on multi-store failures, while `CQRSReadProjection` serves `104` docs / `323` chunks (`version=107`) in $O(1)$ without locking write stores.
 3. **End-to-End Distributed Tracing (`backend/app/observability/tracing.py`):** Every query and multi-agent supervisor run emits Langfuse-compatible parent-child spans (`query_routing -> rbac_prefilter -> dense/bm25/graph -> rrf -> cross_encoder -> crag -> generation -> self_rag`) rendered as ASCII waterfalls in Gradio Tab 2 & Tab 4.
 4. **Progressive Delivery & Gated Chaos (`POST /ops/feature-flags`, `POST /ops/chaos`):** Deterministic SHA-256 Canary percentage rollouts (`0–100%`), Blue-Green `X-Release-Track` headers, and gated fault injection verify resilience before production outages.
-5. **CI & Automated Quality Gates (`.github/workflows/edd.yml`):** Every push runs `92` TDD/security/spec-kit tests, frontend syntax checks, and the 5-mode IR regression gate (`HitRate@3 >= 0.90`, `MRR@3 >= 0.90`).
+5. **CI & Automated Quality Gates (`.github/workflows/edd.yml`):** CI is set up to scan the history for API keys, run the test suite and frontend syntax checks, and check retrieval twice: a regression gate on real NIST documents (`python scripts/evaluate.py gate`) and a 5-mode smoke test on 6 questions (`HitRate@3 >= 0.90`, `MRR@3 >= 0.90`).
 
 ---
 

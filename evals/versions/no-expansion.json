@@ -1,0 +1,6 @@
+{
+  "description": "Baseline without query expansion",
+  "env": {"LLM_MODEL": "granite4.1:3b"},
+  "ingest": {},
+  "query": {"enable_query_expansion": false}
+}

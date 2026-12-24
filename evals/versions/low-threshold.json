@@ -1,0 +1,6 @@
+{
+  "description": "Baseline with the relevance threshold lowered from 0.25 to 0.10, so that more passages reach the model",
+  "env": {"LLM_MODEL": "granite4.1:3b", "RELEVANCE_THRESHOLD": "0.10"},
+  "ingest": {},
+  "query": {}
+}

@@ -85,7 +85,8 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 
 ## 5. Non-Functional SLOs & Quality Gates
 
-- **Retrieval Quality Gate (CI-enforced):** `hybrid_graph_rerank` MUST achieve `HitRate@3 >= 0.90` and `MRR@3 >= 0.90` on the Golden QA benchmark.
+- **Retrieval Regression Gate (CI-enforced):** `python scripts/evaluate.py gate` MUST NOT fall more than 0.02 below `evals/ci_baseline.json` on the NIST evaluation corpus, and MUST find no access leak.
+- **Retrieval Smoke Test (CI-enforced):** `hybrid_graph_rerank` MUST achieve `HitRate@3 >= 0.90` and `MRR@3 >= 0.90` on the 6 Golden QA questions about the fictional company.
 - **Cache Fast-Path Latency:** Semantic Cache exact hits return in `< 5 ms` without invoking retrieval or LLM tiers.
 - **Availability Under Faults:** When Ollama or DuckDuckGo trips its Circuit Breaker or encounters Chaos injection, `core_rag_available` remains `True` via deterministic citation-grounded extractive synthesis.
 - **Audit Integrity:** `audit_logger.verify_chain()` MUST evaluate `True` across all retained events; any single-byte post-hoc modification invalidates the chain.

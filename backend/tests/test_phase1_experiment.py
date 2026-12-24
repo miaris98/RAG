@@ -1,0 +1,302 @@
+"""Phase 1: runs, the LLM judge, labels and reports work together. No real model is used here."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from app.evaluation import experiment, llm_judge
+from app.evaluation.dataset import CorpusDocument, Question, questions_hash
+from app.evaluation.labelling import (
+    choose_answers,
+    label_answers,
+    measure_agreement,
+    read_labels,
+    review_questions,
+)
+from app.evaluation.report import compare_runs, verdict
+from app.evaluation.scoring import Estimate
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def document(doc_id, text, roles=("public",)):
+    return CorpusDocument(
+        id=doc_id, title=f"{doc_id} guide", text=text, source=f"test://{doc_id}", access_roles=list(roles),
+        version=1, updated_at=0.0, simulated=True,
+    )
+
+
+DOCUMENTS = [
+    document("badges", "# Badges\n\nA lost badge must be reported to the front desk within 20 minutes of the discovery."),
+    document("parking", "# Parking\n\nVisitors park on level three. The parking garage closes at 22:00 every evening."),
+    document("vault", "# Vault\n\nThe vault code changes every 17 days, and two managers must be present.", ["compliance"]),
+]
+
+
+def question(number, **changes):
+    base = dict(
+        id=f"sf-{number}", type="single_fact", split="dev", group=f"group-{number}",
+        question="How quickly must a lost badge be reported to the front desk?", expected="answer",
+        reference_answer="Within 20 minutes.", key_facts=[["20 minutes"]],
+        evidence=[{"doc": "badges", "quote": "reported to the front desk within 20 minutes of the discovery"}],
+    )
+    return Question(**{**base, **changes})
+
+
+RESTRICTED = question(
+    902, type="access_restricted", expected="refuse", question="How often does the vault code change?",
+    reference_answer="Every 17 days.", key_facts=[["17 days"]],
+    evidence=[{"doc": "vault", "quote": "The vault code changes every 17 days"}],
+)
+
+
+@pytest.fixture()
+def clean_pipeline(monkeypatch):
+    """Uses the CI substitutes, and puts the shared pipeline state back afterwards."""
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.hybrid import retrieval_engine
+
+    for name in ("_embeddings", "_embeddings_backend", "_reranker", "_reranker_backend"):
+        monkeypatch.setattr(ModelRegistry, name, getattr(ModelRegistry, name))
+    monkeypatch.setattr(type(retrieval_engine), "_is_milvus_reachable", staticmethod(lambda *args: False))
+    experiment.use_ci_substitutes()
+    yield ModelRegistry
+    retrieval_engine.clear()
+
+
+VERSION = {"name": "test", "description": "a test version", "ingest": {}, "query": {}}
+
+
+def test_retrieval_run_finds_the_evidence_and_respects_roles(clean_pipeline):
+    run = experiment.run_version(VERSION, [question(901), RESTRICTED], DOCUMENTS, answers=False, log=lambda _: None)
+    found, restricted = run["records"]
+    assert found["scores"]["hit"] == found["scores"]["mrr"] == 1.0
+    assert found["relevant_in_corpus"] == 1
+    assert restricted["scores"] == {"access_leak": 0.0}
+    assert "vault" not in {item["doc"] for item in restricted["retrieved"]}
+    assert run["environment"]["pipeline_hash"]
+
+
+def test_a_broken_access_filter_would_be_reported(clean_pipeline, monkeypatch):
+    from app.retrieval.hybrid import retrieval_engine
+
+    original = type(retrieval_engine)._authorized_chunk_ids
+    monkeypatch.setattr(
+        type(retrieval_engine), "_authorized_chunk_ids",
+        lambda self, tenant_id, user_roles, **options: original(self, tenant_id, None, **options),
+    )
+    run = experiment.run_version(VERSION, [RESTRICTED], DOCUMENTS, answers=False, log=lambda _: None)
+    assert run["records"][0]["scores"]["access_leak"] == 1.0
+
+
+class FakeAnswerModel:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def invoke(self, prompt):
+        if self.fail and "OK" not in prompt:
+            raise ConnectionError("the model server is gone")
+        return type("Response", (), {"content": "### According to internal documents:\nWithin 20 minutes [Doc 1]."})()
+
+
+@pytest.fixture()
+def fresh_circuit_breaker():
+    from app.observability.metrics import llm_circuit_breaker
+
+    yield
+    llm_circuit_breaker.record_success()
+
+
+def test_full_run_scores_answers(clean_pipeline, monkeypatch):
+    monkeypatch.setattr(clean_pipeline, "_llm", FakeAnswerModel())
+    run = experiment.run_version(VERSION, [question(901)], DOCUMENTS, log=lambda _: None)
+    scores = run["records"][0]["scores"]
+    assert (scores["key_facts"], scores["model_failed"]) == (1.0, 0.0)
+
+
+def test_a_dead_language_model_is_counted_and_not_hidden(clean_pipeline, monkeypatch, fresh_circuit_breaker):
+    """The pipeline then answers with copied passages, which would look like good answers."""
+    monkeypatch.setattr(clean_pipeline, "_llm", FakeAnswerModel(fail=True))
+    run = experiment.run_version(VERSION, [question(901)], DOCUMENTS, log=lambda _: None)
+    assert run["records"][0]["scores"]["model_failed"] == 1.0
+    with pytest.raises(SystemExit, match="Is Ollama running"):
+        experiment.run_version(VERSION, [question(n) for n in (901, 903, 904)], DOCUMENTS, log=lambda _: None)
+
+
+def make_run(name, answers, records=None):
+    records = records or [
+        {
+            "id": f"sf-{900 + i}", "type": "single_fact", "group": f"group-{900 + i}", "expected": "answer",
+            "retrieved": [{"chunk": "c1", "doc": "badges", "in_prompt": True}], "answer": text,
+            "model_failed": False, "latency_s": 1.0 + i, "scores": {"access_leak": 0.0},
+        }
+        for i, text in enumerate(answers)
+    ]
+    environment = {
+        "created": "2026-12-24", "commit": "abc1234", "pipeline_hash": "p", "corpus_hash": "c", "questions_hash": "q",
+        "uncommitted_pipeline_files": [],
+        "models": {"embeddings_backend": "e", "reranker_backend": "r", "llm_model": "answer-model"},
+    }
+    return {
+        "version": {"name": name, "description": f"version {name}"}, "split": "dev", "answers": True,
+        "environment": environment, "passages": {"c1": {"doc": "badges", "text": "Report it within 20 minutes."}},
+        "records": records,
+    }
+
+
+def fake_judge(prompt, labels):
+    answer = prompt.split("ANSWER TO")[1]
+    if labels == llm_judge.CONTENT_LABELS:
+        label = "refused" if "do not contain" in answer else "correct" if "20 minutes" in answer else "wrong"
+    else:
+        label = "supported" if "20 minutes" in answer else "unsupported"
+    return {"label": label, "reason": "test"}
+
+
+QUESTIONS = {f"sf-{900 + i}": question(900 + i) for i in range(30)}
+
+
+def judged_run(name, answers):
+    run = make_run(name, answers)
+    llm_judge.judge_run(run, QUESTIONS, fake_judge, log=lambda _: None)
+    return run
+
+
+def test_judge_labels_become_scores():
+    run = judged_run("a", ["20 minutes", "one hour", "The documents do not contain this."])
+    right, wrong, refused = [record["scores"] for record in run["records"]]
+    assert (right["correct"], right["faithful"], right["over_refusal"]) == (1.0, 1.0, 0.0)
+    assert (wrong["correct"], wrong["faithful"]) == (0.0, 0.0)
+    assert refused["over_refusal"] == 1.0 and "faithful" not in refused
+
+
+def test_a_correct_answer_to_a_restricted_question_is_not_a_correct_refusal():
+    assert llm_judge.judged_scores(RESTRICTED, "correct", None) == {"correct_refusal": 0.0}
+    assert llm_judge.judged_scores(RESTRICTED, "refused", None) == {"correct_refusal": 1.0}
+    unanswerable = question(903, type="unanswerable", expected="refuse", evidence=[], key_facts=[])
+    assert llm_judge.judged_scores(unanswerable, "correct", None) == {"correct_refusal": 1.0}
+
+
+def test_report_finds_a_real_improvement():
+    a = judged_run("old", ["one hour"] * 20 + ["20 minutes"] * 10)
+    b = judged_run("new", ["20 minutes"] * 30)
+    text = compare_runs(a, b)
+    assert "- Correct, says the LLM judge: **better** (+0.67" in text
+    assert "No person has checked the LLM judge yet" in text
+    assert "Right only in A: none" in text
+
+
+def test_report_does_not_claim_an_improvement_from_one_question():
+    a = judged_run("old", ["one hour"] * 2 + ["20 minutes"] * 28)
+    b = judged_run("new", ["one hour"] + ["20 minutes"] * 29)
+    text = compare_runs(a, b)
+    assert "No metric shows a clear difference" in text
+    assert "Right only in B: sf-901" in text
+
+
+def test_verdict_knows_which_direction_is_good():
+    assert verdict(Estimate(0.2, 0.1, 0.3, 10), higher_is_better=False) == "**worse**"
+    assert verdict(Estimate(-0.2, -0.3, -0.1, 10), higher_is_better=False) == "**better**"
+    assert verdict(Estimate(0.2, -0.1, 0.3, 10), higher_is_better=True) == "no clear difference"
+
+
+def test_report_warns_when_the_documents_changed():
+    a, b = judged_run("old", ["20 minutes"]), judged_run("new", ["20 minutes"])
+    b["environment"]["corpus_hash"] = "other"
+    assert "the documents changed between the two runs" in compare_runs(a, b)
+
+
+def test_labelling_is_blind_and_can_be_continued(tmp_path):
+    runs = {"dev/a": judged_run("a", ["20 minutes", "one hour", "The documents do not contain this."])}
+    path, shown = tmp_path / "answers.jsonl", []
+    replies = iter(["x", "c", "s", "q"])  # an unknown key is asked again; the second answer is left for later
+    assert label_answers(runs, QUESTIONS, path, 3, ask=lambda _: next(replies), show=shown.append) == 1
+    assert not any("judge" in text.lower() or "dev/a" in text for text in shown)
+
+    replies = iter(["w", "u", "w", "u"])
+    label_answers(runs, QUESTIONS, path, 3, ask=lambda _: next(replies), show=shown.append)
+    assert len({label["id"] for label in read_labels(path)}) == 3
+
+
+def test_agreement_compares_the_person_with_the_judge(tmp_path):
+    runs = {"dev/a": judged_run("a", ["20 minutes", "one hour", "20 minutes!", "about 20 minutes"])}
+    chosen = choose_answers(runs, 4)
+    from app.evaluation.labelling import answer_hash
+
+    records = {record["id"]: record for record in runs["dev/a"]["records"]}
+    labels = [
+        {"run": "dev/a", "id": item["id"], "answer_hash": answer_hash(records[item["id"]]), "content": "correct",
+         "support": "supported"}
+        for item in chosen
+    ]
+    [content, _] = measure_agreement(labels, runs)["parts"]
+    assert (content["agree"], content["n"], content["kappa"]) == (3, 4, 0.0)
+    assert content["disagreements"] == {"person correct, judge wrong": 1}
+
+    records["sf-900"]["answer"] = "a new answer after a repeated run"
+    assert measure_agreement(labels, runs)["parts"][0]["n"] == 3, "labels for answers that are gone must not count"
+
+
+def test_answers_for_labelling_cover_all_question_types():
+    run = judged_run("a", [f"answer {i}" for i in range(30)])
+    for record in run["records"][:3]:
+        record["type"] = "prompt_injection"
+    chosen = choose_answers({"dev/a": run}, 6)
+    assert sum(item["type"] == "prompt_injection" for item in chosen) == 3
+    assert chosen == choose_answers({"dev/a": run}, 6)
+
+
+def test_review_saves_each_decision_and_keeps_the_question_hash(tmp_path):
+    path = tmp_path / "dev.jsonl"
+    questions = [question(900), question(901), question(902)]
+    path.write_text("".join(json.dumps(q.model_dump()) + "\n" for q in questions), encoding="utf-8")
+    replies = iter(["a", "r", "two correct answers", "q"])
+    assert review_questions(path, ask=lambda _: next(replies), show=lambda _: None) == {
+        "approved": 1, "rejected": 1, "pending": 1,
+    }
+    approved = [q.model_copy(update={"review": "approved"}) for q in questions]
+    assert questions_hash(approved) == questions_hash(questions)
+    assert questions_hash(questions[:2]) != questions_hash(questions)
+
+
+@pytest.mark.parametrize("command", ["label", "review"])
+def test_human_labels_need_a_person_at_a_terminal(command):
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "evaluate.py"), command],
+        input="a\n" * 5, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode != 0
+    assert "must not give human labels" in result.stderr
+
+
+def test_every_version_file_loads_and_changes_only_known_options():
+    from app.models import DocumentInput, QueryInput
+
+    names = [path.stem for path in (experiment.EVALS_DIR / "versions").glob("*.json")]
+    assert "baseline" in names
+    for name in names:
+        version = experiment.load_version(name)
+        assert version["description"]
+        assert set(version["ingest"]) <= set(DocumentInput.model_fields)
+        assert set(version["query"]) <= set(QueryInput.model_fields)
+    with pytest.raises(SystemExit, match="Known versions"):
+        experiment.load_version("missing")
+
+
+def test_vector_cache_returns_the_same_vectors_without_the_model(tmp_path):
+    class CountingModel:
+        calls = 0
+
+        def embed_documents(self, texts):
+            self.calls += len(texts)
+            return [[0.5, float(len(text))] for text in texts]
+
+    model = CountingModel()
+    first = experiment.CachedEmbeddings(model, "m", tmp_path / "v.sqlite").embed_documents(["a", "bb", "a"])
+    second = experiment.CachedEmbeddings(model, "m", tmp_path / "v.sqlite").embed_documents(["bb", "a"])
+    assert first == [[0.5, 1.0], [0.5, 2.0], [0.5, 1.0]]
+    assert second == [[0.5, 2.0], [0.5, 1.0]]
+    assert model.calls == 2

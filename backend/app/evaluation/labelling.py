@@ -1,0 +1,169 @@
+"""Lets a person review the questions and label answers, and measures how well the LLM judge agrees.
+
+The labels are only worth something if a person gives them. The command line therefore refuses to run
+without a real terminal, and AI agents must not use it (see AGENTS.md).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from app.evaluation.dataset import Question, read_question_file
+from app.evaluation.llm_judge import passages_in_prompt
+from app.evaluation.scoring import cohen_kappa, model_text
+
+LINE = "=" * 78
+
+
+def _choose(ask: Callable[[str], str], prompt: str, options: Dict[str, str]) -> str:
+    while True:
+        answer = ask(prompt).strip().lower()
+        if answer in options:
+            return options[answer]
+
+
+def answer_hash(record: Dict[str, Any]) -> str:
+    return hashlib.sha256(model_text(record["answer"]).encode("utf-8")).hexdigest()[:16]
+
+
+def choose_answers(runs: Dict[str, Dict[str, Any]], count: int, seed: int = 0) -> List[Dict[str, str]]:
+    """Picks answers for labelling: the same share of every question type, from all runs, in random order."""
+    by_type = defaultdict(list)
+    seen = set()
+    for name in sorted(runs):
+        for record in runs[name]["records"]:
+            key = (record["id"], answer_hash(record))
+            if not record["model_failed"] and key not in seen:  # two versions may give the very same answer
+                seen.add(key)
+                by_type[record["type"]].append({"run": name, "id": record["id"], "type": record["type"]})
+    rng = random.Random(seed)
+    for items in by_type.values():
+        rng.shuffle(items)
+    chosen: List[Dict[str, str]] = []
+    while len(chosen) < count and any(by_type.values()):
+        for kind in sorted(by_type):
+            if by_type[kind] and len(chosen) < count:
+                chosen.append(by_type[kind].pop())
+    rng.shuffle(chosen)
+    return chosen
+
+
+def read_labels(path: Path) -> List[Dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def label_answers(
+    runs: Dict[str, Dict[str, Any]],
+    questions: Dict[str, Question],
+    path: Path,
+    count: int,
+    ask: Callable[[str], str] = input,
+    show: Callable[[str], None] = print,
+) -> int:
+    """Shows one answer after the other without the judge's opinion or the version. Saves after each label."""
+    done = {(label["run"], label["id"]) for label in read_labels(path)}
+    chosen = choose_answers(runs, count)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for number, item in enumerate(chosen, start=1):
+        if (item["run"], item["id"]) in done:
+            continue
+        run, question = runs[item["run"]], questions[item["id"]]
+        record = next(r for r in run["records"] if r["id"] == item["id"])
+        show(f"\n{LINE}\nAnswer {number} of {len(chosen)}\n\nQUESTION\n{question.question}\n")
+        show(f"REFERENCE ANSWER\n{question.reference_answer}\n\nANSWER OF THE SYSTEM\n{model_text(record['answer'])}\n")
+        content = _choose(
+            ask,
+            "Compared with the reference, is it [c]orrect, [w]rong or incomplete, or does it [r]efuse? ([q]uit) ",
+            {"c": "correct", "w": "wrong", "r": "refused", "q": "quit"},
+        )
+        if content == "quit":
+            break
+        support = None
+        passages = passages_in_prompt(run, record)
+        if content != "refused" and passages:
+            show("\nPASSAGES THE SYSTEM WAS GIVEN\n" + "\n---\n".join(passages))
+            support = _choose(
+                ask,
+                "\nIs every fact in the answer [s]upported by these passages, or is at least one [u]nsupported? ([q]uit) ",
+                {"s": "supported", "u": "unsupported", "q": "quit"},
+            )
+            if support == "quit":
+                break
+        label = {
+            "run": item["run"],
+            "id": item["id"],
+            "answer_hash": answer_hash(record),
+            "content": content,
+            "support": support,
+            "labelled_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        with path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write(json.dumps(label) + "\n")
+    return len(read_labels(path))
+
+
+def measure_agreement(labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Compares a person's labels with the judge's labels for the same answers."""
+    content, support = [], []
+    for label in labels:
+        records = runs.get(label["run"], {}).get("records", [])
+        record = next((r for r in records if r["id"] == label["id"]), None)
+        if record is None or "judge" not in record or answer_hash(record) != label["answer_hash"]:
+            continue  # the run was repeated and this answer is gone
+        content.append((label["content"], record["judge"]["content"]))
+        if label["support"] and record["judge"]["support"]:
+            support.append((label["support"], record["judge"]["support"]))
+    if not content:
+        return None
+    parts = []
+    for name, pairs in (("Correct, wrong or refused", content), ("Supported by the passages", support)):
+        if pairs:
+            person, judge = zip(*pairs)
+            parts.append(
+                {
+                    "name": name,
+                    "n": len(pairs),
+                    "agree": sum(p == j for p, j in pairs),
+                    "kappa": cohen_kappa(person, judge),
+                    "disagreements": {f"person {p}, judge {j}": n for (p, j), n in Counter(pairs).items() if p != j},
+                }
+            )
+    return {"parts": parts}
+
+
+def review_questions(
+    path: Path, ask: Callable[[str], str] = input, show: Callable[[str], None] = print
+) -> Dict[str, int]:
+    """Lets a person approve or reject the drafted questions. Saves after each decision."""
+    questions = read_question_file(path)
+    waiting = [q for q in questions if q.review == "pending"]
+    for number, question in enumerate(waiting, start=1):
+        evidence = "\n".join(f"- {e.doc}: \"{e.quote}\"" for e in question.evidence) or "- none"
+        show(f"\n{LINE}\n{path.stem} question {number} of {len(waiting)}: {question.id}, {question.type}")
+        show(f"\nQUESTION\n{question.question}\n\nEXPECTED: {question.expected}, asked with the roles {question.user_roles}")
+        show(f"\nREFERENCE ANSWER\n{question.reference_answer}\n\nEVIDENCE\n{evidence}")
+        if question.notes:
+            show(f"\nNOTE\n{question.notes}")
+        decision = _choose(
+            ask,
+            "\n[a]pprove, [r]eject, [s]kip for now or [q]uit? ",
+            {"a": "approved", "r": "rejected", "s": "skip", "q": "quit"},
+        )
+        if decision == "quit":
+            break
+        if decision == "skip":
+            continue
+        question.review = decision
+        if decision == "rejected":
+            question.notes = f"Rejected: {ask('Why? ').strip()}"
+        lines = [json.dumps(q.model_dump(), ensure_ascii=False) for q in questions]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return dict(Counter(q.review for q in questions))

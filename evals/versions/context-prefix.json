@@ -1,0 +1,6 @@
+{
+  "description": "Baseline, and every chunk starts with its document title, section and a one-sentence summary",
+  "env": {"LLM_MODEL": "granite4.1:3b"},
+  "ingest": {"enable_contextual_enrichment": true},
+  "query": {}
+}
