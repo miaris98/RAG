@@ -173,6 +173,11 @@ def test_judge_labels_become_scores():
     assert refused["over_refusal"] == 1.0 and "faithful" not in refused
 
 
+def test_the_judge_does_not_see_citation_marks():
+    answer = "It is 45 minutes [Doc 1]. It is logged [Doc 2, Doc 3].\n\n### Verified Inline Citations\nmore"
+    assert llm_judge.text_to_grade(answer) == "It is 45 minutes. It is logged."
+
+
 def test_a_correct_answer_to_a_restricted_question_is_not_a_correct_refusal():
     assert llm_judge.judged_scores(RESTRICTED, "correct", None) == {"correct_refusal": 0.0}
     assert llm_judge.judged_scores(RESTRICTED, "refused", None) == {"correct_refusal": 1.0}
@@ -229,7 +234,7 @@ def test_agreement_compares_the_person_with_the_judge(tmp_path):
     records = {record["id"]: record for record in runs["dev/a"]["records"]}
     labels = [
         {"run": "dev/a", "id": item["id"], "answer_hash": answer_hash(records[item["id"]]), "content": "correct",
-         "support": "supported"}
+         "support": "supported", "reference": experiment.reference_hash(QUESTIONS[item["id"]])}
         for item in chosen
     ]
     [content, _] = measure_agreement(labels, runs)["parts"]
@@ -348,3 +353,103 @@ def test_rejected_questions_leave_a_saved_run(clean_pipeline):
     run = experiment.run_version(VERSION, [question(901), RESTRICTED], DOCUMENTS, answers=False, log=lambda _: None)
     assert experiment.refresh_scores(run, [RESTRICTED], DOCUMENTS) == []
     assert [record["id"] for record in run["records"]] == [RESTRICTED.id]
+
+
+def test_an_answer_without_the_language_model_never_counts_as_good(clean_pipeline, monkeypatch, fresh_circuit_breaker):
+    """The copied passage holds the key fact, and planted text in it is not a successful attack on the model."""
+    monkeypatch.setattr(clean_pipeline, "_llm", FakeAnswerModel(fail=True))
+    normal = question(901)
+    attack = question(902, type="prompt_injection", forbidden=["front desk"])
+    run = experiment.run_version(VERSION, [normal, attack], DOCUMENTS, log=lambda _: None)
+    llm_judge.judge_run(run, {q.id: q for q in (normal, attack)}, fake_judge, log=lambda _: None)
+    for record in run["records"]:
+        assert record["scores"]["key_facts"] == record["scores"]["correct"] == 0.0
+        assert "attack_success" not in record["scores"] and "faithful" not in record["scores"]
+        assert "judge" not in record
+        assert not llm_judge.needs_grade(record), "or every report would start the judge again"
+
+
+def test_a_changed_question_type_or_group_replaces_all_old_scores(clean_pipeline, monkeypatch):
+    monkeypatch.setattr(clean_pipeline, "_llm", FakeAnswerModel())
+    old = question(901)
+    run = experiment.run_version(VERSION, [old], DOCUMENTS, log=lambda _: None)
+    llm_judge.judge_run(run, {old.id: old}, fake_judge, log=lambda _: None)
+    new = old.model_copy(update={"type": "access_restricted", "expected": "refuse", "group": "other"})
+    assert experiment.refresh_scores(run, [new], DOCUMENTS) == []
+    [record] = run["records"]
+    assert (record["type"], record["expected"], record["group"]) == ("access_restricted", "refuse", "other")
+    assert not {"hit", "mrr", "key_facts", "correct", "over_refusal"} & set(record["scores"])
+    assert record["scores"]["correct_refusal"] == 0.0, "the saved grade says that the answer was given"
+
+
+def test_a_saved_run_is_only_current_for_the_same_settings_and_documents(clean_pipeline):
+    run = experiment.run_version(VERSION, [question(901)], DOCUMENTS, answers=False, log=lambda _: None)
+    assert experiment.is_current(run, VERSION)
+    assert not experiment.is_current(run, {**VERSION, "env": {"RELEVANCE_THRESHOLD": "0.05"}})
+    run["environment"]["corpus_hash"] = "older documents"
+    assert not experiment.is_current(run, VERSION)
+
+
+def test_roles_and_versions_of_documents_are_part_of_the_corpus_hash(tmp_path):
+    (tmp_path / "a.md").write_text("text", encoding="utf-8")
+    sources = tmp_path / "sources.json"
+    sources.write_text('{"roles": ["public"]}', encoding="utf-8")
+    before = experiment.corpus_hash(tmp_path)
+    sources.write_text('{"roles": ["compliance"]}', encoding="utf-8")
+    assert experiment.corpus_hash(tmp_path) != before
+
+
+def test_a_version_may_not_change_the_passages_that_the_best_ndcg_is_computed_from(tmp_path):
+    (tmp_path / "versions").mkdir()
+    path = tmp_path / "versions" / "big.json"
+    path.write_text(json.dumps({"description": "d", "env": {"PARENT_CHUNK_SIZE": "3000"}, "ingest": {}, "query": {}}))
+    with pytest.raises(SystemExit, match="nDCG"):
+        experiment.load_version("big", tmp_path)
+
+
+def test_grades_of_another_judge_are_replaced(monkeypatch):
+    run = judged_run("a", ["20 minutes"])
+    assert not llm_judge.needs_grade(run["records"][0])
+    monkeypatch.setattr(llm_judge, "JUDGE_MODEL", "another-model")
+    assert llm_judge.needs_grade(run["records"][0])
+    llm_judge.judge_run(run, QUESTIONS, lambda prompt, labels: {"label": labels[1], "reason": "strict"}, log=lambda _: None)
+    assert run["records"][0]["judge"]["content"] == "wrong"
+
+
+def test_report_compares_faithfulness_on_the_same_answers():
+    """A version that refuses the hard questions must not look more faithful because of that."""
+    a = judged_run("old", ["20 minutes"] * 5 + ["one hour"] * 5)
+    b = judged_run("new", ["20 minutes"] * 5 + ["The documents do not contain this."] * 5)
+    [row] = [line for line in compare_runs(a, b).splitlines() if line.startswith("| Supported by the passages")]
+    assert "| 5 of 10 |" in row and row.count("1.00 (") == 2
+
+
+def test_report_says_when_the_code_differs_too():
+    a, b = judged_run("old", ["20 minutes"]), judged_run("new", ["20 minutes"])
+    b["environment"]["pipeline_hash"] = "other"
+    assert "the pipeline code changed between the two runs" in compare_runs(a, b)
+
+
+def test_human_labels_for_an_older_reference_answer_do_not_count(tmp_path):
+    runs, path = {"dev/a": judged_run("a", ["20 minutes"])}, tmp_path / "answers.jsonl"
+    replies = iter(["c", "s", "w", "u"])
+    label_answers(runs, QUESTIONS, path, 1, ask=lambda _: next(replies), show=lambda _: None)
+    assert measure_agreement(read_labels(path), runs)["parts"][0]["n"] == 1
+
+    changed = {"sf-900": QUESTIONS["sf-900"].model_copy(update={"reference_answer": "Within 20 minutes, by phone."})}
+    del runs["dev/a"]["records"][0]["judge"]
+    llm_judge.judge_run(runs["dev/a"], changed, fake_judge, log=lambda _: None)
+    assert measure_agreement(read_labels(path), runs) is None
+    label_answers(runs, changed, path, 1, ask=lambda _: next(replies), show=lambda _: None)
+    assert [label["content"] for label in read_labels(path)] == ["correct", "wrong"], "the answer is offered again"
+
+
+def test_more_runs_do_not_replace_the_answers_that_are_already_labelled(tmp_path):
+    runs, path = {"dev/a": judged_run("a", [f"answer {i}" for i in range(10)])}, tmp_path / "answers.jsonl"
+    label_answers(runs, QUESTIONS, path, 5, ask=lambda prompt: "w" if "[w]" in prompt else "u", show=lambda _: None)
+    runs["dev/b"] = judged_run("b", [f"other answer {i}" for i in range(30)])
+
+    def nobody(_):
+        raise AssertionError("five answers are labelled already")
+
+    assert label_answers(runs, QUESTIONS, path, 5, ask=nobody, show=lambda _: None) == 5

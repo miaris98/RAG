@@ -95,6 +95,8 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
     for key, label in (("corpus_hash", "documents"), ("questions_hash", "questions")):
         if env_a[key] != env_b[key]:
             lines += ["", f"**Warning: the {label} changed between the two runs, so they cannot be compared.**"]
+    if env_a["pipeline_hash"] != env_b["pipeline_hash"]:
+        lines += ["", "**Note: the pipeline code changed between the two runs, so a difference can come from it too.**"]
 
     summary = []
     tables: List[str] = []
@@ -102,13 +104,16 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
         rows = []
         for key, label, higher_is_better in metrics:
             first, second = values_of(a, key), values_of(b, key)
-            if not first and not second:
+            scored = max(len(first), len(second))
+            shared = first.keys() & second.keys()  # both columns and the difference cover the same questions
+            first, second = ({k: v for k, v in values.items() if k in shared} for values in (first, second))
+            if not shared:
                 continue
             difference = bootstrap_difference(first, second, groups)
             result = verdict(difference, higher_is_better)
             if result.startswith("**"):
                 summary.append(f"- {label}: {result} ({_signed(difference)})")
-            count = str(len(first)) if len(first) == len(second) else f"{len(first)} / {len(second)}"
+            count = str(scored) if len(shared) == scored else f"{len(shared)} of {scored}"
             rows.append(
                 f"| {label} ({'higher' if higher_is_better else 'lower'} is better) | {count} "
                 f"| {_cell(bootstrap_mean(first, groups))} | {_cell(bootstrap_mean(second, groups))} "

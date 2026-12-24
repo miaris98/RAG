@@ -95,7 +95,8 @@ class EntityKnowledgeGraph:
                             continue
                         chunk_scores[cid] += 0.35
 
-            ranked = sorted(chunk_scores.items(), key=lambda x: x[1], reverse=True)
+            # Sets have no fixed order, so equal scores are ordered by chunk id. Rounding hides the order of the sums.
+            ranked = sorted(chunk_scores.items(), key=lambda x: (-round(x[1], 6), x[0]))
             return ranked[:top_k]
 
     def stats(self) -> Dict[str, int]:

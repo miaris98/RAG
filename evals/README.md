@@ -25,6 +25,22 @@ Each quote belongs to one `part` of the question. Quotes with the same part are 
 - Questions about the same facts share a `group`, and a group is never in both splits.
 - Run `python scripts/evaluate.py validate` after each change. It checks that every quote is really in the corpus, that the user's roles match the expected result, and more.
 
+## Models
+
+`granite4.1:3b` writes the answers and `qwen3:4b` grades them, both through a local Ollama. They fit on a 4 GB GPU only with the settings below. Without them, part of the model runs on the CPU and old prompts fill the memory. Answers then take up to 35 seconds instead of one or two, and some hit the 45-second limit.
+
+```bash
+docker run -d --name rag-eval-ollama --gpus all -p 127.0.0.1:11434:11434 --memory 3g --memory-swap 6g \
+  -v rag_ollama-data:/root/.ollama \
+  -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_NUM_PARALLEL=1 \
+  -e LLAMA_ARG_CACHE_RAM=0 -e LLAMA_ARG_FIT_TARGET=128 \
+  ollama/ollama
+docker exec rag-eval-ollama ollama pull granite4.1:3b
+docker exec rag-eval-ollama ollama pull qwen3:4b
+```
+
+If the answer model fails or times out, the pipeline shows copied passages instead. The report counts such an answer as wrong and lists the failures.
+
 ## Files
 
 - `corpus/`: the documents. [`corpus/NOTICE.md`](corpus/NOTICE.md) lists the sources and says what is simulated.

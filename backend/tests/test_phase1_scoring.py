@@ -125,3 +125,30 @@ def test_kappa_matches_a_hand_calculation():
 
 def test_kappa_is_undefined_when_everybody_gives_one_label():
     assert cohen_kappa(["yes"] * 5, ["yes"] * 5) is None
+
+
+@pytest.mark.parametrize("answer, found", [
+    ("60 users in finance", 1.0), ("(60) users in finance", 1.0), ("In finance, 60.", 1.0),
+    ("160 users in finance", 0.0), ("60.5 users in finance", 0.0), ("600 users in finance", 0.0), ("1,60 finance", 0.0),
+])
+def test_a_key_fact_is_not_found_inside_another_number(answer, found):
+    assert score_answer(make_question(key_facts=[["60"], ["finance"]]), answer)["key_facts"] == found
+
+
+def test_a_key_fact_may_be_the_start_of_a_longer_word():
+    assert score_answer(make_question(key_facts=[["encrypt"]]), "Backups are encrypted.")["key_facts"] == 1.0
+
+
+def test_no_failures_in_a_few_questions_is_not_proof_of_zero():
+    groups = {str(i): f"group-{i}" for i in range(8)}
+    estimate = bootstrap_mean({key: 0.0 for key in groups}, groups)
+    assert estimate.low == 0.0
+    assert estimate.high == pytest.approx(1 - 0.025 ** (1 / 8)), "the exact binomial limit for 0 of 8"
+    perfect = bootstrap_mean({key: 1.0 for key in groups}, groups)
+    assert (perfect.low, perfect.high) == (pytest.approx(0.025 ** (1 / 8)), 1.0)
+
+
+def test_one_group_of_questions_never_proves_a_difference():
+    groups = {"a": "same", "b": "same"}
+    estimate = bootstrap_difference({"a": 0.0, "b": 0.0}, {"a": 1.0, "b": 1.0}, groups)
+    assert estimate.mean == 1.0 and estimate.low < 0

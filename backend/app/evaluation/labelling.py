@@ -12,9 +12,10 @@ import random
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Container, Dict, List, Optional, Tuple
 
 from app.evaluation.dataset import Question, read_question_file
+from app.evaluation.experiment import reference_hash
 from app.evaluation.llm_judge import passages_in_prompt
 from app.evaluation.scoring import cohen_kappa, model_text
 
@@ -32,8 +33,13 @@ def answer_hash(record: Dict[str, Any]) -> str:
     return hashlib.sha256(model_text(record["answer"]).encode("utf-8")).hexdigest()[:16]
 
 
-def choose_answers(runs: Dict[str, Dict[str, Any]], count: int, seed: int = 0) -> List[Dict[str, str]]:
-    """Picks answers for labelling: the same share of every question type, from all runs, in random order."""
+def choose_answers(
+    runs: Dict[str, Dict[str, Any]], count: int, seed: int = 0, labelled: Container[Tuple[str, str]] = ()
+) -> List[Dict[str, str]]:
+    """Picks answers for labelling: the same share of every question type, from all runs, in random order.
+
+    Answers that are `labelled` already come first, so that a new run does not ask for `count` more labels.
+    """
     by_type = defaultdict(list)
     seen = set()
     for name in sorted(runs):
@@ -45,6 +51,7 @@ def choose_answers(runs: Dict[str, Dict[str, Any]], count: int, seed: int = 0) -
     rng = random.Random(seed)
     for items in by_type.values():
         rng.shuffle(items)
+        items.sort(key=lambda item: (item["run"], item["id"]) in labelled)  # pop() takes from the end
     chosen: List[Dict[str, str]] = []
     while len(chosen) < count and any(by_type.values()):
         for kind in sorted(by_type):
@@ -52,6 +59,17 @@ def choose_answers(runs: Dict[str, Dict[str, Any]], count: int, seed: int = 0) -
                 chosen.append(by_type[kind].pop())
     rng.shuffle(chosen)
     return chosen
+
+
+def _is_valid(label: Dict[str, Any], runs: Dict[str, Dict[str, Any]], references: Dict[str, str]) -> bool:
+    """False if the answer or the reference answer changed after the person labelled it."""
+    records = runs.get(label["run"], {}).get("records", [])
+    record = next((r for r in records if r["id"] == label["id"]), None)
+    return (
+        record is not None
+        and answer_hash(record) == label["answer_hash"]
+        and references.get(label["id"]) == label["reference"]
+    )
 
 
 def read_labels(path: Path) -> List[Dict[str, Any]]:
@@ -69,8 +87,9 @@ def label_answers(
     show: Callable[[str], None] = print,
 ) -> int:
     """Shows one answer after the other without the judge's opinion or the version. Saves after each label."""
-    done = {(label["run"], label["id"]) for label in read_labels(path)}
-    chosen = choose_answers(runs, count)
+    references = {question.id: reference_hash(question) for question in questions.values()}
+    done = {(label["run"], label["id"]) for label in read_labels(path) if _is_valid(label, runs, references)}
+    chosen = choose_answers(runs, count, labelled=done)
     path.parent.mkdir(parents=True, exist_ok=True)
     for number, item in enumerate(chosen, start=1):
         if (item["run"], item["id"]) in done:
@@ -101,6 +120,7 @@ def label_answers(
             "run": item["run"],
             "id": item["id"],
             "answer_hash": answer_hash(record),
+            "reference": references[item["id"]],
             "content": content,
             "support": support,
             "labelled_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -114,10 +134,11 @@ def measure_agreement(labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, An
     """Compares a person's labels with the judge's labels for the same answers."""
     content, support = [], []
     for label in labels:
-        records = runs.get(label["run"], {}).get("records", [])
-        record = next((r for r in records if r["id"] == label["id"]), None)
-        if record is None or "judge" not in record or answer_hash(record) != label["answer_hash"]:
-            continue  # the run was repeated and this answer is gone
+        record = next((r for r in runs.get(label["run"], {}).get("records", []) if r["id"] == label["id"]), None)
+        if record is None or "judge" not in record:
+            continue
+        if not _is_valid(label, runs, {label["id"]: record["judge"]["reference"]}):
+            continue  # the person saw another answer or another reference than the judge
         content.append((label["content"], record["judge"]["content"]))
         if label["support"] and record["judge"]["support"]:
             support.append((label["support"], record["judge"]["support"]))

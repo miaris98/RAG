@@ -26,7 +26,7 @@ from app.evaluation.dataset import (
     contains_quote,
     questions_hash,
 )
-from app.evaluation.scoring import score_answer, score_retrieval
+from app.evaluation.scoring import judged_scores, score_answer, score_retrieval
 
 APP_DIR = Path(__file__).resolve().parents[1]
 TOP_K = 5
@@ -46,7 +46,10 @@ def load_version(name: str, evals_dir: Path = EVALS_DIR) -> Dict[str, Any]:
     if not path.exists():
         known = ", ".join(sorted(p.stem for p in path.parent.glob("*.json")))
         raise SystemExit(f"There is no version '{name}'. Known versions: {known}")
-    return {"name": name, **json.loads(path.read_text(encoding="utf-8"))}
+    version = {"name": name, **json.loads(path.read_text(encoding="utf-8"))}
+    if {key for key in version["env"] if "CHUNK" in key} or "chunking_strategy" in version["ingest"]:
+        raise SystemExit(f"'{name}' changes the passages, but the best possible nDCG is computed from the default ones.")
+    return version
 
 
 def apply_environment(version: Dict[str, Any]) -> None:
@@ -146,18 +149,18 @@ def _retrieve_only(query_input) -> Dict[str, Any]:
     return {"trace": state}
 
 
-def _hash_text(*parts: str) -> str:
+def hash_text(*parts: str) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
 def asked_hash(question: Question) -> str:
     """Identifies what the system was asked. Labels are not part of it."""
-    return _hash_text(question.question, *sorted(question.user_roles))
+    return hash_text(question.question, *sorted(question.user_roles))
 
 
 def reference_hash(question: Question) -> str:
     """Identifies what the judge compared an answer with."""
-    return _hash_text(question.question, question.reference_answer)
+    return hash_text(question.question, question.reference_answer)
 
 
 def parent_passages(chunks_by_doc: Dict[str, list]) -> Dict[str, List[str]]:
@@ -168,7 +171,8 @@ def parent_passages(chunks_by_doc: Dict[str, list]) -> Dict[str, List[str]]:
 def _score_record(
     record: Dict[str, Any], question: Question, passages: Dict[str, Dict[str, str]], parents: Dict[str, List[str]]
 ) -> None:
-    """Sets every score that needs no judge, from the saved passages and answer."""
+    """Computes every score again from the saved passages, answer and grade."""
+    record.update(type=question.type, group=question.group, expected=question.expected)
     retrieved = record["retrieved"]
     texts = [passages[item["chunk"]]["text"] for item in retrieved]
     for item, text in zip(retrieved, texts):
@@ -186,7 +190,13 @@ def _score_record(
     if "answer" in record:
         scores.update(score_answer(question, record["answer"]))
         scores["model_failed"] = float(record["model_failed"])
-    record["scores"].update(scores)
+        if record["model_failed"]:
+            # The pipeline then copies whole passages. They hold key facts and planted text, but nobody answered.
+            scores.pop("attack_success", None)
+            scores.update({key: 0.0 for key in ("key_facts", "correct")} if question.expected == "answer" else {"correct_refusal": 0.0})
+        elif "judge" in record:
+            scores.update(judged_scores(question, record["judge"]["content"], record["judge"]["support"]))
+    record["scores"] = scores
 
 
 def refresh_scores(
@@ -207,18 +217,23 @@ def refresh_scores(
         judge = record.get("judge")
         if judge and judge["reference"] != reference_hash(question):
             del record["judge"]
-            for key in ("correct", "over_refusal", "correct_refusal", "faithful"):
-                record["scores"].pop(key, None)
         _score_record(record, question, run["passages"], parents)
         run["records"].append(record)
     run["environment"]["questions_hash"] = questions_hash(questions)
     return to_ask
 
 
+def is_current(run: Dict[str, Any], version: Dict[str, Any]) -> bool:
+    """False if the version file or the documents changed after the run."""
+    return run["version"] == version and run["environment"]["corpus_hash"] == corpus_hash()
+
+
 def merge_runs(saved: Dict[str, Any], new: Dict[str, Any], questions: List[Question]) -> Dict[str, Any]:
     """Adds the answers to new or reworded questions to a saved run of the same version and code."""
     if saved["environment"]["pipeline_hash"] != new["environment"]["pipeline_hash"]:
         raise ValueError("the pipeline changed since the saved run")
+    if saved["environment"]["corpus_hash"] != new["environment"]["corpus_hash"]:
+        raise ValueError("the documents changed since the saved run")
     records = {record["id"]: record for run in (saved, new) for record in run["records"]}
     return {
         **new,
@@ -285,14 +300,10 @@ def run_version(
                 )
             record = {
                 "id": question.id,
-                "type": question.type,
-                "group": question.group,
-                "expected": question.expected,
                 "asked": asked_hash(question),
                 "retrieved": retrieved,
                 "guardrail_flags": trace.get("guardrail_flags") or [],
                 "latency_s": round(latency, 3),
-                "scores": {},
             }
             if answers:
                 record["answer"] = output["answer"]
@@ -331,6 +342,11 @@ def pipeline_hash() -> str:
     return _hash_files(p for p in APP_DIR.rglob("*.py") if "evaluation" not in p.relative_to(APP_DIR).parts)
 
 
+def corpus_hash(folder: Path = EVALS_DIR / "corpus") -> str:
+    """Covers the texts, and sources.json with the roles, versions and dates of the documents."""
+    return _hash_files([*folder.rglob("*.md"), *folder.rglob("*.json")])
+
+
 def describe_environment(questions: List[Question]) -> Dict[str, Any]:
     """Everything needed to know later what exactly was measured."""
     from app.retrieval.embeddings import ModelRegistry
@@ -344,7 +360,7 @@ def describe_environment(questions: List[Question]) -> Dict[str, Any]:
         "commit": git("rev-parse", "--short", "HEAD"),
         "uncommitted_pipeline_files": git("diff", "--name-only", "HEAD", "--", ".", ":!evaluation").splitlines(),
         "pipeline_hash": pipeline_hash(),
-        "corpus_hash": _hash_files((EVALS_DIR / "corpus").rglob("*.md")),
+        "corpus_hash": corpus_hash(),
         "questions_hash": questions_hash(questions),
         "python": platform.python_version(),
         "models": {k: v for k, v in ModelRegistry.status().items() if k != "llm_api_base"},

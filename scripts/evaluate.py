@@ -7,6 +7,7 @@ runs both versions if needed, lets the judge grade the answers and writes a repo
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -19,6 +20,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from app.evaluation.dataset import EVALS_DIR, find_problems, load_corpus, load_questions, read_question_file  # noqa: E402
 from app.evaluation.experiment import (  # noqa: E402
     apply_environment,
+    is_current,
     load_run,
     load_version,
     merge_runs,
@@ -33,10 +35,17 @@ from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures  # n
 
 LABELS_FILE = EVALS_DIR / "labels" / "answers.jsonl"
 GATE_FILE = EVALS_DIR / "ci_baseline.json"
+# The search code loops over sets, and their order changes from process to process without a fixed seed.
+REPEATABLE = {"PYTHONHASHSEED": "0"}
 
 
 def log(message: str) -> None:
     print(message, flush=True)
+
+
+def step(*command: str) -> int:
+    """Runs one command of this script in its own process, because each version needs its own settings."""
+    return subprocess.run([sys.executable, __file__, *command], env={**os.environ, **REPEATABLE}).returncode
 
 
 def run_path(version: str, split: str, retrieval_only: bool) -> Path:
@@ -71,7 +80,7 @@ def run(args) -> int:
     saved, to_ask = None, questions
     if path.exists() and not args.rerun:
         saved = load_run(path)
-        if saved["version"] == version and saved["environment"]["pipeline_hash"] == pipeline_hash():
+        if is_current(saved, version) and saved["environment"]["pipeline_hash"] == pipeline_hash():
             to_ask = refresh_scores(saved, questions, documents)
             log(f"{len(questions) - len(to_ask)} saved results are still valid, {len(to_ask)} questions to ask")
         else:
@@ -93,22 +102,20 @@ def judge(args) -> int:
 
     path = run_path(args.version, args.split, retrieval_only=False)
     result = load_run(path)
-    judge_run(result, all_questions(), lambda prompt, labels: ask_ollama(prompt, labels, settings.ollama_base_url), log)
-    result["judge_model"] = JUDGE_MODEL
-    save_run(result, path)
+    try:
+        judge_run(result, all_questions(), lambda prompt, labels: ask_ollama(prompt, labels, settings.ollama_base_url), log)
+    finally:  # keep the grades that are done if the model server stops
+        result["judge_model"] = JUDGE_MODEL
+        save_run(result, path)
     return 0
 
 
 def compare(args) -> int:
     from app.evaluation.labelling import measure_agreement, read_labels
-
-    def step(*command: str) -> None:
-        # Each version needs its own settings, and only one process may hold the models at a time.
-        subprocess.run([sys.executable, __file__, *command], check=True)
+    from app.evaluation.llm_judge import needs_grade
 
     names = (args.a, args.b)
-    for name in names:
-        load_version(name)
+    versions = {name: load_version(name) for name in names}
     questions, documents = load_questions(args.split), load_corpus()
     for name in names:
         path = run_path(name, args.split, args.retrieval_only)
@@ -116,16 +123,18 @@ def compare(args) -> int:
         if path.exists() and not args.rerun:
             # A run of older code is kept, so that code changes can be compared. Only its labels are brought up to date.
             saved = load_run(path)
-            if not refresh_scores(saved, questions, documents):
+            if is_current(saved, versions[name]) and not refresh_scores(saved, questions, documents):
                 save_run(saved, path)
                 continue
         log(f"--- running {name}")
-        step("run", name, *options, *(["--rerun"] if args.rerun else []))
+        if step("run", name, *options, *(["--rerun"] if args.rerun else [])):
+            return 1
     if not args.retrieval_only:
         for name in names:
-            if any("judge" not in record for record in load_run(run_path(name, args.split, False))["records"]):
+            if any(map(needs_grade, load_run(run_path(name, args.split, False))["records"])):
                 log(f"--- judging {name}")
-                step("judge", name, "--split", args.split)
+                if step("judge", name, "--split", args.split):
+                    return 1
 
     a, b = (load_run(run_path(name, args.split, args.retrieval_only)) for name in names)
     agreement = None if args.retrieval_only else measure_agreement(read_labels(LABELS_FILE), full_runs())
@@ -232,6 +241,8 @@ def main() -> int:
     command.add_argument("--update", action="store_true", help="save the current scores as the new expectation")
 
     args = parser.parse_args()
+    if args.function in (run, gate) and os.environ.get("PYTHONHASHSEED") != REPEATABLE["PYTHONHASHSEED"]:
+        return step(*sys.argv[1:])
     return args.function(args)
 
 
