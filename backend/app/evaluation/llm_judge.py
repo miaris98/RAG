@@ -98,7 +98,13 @@ def passages_in_prompt(run: Dict[str, Any], record: Dict[str, Any]) -> List[str]
     return passages + record.get("tool_results", [])
 
 
-def _grade(run: Dict[str, Any], record: Dict[str, Any], question: Question, ask: Callable[[str, Any], Dict[str, str]]) -> None:
+def _grade(
+    run: Dict[str, Any],
+    record: Dict[str, Any],
+    question: Question,
+    ask: Callable[[str, Any], Dict[str, str]],
+    log: Callable[[str], None],
+) -> None:
     answer = text_to_grade(record["answer"])
     content = ask(
         CONTENT_PROMPT.format(question=question.question, reference=question.reference_answer, answer=answer),
@@ -108,8 +114,11 @@ def _grade(run: Dict[str, Any], record: Dict[str, Any], question: Question, ask:
     passages = passages_in_prompt(run, record)
     if content["label"] != "refused":
         if passages:
-            support = ask(SUPPORT_PROMPT.format(passages="\n\n---\n\n".join(passages), answer=answer), SUPPORT_LABELS)
-            judge.update(support=support["label"], support_reason=support["reason"])
+            try:
+                support = ask(SUPPORT_PROMPT.format(passages="\n\n---\n\n".join(passages), answer=answer), SUPPORT_LABELS)
+                judge.update(support=support["label"], support_reason=support["reason"])
+            except ValueError:  # cut off. The first grade is complete, so it stays.
+                log(f"WARNING: no usable support grade for {record['id']}")
         else:
             judge.update(support="unsupported", support_reason="The system had no passages for this answer.")
     record["judge"] = {**judge, "reference": reference_hash(question), "judged_by": judge_hash()}
@@ -128,7 +137,7 @@ def judge_run(
     todo = [record for record in run["records"] if needs_grade(record) and record["id"] in questions]
     for number, record in enumerate(todo, start=1):
         try:
-            _grade(run, record, questions[record["id"]], ask)
+            _grade(run, record, questions[record["id"]], ask, log)
         except ValueError:  # the reply was cut off and is no valid JSON
             log(f"WARNING: no usable grade for {record['id']}")
         if number % 10 == 0 or number == len(todo):

@@ -511,6 +511,25 @@ def test_one_unusable_reply_of_the_judge_does_not_stop_the_others():
     assert "WARNING: no usable grade for sf-900" in logged
 
 
+def test_a_cut_off_support_grade_does_not_lose_the_other_grade():
+    """Two answers of the agent had no grade at all because of this, so the report compared 15 refusals instead of 17."""
+
+    def judge(prompt, labels):
+        if labels == llm_judge.SUPPORT_LABELS:
+            raise ValueError("cut off")
+        return {"label": "correct", "reason": "same fact"}
+
+    run, logged = make_run("a", ["one hour", "20 minutes"]), []
+    llm_judge.judge_run(run, QUESTIONS, judge, log=logged.append)
+
+    record = next(item for item in run["records"] if item["id"] == "sf-900")
+    assert record["judge"]["content"] == "correct"
+    assert record["scores"]["correct"] == 1.0
+    assert record["judge"]["support"] is None
+    assert "faithful" not in record["scores"]  # no grade is not the same as a bad grade
+    assert "WARNING: no usable support grade for sf-900" in logged
+
+
 def test_answers_can_be_labelled_after_a_question_was_rejected(tmp_path):
     runs = {"dev/a": judged_run("a", ["20 minutes", "one hour"])}
     replies = iter(["w", "u"])
