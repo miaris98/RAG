@@ -177,3 +177,47 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** `test_the_server_answers_while_it_still_loads_documents` and `test_a_local_client_can_start_the_server_itself` in [test_phase3_mcp.py](../backend/tests/test_phase3_mcp.py), `RagServer.__init__` in [mcp_server.py](../backend/mcp_server.py)
 
 **Likely follow-up:** *Which clients have you tried?* The client of the Python SDK in both protocol versions, and the MCP Inspector over stdio and HTTP. I wrote the configuration for Claude Desktop and Claude Code from their documentation, and have not run it there yet.
+
+---
+
+## Phase 5: A/B Tests, Causal Analysis and Monitoring
+
+### 1. How do you plan an A/B test for a RAG system?
+
+**Answer:** "I write the plan before the first user comes: the hypothesis, one main metric, the guardrails and the number of users. The number comes from a formula. If 54 percent of the users are satisfied today, and I want to notice a change of 5 points, I need 1,543 users in each variant. For 10 points, 379 are enough. The plan is a file, and the program refuses it if somebody changes it after the start. Users are assigned, not questions, so I also count users: one mean for each person. A person who asks 50 questions must not count 50 times. One part is special for RAG. My semantic cache would have given the answer of one variant to users of the other, so the variant is part of the cache key. And the first test is an A/A test, where both variants are the same. If that shows a difference, the measurement is broken."
+
+**Evidence:** [plans](../backend/app/experiments/plans/), [assignment.py](../backend/app/experiments/assignment.py), [test_phase5_experiments.py](../backend/tests/test_phase5_experiments.py), [ab-test-check.md](../evals/reports/ab-test-check.md)
+
+**Likely follow-up:** *What did your A/B test show?* Nothing yet, because I have no real users. The assignment, the storage and the statistics are tested with simulated traffic. I would not present that as a product result.
+
+### 2. Why does your report hide the result while the test runs?
+
+**Answer:** "Because people stop a test on the first good day. I simulated 1,000 tests in which both variants were the same. If you look once at the end, 6 percent show a difference, close to the 5 percent that a 95 percent interval allows. If you look ten times and stop at the first difference, 20 percent do. So the report shows how many users are still missing, but not the effect. It does show the guardrails, because a variant that doubles the latency must stop early. It also checks the split. If I plan half and half and get 700 against 900 users, something loses users in one variant, and then no number of that test can be trusted. For this check I use a very strict limit, so that a good test is not thrown away by chance."
+
+**Evidence:** `analyse` in [analysis.py](../backend/app/experiments/analysis.py), `check_aa_tests` in [simulation.py](../backend/app/experiments/simulation.py), [ab-test-check.md](../evals/reports/ab-test-check.md)
+
+**Likely follow-up:** *Can you stop early in a correct way?* Yes, with sequential tests, which use wider limits for each look. I chose the fixed size because it is easier to explain and to check.
+
+### 3. Your router sends hard questions to the agent. Can you compare agent and pipeline from the logs?
+
+**Answer:** "Not with a simple comparison. The agent gets the harder questions, so it looks worse than it is. I showed this with simulated traffic where I know the truth: the agent gives 10 points more right answers. The simple comparison says minus 8. If the log holds the difficulty, I can estimate how likely each question was to reach the agent, and give more weight to the unlikely ones. That is propensity weighting, and it gives plus 10. But then I hid a second reason, for example that angry users are sent to the agent and nobody logs it. The same method then says plus 3, and nothing in the data shows that it is wrong. Only the randomised test still finds plus 10. So I use logs to find ideas, and a randomised test to decide."
+
+**Evidence:** [causal-simulation.md](../evals/reports/causal-simulation.md), `weighted_estimate` in [simulation.py](../backend/app/experiments/simulation.py)
+
+**Likely follow-up:** *When would you still use weighting?* When a randomised test is impossible or unfair, and I know every reason that the router uses. In my own code I do, because the router is a program that I can read. It also needs some hard questions that went to the pipeline. If every hard question goes to the agent, there is nothing to compare.
+
+### 4. When do you use a paired test?
+
+**Answer:** "Whenever both versions answer the same questions, which is always the case offline. Questions differ much more in difficulty than my versions differ in quality. If I compare each question with itself, that noise disappears. On my saved runs, the same precision without pairs would need 1.4 to 3.2 times as many questions. For yes-or-no results I use McNemar's test. It only looks at the questions where exactly one version is right. For the agent on the document questions, that was 16 against 5. But McNemar treats all questions as independent, and some of mine are about the same facts. So my main result is an interval that draws whole groups of related questions. In a live test I cannot pair, because each user sees only one variant."
+
+**Evidence:** [paired-vs-unpaired.md](../evals/reports/paired-vs-unpaired.md), [paired.py](../backend/app/experiments/paired.py), `mcnemar_p_value` in [statistics.py](../backend/app/experiments/statistics.py)
+
+**Likely follow-up:** *Who decides what is right in these runs?* An LLM judge, and no person has checked it yet. That is an open step, so I call these numbers provisional.
+
+### 5. How do you notice that a RAG system gets worse, if nobody labels the live answers?
+
+**Answer:** "I watch signals that need no label. For drift, I compare the last 200 questions with the first 200. I look at how far each question is from the average question, and at how well the best passage fits. The first tells me that users ask about new things, and the second that my documents no longer fit. The measure is the population stability index, and the alert fires if it stays above 0.25 for five minutes. I also count refusals and tokens, and a judge can grade a small sample. I chose the window size with a simulation. With 50 questions, 44 percent of the checks raised a false alarm. With 200, none did. The price is that it misses small changes: if a tenth of the questions is new, it notices almost nothing. If half are new, it always does."
+
+**Evidence:** [quality.py](../backend/app/observability/quality.py), [alerts.yml](../observability/alerts.yml), `test_injected_drift_triggers_the_alert` in [test_phase5_monitoring.py](../backend/tests/test_phase5_monitoring.py), [drift-simulation.md](../evals/reports/drift-simulation.md)
+
+**Likely follow-up:** *What happens after a restart?* The reference is saved in a file. Otherwise the drifted traffic would become the new normal, and the alert would disappear. The file holds no question and no single vector, because a vector can reveal its text.

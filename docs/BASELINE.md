@@ -180,3 +180,66 @@ Claude Opus 5.6 graded the 50 answers that are waiting for a person, without see
 - **Loading everything before the first answer.** The [MCP Inspector](https://github.com/modelcontextprotocol/inspector), a client that is not part of this project, gave up after 15 seconds. The tests had not shown it, because they use small stand-in models that load at once. The server now answers at once and loads its documents in the background.
 - **The SDK drops unknown arguments without an error.** A client that sends `user_roles` got a normal answer and could think that it had worked. The server now checks this itself.
 - **The first three measurements.** In the first, the classification tool failed over MCP, because the evaluation's own file of saved vectors only worked in one thread. The second gave the same answer in only 14 of 26 tasks. The way that ran first had a disadvantage: the model server still held the prompt of another task, and that alone can change the words of a model. Now the first run of each task is not counted. The third showed one real difference: the SDK adds "Error executing tool" to each error, and the agent's model reads that. The agent now removes it.
+
+## Phase 5: A/B Tests, Causal Analysis and Monitoring
+
+Measured on 2026-12-24. **The traffic in this section is simulated,** except in the paired comparison, which uses the saved answers of the earlier phases. The pipeline's answers do not change while no test runs. `python scripts/experiment.py` with `simulate`, `paired` and `drift` repeats every table with numbers.
+
+### Before and after
+
+| | Before | Now |
+| :-- | :-- | :-- |
+| Canary buckets | Calculated, but no code used them | Choose the variant of an A/B test |
+| Assignments and outcomes | Not stored | SQLite, with the user only as a hash |
+| Semantic cache during a test | Would mix the variants | One set of answers for each variant |
+| Drift | Not measured | Two signals, one alert |
+
+### Can the A/B tests be trusted?
+
+| Check, 1,000 simulated tests each | Result | Expected |
+| :-- | --: | --: |
+| Both variants are the same, and the report finds a difference | 6.0 % | 5 % |
+| The same, but somebody looks ten times and stops at the first difference | 20.1 % | more than 5 % |
+| The split check raises a false alarm | 0.0 % | 0.1 % |
+| The planned number of users finds the planned gain | 78.1 % | 80 % |
+
+### Does the agent help, if it gets the harder questions?
+
+The true effect is +10 points. Each value is the mean of 500 simulated runs. In brackets: how often the 95 % interval holds the truth.
+
+| Estimate | The reason of the router is in the log | A second reason is not |
+| :-- | --: | --: |
+| Simple comparison | -7.9 (0 %) | -11.8 (0 %) |
+| Weighted by the propensity score | +9.9 (96 %) | +3.0 (5 %) |
+| Randomised test | +10.0 (93 %) | +9.9 (94 %) |
+
+### Paired comparison of the real saved answers
+
+| Questions | Version | Paired difference | Unpaired difference |
+| :-- | :-- | --: | --: |
+| `dev` | Agent | +0.17 (+0.03 to +0.30) | +0.17 (+0.01 to +0.33) |
+| `dev` | Low threshold | +0.03 (-0.07 to +0.13) | +0.03 (-0.14 to +0.20) |
+| `tools` | Agent | +0.46 (+0.26 to +0.67) | +0.46 (+0.22 to +0.70) |
+
+These grades come from the LLM judge, which no person has checked yet.
+
+### Does the alert fire?
+
+| Share of questions about new topics | About live service data | About cooking, sport and travel |
+| --: | --: | --: |
+| 10 % | noticed in 2 % of the windows | 2 % |
+| 25 % | 30 % | 66 % |
+| 50 % | 100 % | 100 % |
+
+Without any change, 0 % of the windows raised an alarm.
+
+I also ran the whole chain once: the real API with the NIST documents and the real embedding model, scraped by the real Prometheus with the files of this repository. After 400 usual questions, the drift was 0.10 for the questions and 0.06 for the retrieval scores, and there was no alert. Then half of the next 200 questions were about cooking, sport and travel. The drift rose to 1.00 and 0.58, and the alert fired 5 minutes later, as planned. A short run with the real answer model and the real judge counted the tokens and graded 3 of 4 answers. In CI, `alerts.test.yml` checks the rule with Prometheus itself, and `test_injected_drift_triggers_the_alert` checks the way from the question to the condition of the rule.
+
+### What did not work
+
+- **No A/B test has a real result.** There are no real users. The planned test of the low threshold needs 1,600 users in each variant, so for a project of this size the offline comparison stays the way to decide.
+- **Small windows.** With 50 questions, 44 % of the checks were false alarms. The window is now 200, so small changes are missed.
+- **Weighting is no safety net.** If the log misses a reason, the weighted estimate is wrong, and its interval looks as good as before.
+- **The report was too sure with few users.** After 2 users in each variant without a refusal, it called that guardrail ok, because equal values give an interval of width 0. Only a run with the real API showed it. A guardrail now needs 30 users in each variant.
+- **My first run of the whole chain was wrong.** The simulated users had a role that cannot read any document, so every answer was a refusal. The new refusal rate showed 100 %, but no alert watches it. That would be the next alert to add.
+- **A cached answer ignores `top_k`.** I found this while adding the variant to the cache key: after a question with `top_k=1`, the same question with `top_k=5` gets the first answer. It is an old bug and is not fixed yet.

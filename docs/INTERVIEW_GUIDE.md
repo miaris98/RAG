@@ -8,7 +8,7 @@ Practice questions with spoken answers are in [INTERVIEW_QA_BY_PHASE.md](INTERVI
 
 ## 1. 90-Second Architecture Pitch
 
-> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, and an **MCP server** for other AI clients. A separate **tool-calling agent** chooses its own tools under limits and human approval, and I measured for which questions it beats the fixed pipeline. Two versions can be compared with one command, on questions about real NIST documents. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
+> *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, and an **MCP server** for other AI clients. A separate **tool-calling agent** chooses its own tools under limits and human approval, and I measured for which questions it beats the fixed pipeline. Two versions can be compared with one command, on questions about real NIST documents. For live traffic there are **A/B tests** with a plan that is written first, and **drift monitoring** with an alert. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
 
 Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-beyond-local-showcase). The main ones are that dense search does not query Milvus, callers of the HTTP API state their own roles, and a person has not checked the LLM judge yet.
 
@@ -52,6 +52,8 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
 - **How:**
   - **Fault Isolation:** `BulkheadPool` compartments guard the LLM, graph web search and dense search (`milvus_vector`, which today wraps the in-memory scan). A `sql_opsbot` pool is defined but not used yet. Bounded `retry_with_backoff` with jitter and `CircuitBreaker` state machines protect LLM and web calls, and `GET /health/resilience` reports an `L0–L3` degradation level. Even if Ollama is down or under Chaos injection, core RAG degrades cleanly to citation-grounded extractive synthesis.
   - **Data & Traffic:** `APIGatewayMiddleware` enforces sliding-window rate limiting (`429 Retry-After`), request correlation (`X-Request-Id`), and Blue-Green/Canary release headers (`X-Release-Track`). `SagaOrchestrator` provides reverse compensating rollbacks for `POST /saga/ingest` only; normal ingestion and GDPR erasure do not use it. `CQRSReadProjection` serves a prebuilt snapshot, so reads do not scan the write stores.
+  - **A/B Tests:** The canary buckets now choose the behaviour of the pipeline. Each user keeps one variant, and the variant is part of the semantic cache key. The report counts users, checks the split and hides the effect until the planned number of users is reached.
+  - **Monitoring:** `quality.py` compares the last 200 questions with a saved reference and exposes drift, refusals, tokens and a judged sample. The slow part runs in the background, so no answer waits for it.
   - **Service Tokens:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) are checked by `/security/verify`, and by `/a2a` only when the caller sends one. `/security/token` issues them without authenticating the caller, so this shows the mechanism rather than real access control.
   - **Audit Log:** `TamperEvidentAuditLogger` redacts managed secrets first, then PII, from each event summary, and hash-chains events with SHA-256. The log lives in memory.
   - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It also removes the CQRS entry and every saved agent session that read the document. It does not delete from Milvus, so a document stored there can return after a restart. The endpoint checks no permissions, but the agent only offers deletion to two roles and asks a person first.
@@ -96,6 +98,8 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **GDPR erasure is incomplete.** It skips the copy in Milvus ([erasure.py](../backend/app/data/erasure.py)).
 - **Callers choose their own tenant and roles.** The delete endpoints check no permissions. Only the agent endpoints read the roles from a signed token, and `/security/token` still signs any role for anybody.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
+- **No real user has taken part in an A/B test.** The method is checked with simulated traffic. The caller chooses the user key, so a dishonest caller could join twice.
+- **The monitor misses small changes** and needs 400 questions first. Nobody gets a message when the alert fires, and a sudden rise in refusals has no alert of its own.
 - **The CRAG grade does not change the route.** See `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py).
 - **The CI workflow has not run on GitHub yet.** Its steps were only run locally.
 - **CI does not test the real models.** It uses substitutes for embeddings and reranking and no language model, so it can miss a drop in answer quality ([edd.yml](../.github/workflows/edd.yml)).
@@ -112,8 +116,8 @@ If asked *"What would you change before deploying this to multi-region productio
    - Upgrade HS256 shared-secret JWTs to **RS256/EdDSA** with JWKS rotation and wire `SecretsProvider` directly to **HashiCorp Vault** or cloud KMS.
 4. **Live Multi-Container Integration in CI:**
    - `scripts/docker_stack_smoke_test.py` checks a running Docker Compose stack, but CI only checks that script's syntax. CI tests run in-process without live Milvus, RabbitMQ or Ollama, and without the real embedding and reranking models.
-5. **Real-Time Streaming Evaluation & Drift Alerts:**
-   - Add automated background sampling of production queries into `RAGJudgeEvaluator` with Prometheus alerting on faithfulness or satisfaction drops.
+5. **Alerts That Reach a Person:**
+   - Prometheus shows the drift alert, but no Alertmanager sends it. Add one, and add alerts for refusals, latency and the judged sample. Several replicas also need one shared drift window instead of one for each process.
 
 ---
 
@@ -146,11 +150,18 @@ Phase 3 made the tools available to other AI programs through MCP:
 - **The rights do not depend on the client:** A client that claims a role gets an error, a reader does not see the tools that change something, and an erasure needs a yes to exactly that document.
 - **The lesson to tell:** My first comparison said that MCP changed 12 of 26 answers. The real cause was the order of the runs: whichever way ran first met a model server that still held another prompt. A fair control showed no difference, except one that was real: the SDK adds words to error messages, and the model reads them.
 
+Phase 5 added A/B tests, a study of biased logs, and monitoring. **All its traffic is simulated:**
+
+- **The statistics hold:** Tests without any real difference show one in 6 % of the cases, as expected, and in 20 % if somebody looks ten times.
+- **Logs can point in the wrong direction:** With a true gain of 10 points, the simple comparison said minus 8. Weighting repaired it, but not when a reason was missing in the log.
+- **The alert works:** With the real API and the real Prometheus, normal traffic raised no alert, and injected drift did.
+- **The lesson to tell:** A monitor with a small window looks fine in a demo and is useless in practice. With 50 questions, 44 % of the checks were false alarms.
+
 ---
 
 ## 7. Upgrade Plan
 
-Phases 0, 2 and 3 are done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Describe the other phases as plans, not as features.
+Phases 0, 2, 3 and 5 are done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Phase 4 has not started. Describe it as a plan, not as a feature.
 
 | Phase | Status | Goal |
 | :--- | :--- | :--- |
@@ -158,5 +169,5 @@ Phases 0, 2 and 3 are done. Phase 1 is done except for one step: a person still 
 | **1. Evals** | Judge check open | Compare two versions with one command, on 110 questions about real documents ([evaluation set](../evals/README.md)). |
 | **2. LangGraph agent** | Done | An agent that chooses its tools, with limits, saved sessions and human approval, compared with the pipeline by question type ([results](BASELINE.md#phase-2-agent-compared-with-the-pipeline)). |
 | **3. MCP server** | Done | A server that MCP clients can connect to, tested with real clients and with attempts to gain more roles ([results](BASELINE.md#phase-3-mcp-server)). |
-| **4. LoRA/QLoRA** | Planned | Fine-tune small models and compare them with the untuned ones ([experiment list](FINE_TUNING_TODO.md)). |
-| **5. A/B tests and monitoring** | Planned | Compare versions with A/B tests and causal analysis, and monitor the results. |
+| **4. LoRA/QLoRA** | On hold | Fine-tune small models and compare them with the untuned ones ([experiment list](FINE_TUNING_TODO.md)). |
+| **5. A/B tests and monitoring** | Done, with simulated traffic | A/B tests with a written plan, a comparison of three causal estimates, and monitoring with an alert for drift ([results](BASELINE.md#phase-5-ab-tests-causal-analysis-and-monitoring)). |

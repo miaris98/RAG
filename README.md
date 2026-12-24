@@ -44,6 +44,8 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
+- **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. The web UI does not send a user key, so only callers of the API can take part. One test can run at a time.
+- **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions. The alert shows in Prometheus, but nobody gets a message.
 - **The privacy filter hides section numbers.** It takes numbers such as 5.1.1.2 for IP addresses.
 - **The key that signs service tokens has a public default.** It is only safe on your own machine. Set `ZERO_TRUST_JWT_SECRET` anywhere else. The passwords in `docker-compose.yml` are also local defaults.
 
@@ -72,7 +74,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 | **SHA-256 Audit Ledger** | [http://127.0.0.1:8000/audit-logs](http://127.0.0.1:8000/audit-logs) | [http://localhost:8000/audit-logs](http://localhost:8000/audit-logs) | Tamper-evident hash-chained event history (`chain_valid: true`) |
 | **Prometheus Metrics** | [http://127.0.0.1:8000/metrics/prometheus](http://127.0.0.1:8000/metrics/prometheus) | [http://localhost:8000/metrics/prometheus](http://localhost:8000/metrics/prometheus) | Raw Prometheus exposition (`p50`/`p95`/`p99`, cache, guardrails) |
 | **Grafana Dashboard** | _Docker only_ | [http://localhost:3000](http://localhost:3000) | Pre-provisioned `Staff+ RAG Observability` dashboard (`admin`/`admin`) |
-| **Prometheus UI** | _Docker only_ | [http://localhost:9091](http://localhost:9091) | Live metric scraper targets & PromQL explorer |
+| **Prometheus UI** | _Docker only_ | [http://localhost:9091](http://localhost:9091) | Live metric scraper targets, PromQL explorer & the drift alert (`/alerts`) |
 | **Milvus Attu UI** | _Docker only_ | [http://localhost:9090](http://localhost:9090) | Inspect Milvus vector collections & entities |
 | **RabbitMQ Management** | _Docker only_ | [http://localhost:15672](http://localhost:15672) | Inspect `rag_jobs` async queues (`guest`/`guest`) |
 | **MinIO Console** | _Docker only_ | [http://localhost:9001](http://localhost:9001) | Inspect Milvus object storage buckets (`minioadmin`/`minioadmin`) |
@@ -83,9 +85,8 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 ## Step 1: Start the Platform
 
 ### Option A — Fast Local Mode (Recommended for Live Coding / Interviews)
-Create the Python 3.12 environment once (needs [uv](https://docs.astral.sh/uv/)):
+Open a terminal in the folder of this repository. All commands in this README start there. Create the Python 3.12 environment once (needs [uv](https://docs.astral.sh/uv/)):
 ```powershell
-cd C:\Users\you\Desktop\RAG
 uv venv .venv312 --python 3.12
 uv pip install --python .venv312\Scripts\python.exe -r backend\requirements.txt -r frontend\requirements.txt
 ```
@@ -94,13 +95,13 @@ Then use **two terminals**:
 
 **Terminal 1 — FastAPI Backend (`:8000`):**
 ```powershell
-cd C:\Users\you\Desktop\RAG\backend
+cd backend
 ..\.venv312\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 **Terminal 2 — Gradio 4-Tab Studio (`:7860`):**
 ```powershell
-cd C:\Users\you\Desktop\RAG\frontend
+cd frontend
 $env:BACKEND_URL = "http://127.0.0.1:8000"
 ..\.venv312\Scripts\python.exe app.py
 ```
@@ -108,7 +109,6 @@ $env:BACKEND_URL = "http://127.0.0.1:8000"
 ### Option B — Full Docker Compose Stack (Includes Milvus, RabbitMQ, Ollama, Prometheus, Grafana, MinIO, Attu)
 Make sure **Docker Desktop** is running, then start all 9 containers:
 ```powershell
-cd C:\Users\you\Desktop\RAG
 docker-compose up -d --build
 ```
 Check container status and pull the local LLM model (optional, for full Ollama prose):
@@ -170,7 +170,6 @@ Open **[http://127.0.0.1:7860](http://127.0.0.1:7860)** and walk the interviewer
 ## Step 3: Run Automated Tests (TDD, Spec-Kit, Microservices, Security, Subagents, A2A, Judge, CDC & GDPR Tests)
 
 ```powershell
-cd C:\Users\you\Desktop\RAG
 .\.venv312\Scripts\Activate.ps1
 $env:PYTHONPATH = "$PWD\backend"
 pytest backend/tests/ -v
@@ -181,7 +180,7 @@ python backend/debug.py
 
 ## Ask the Tool-Calling Agent (Optional)
 
-`POST /query` runs the fixed pipeline and stays the default. `POST /agent/query` runs an agent: the language model decides which tools it calls and when it is done. It can search the documents, read the live service tables with SQL, sort a text into a category and search the web.
+`POST /query-stream` runs the fixed pipeline and stays the default. `POST /agent/query` runs an agent: the language model decides which tools it calls and when it is done. It can search the documents, read the live service tables with SQL, sort a text into a category and search the web.
 
 ```powershell
 $body = @{ text = "Which service is degraded, and what does NIST say about restoring from backups?" } | ConvertTo-Json
@@ -268,6 +267,65 @@ The tool-calling agent can use its tools over MCP too. Set `AGENT_MCP_URL=http:/
 
 ---
 
+## Run an A/B Test and Watch the Quality (Optional)
+
+### Run an A/B test
+
+An offline comparison shows if answers are correct. An A/B test shows if users are more satisfied. Each user gets one of two variants and keeps it.
+
+1. **Write the plan first.** A plan is a small file in `backend/app/experiments/plans/`: hypothesis, main metric, guardrails and number of users. It cannot change after the first user. This command tells how many users you need for each variant:
+
+   ```powershell
+   .\.venv312\Scripts\python.exe scripts\experiment.py size --baseline 0.54 --effect 0.05
+   ```
+
+2. **Set the plan in the terminal of the API, then start the API** as in Step 1. Begin with `aa-check`. Both variants are the same there, so a difference means that the measurement is broken.
+
+   ```powershell
+   $env:EXPERIMENT = "aa-check"
+   ```
+
+3. **Send a `user_key` with each question,** and the user's rating with the `trace_id` of the answer. Use a pseudonym as the key. Only its hash is stored.
+
+   ```powershell
+   $body = @{ text = "How long must a password be?"; user_key = "user-17" } | ConvertTo-Json
+   Invoke-RestMethod http://127.0.0.1:8000/query-stream -Method Post -ContentType "application/json" -Body $body
+   $body = @{ rating = "up"; query = "How long must a password be?"; trace_id = "<trace_id of the answer>" } | ConvertTo-Json
+   Invoke-RestMethod http://127.0.0.1:8000/feedback -Method Post -ContentType "application/json" -Body $body
+   ```
+
+4. **Read the report.** It hides the effect until enough users have come, and rejects a test with a wrong split.
+
+   ```powershell
+   .\.venv312\Scripts\python.exe scripts\experiment.py report aa-check
+   ```
+
+| Command | What it does |
+|---|---|
+| `experiment.py size` | How many users a test needs |
+| `experiment.py plans` | Lists the plans |
+| `experiment.py report NAME` | The state or the result of a test |
+| `experiment.py simulate` | Checks the statistics with simulated users, and shows when an analysis of logs is wrong |
+| `experiment.py paired` | Compares saved evaluation runs question by question |
+| `experiment.py drift` | Simulates drift, to show what the monitor notices |
+
+### Watch the quality
+
+The API measures these while it runs. Prometheus and Grafana show them:
+
+| What | Metric |
+|---|---|
+| Drift: do the last 200 questions differ from the first 200, in their topic or in how well the passages fit? | `rag_drift_psi` |
+| Share of the last 200 answers that say "the documents do not contain this" | `rag_refusal_rate` |
+| Tokens, which stand for the cost of a local model | `rag_llm_tokens_total` |
+| Answers that an LLM judge calls supported, from a random sample | `rag_judge_answers_total` |
+
+- **Alert:** `RagInputDrift` fires if the drift stays above 0.25 for 5 minutes. See [http://localhost:9091/alerts](http://localhost:9091/alerts).
+- **The judge is off by default,** because it needs a second model. Set `JUDGE_SAMPLE_RATE=0.05` for 5 % of the answers, and run `ollama pull qwen3:4b` on your Ollama server. On a small GPU, the two models take turns in memory, so users can wait longer. No person has checked this judge yet.
+- **After a change on purpose,** such as new documents, delete `backend/monitor_reference.json` and restart the API. The next 200 questions become the new normal.
+
+---
+
 ## Step 4: Compare Two Versions of the System
 
 The evaluation set has 136 questions. 110 ask about documents, most of them eight real NIST publications and some simulated company documents. The other 26 need live data, categories or simulated web results. [evals/README.md](evals/README.md) explains the questions, the labels and the rules. Claude drafted and checked them. No person has approved them yet.
@@ -303,6 +361,7 @@ RAG/
 ├── .github/workflows/edd.yml      # CI Eval-Driven Development (key scan + pytest + retrieval gate on NIST documents + smoke test)
 ├── observability/
 │   ├── prometheus.yml             # Scrapes fastapi-backend:8000/metrics/prometheus every 5s
+│   ├── alerts.yml                 # The alert for drift, and alerts.test.yml, its test in Prometheus
 │   └── grafana/                   # Pre-provisioned Prometheus datasource & RAG dashboard
 ├── .specify/
 │   └── memory/constitution.md     # Spec-Kit Engineering Constitution (9 CI-enforced invariants)
@@ -326,7 +385,8 @@ RAG/
 │   │   ├── agent/                 # Fixed LangGraph pipeline (`graph.py`), tool-calling agent (`tool_agent.py`), subagents, SQL & Structured JSON
 │   │   ├── guardrails/            # PII & Injection Guardrails + SHA-256 Tamper-Evident Audit Trail
 │   │   ├── memory/                # Multi-turn session memory & pronoun coreference resolution
-│   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore
+│   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore + quality and drift monitor
+│   │   ├── experiments/           # A/B tests: plans, assignment, storage, statistics and simulations
 │   │   ├── evaluation/            # Question set, experiment runner, LLM judge, labels and reports; also the older 5-mode ablation
 │   │   └── worker/                # RabbitMQ async query & ingestion workers with thread fallback
 │   ├── mcp_server.py              # MCP server over stdio and HTTP (5 tools: retrieve, ingest, GDPR erase, SQL, taxonomy)
@@ -337,6 +397,7 @@ RAG/
 │   └── app.py                     # 4-Tab Gradio Observability, Eval & Compliance Audit Studio
 ├── evals/                         # NIST corpus, 137 questions, versions, saved runs and reports
 ├── scripts/evaluate.py            # Compare versions, review questions, label answers, CI gate
+├── scripts/experiment.py          # Plan and read A/B tests, simulations
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md
 │   ├── INTERVIEW_QA_BY_PHASE.md

@@ -94,6 +94,6 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 - `questions/dev.jsonl`, `questions/test.jsonl` and `questions/tools.jsonl`: one question per line.
 - `versions/`: one small settings file for each version of the system.
 - `runs/`: every answer, passage and grade of a full run. Retrieval-only runs are not committed, because they can be repeated in about two minutes.
-- `reports/`: comparisons of two versions, the speed test and the MCP test.
+- `reports/`: comparisons of two versions, the speed test and the MCP test. `ab-test-check.md`, `causal-simulation.md` and `drift-simulation.md` use simulated traffic, and `paired-vs-unpaired.md` uses the saved runs. `python scripts/experiment.py` writes these four.
 - `ai_grades/`: grades by a second AI, see above.
 - `ci_baseline.json`: what the CI gate expects.
