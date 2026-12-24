@@ -233,3 +233,43 @@ def speed_report(times: List[Dict[str, Any]], model: str, groups: Dict[str, str]
         *(f"| {row['id']} | {row['baseline']:.2f} s | {row['agent']:.2f} s |" for row in times),
     ]
     return "\n".join(lines) + "\n"
+
+
+def mcp_report(result: Dict[str, Any], model: str) -> str:
+    """`result` comes from experiment.measure_mcp."""
+    searches, answers = result["searches"], result["answers"]
+    extra = 1000 * statistics.median(row["mcp"] - row["direct"] for row in searches)
+
+    def table_row(name: str, rows: List[Dict[str, Any]], key: str) -> str:
+        direct, over_mcp = (f"{statistics.median(row[way] for row in rows):.2f} s" if rows else "-" for way in ("direct", "mcp"))
+        return f"| {name} | {sum(row[key] for row in rows)} of {len(rows)} | {direct} | {over_mcp} |"
+
+    def different(rows: List[Dict[str, Any]], *keys: str) -> str:
+        return ", ".join(row["id"] for row in rows if not all(row[key] for key in keys)) or "none"
+
+    def count(key: str) -> str:
+        return f"{sum(row[key] for row in answers)} of {len(answers)} tasks"
+
+    lines = [
+        "# The agent's tools: called directly and over MCP",
+        "",
+        "The same tools on the same machine, once as function calls and once through a real MCP server over HTTP. Both ways "
+        f"took turns. The agent used `{model}`.",
+        "",
+        "| | Same result | Direct, median | Over MCP, median |",
+        "|---|---:|---:|---:|",
+        table_row("Searches", searches, "same"),
+        table_row("Agent answers", answers, "same_answer"),
+        "",
+        f"Over MCP, one search takes {extra:+.0f} ms (median of the differences). The agent made the same tool calls in "
+        f"{count('same_calls')}, and its model read the same text from the tools in {count('same_results')}.",
+        "",
+        "A model can change its words by itself, even at temperature 0. When the same task was "
+        f"asked twice without MCP, it gave the same answer in {count('same_answer_without_mcp')}. The first run of each "
+        "task is not counted, because the model server then still holds the prompt of another task.",
+        "",
+        f"Different searches: {different(searches, 'same')}. "
+        f"Different tool calls or texts: {different(answers, 'same_calls', 'same_results')}. "
+        f"Different answers: {different(answers, 'same_answer')}.",
+    ]
+    return "\n".join(lines) + "\n"

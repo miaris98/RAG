@@ -75,6 +75,12 @@ The times in these reports depend on how hot the machine was during each run. `p
 
 The pipeline chooses its tools with fixed rules, and the report counts them in the same way.
 
+`python scripts/evaluate.py mcp` runs the agent's tools once as function calls and once through the MCP server, and checks that the results are the same.
+
+## A second opinion on the judge
+
+`ai_grades/answers.jsonl` holds grades for 50 answers by a second AI, Claude Opus 5.6. It did not see the judge's grades and was not told which system wrote an answer. **These are not human labels.** They can show where the judge is probably wrong, but Claude also wrote the questions, so they cannot prove that the judge is right. `python scripts/evaluate.py agreement --ai` compares the two. The labels of a person belong in `labels/`, and only the `label` command writes there.
+
 ## How to read a report
 
 - Each score has a 95 % bootstrap interval. It shows how much the score could change with other questions of the same kind.
@@ -88,5 +94,6 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 - `questions/dev.jsonl`, `questions/test.jsonl` and `questions/tools.jsonl`: one question per line.
 - `versions/`: one small settings file for each version of the system.
 - `runs/`: every answer, passage and grade of a full run. Retrieval-only runs are not committed, because they can be repeated in about two minutes.
-- `reports/`: comparisons of two versions, and the speed test.
+- `reports/`: comparisons of two versions, the speed test and the MCP test.
+- `ai_grades/`: grades by a second AI, see above.
 - `ci_baseline.json`: what the CI gate expects.

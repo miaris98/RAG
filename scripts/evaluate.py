@@ -24,6 +24,7 @@ from app.evaluation.experiment import (  # noqa: E402
     keep_grades,
     load_run,
     load_version,
+    measure_mcp,
     measure_speed,
     merge_runs,
     pipeline_hash,
@@ -33,9 +34,10 @@ from app.evaluation.experiment import (  # noqa: E402
     use_ci_substitutes,
     use_real_models,
 )
-from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures, speed_report  # noqa: E402
+from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures, mcp_report, speed_report  # noqa: E402
 
 LABELS_FILE = EVALS_DIR / "labels" / "answers.jsonl"
+AI_GRADES_FILE = EVALS_DIR / "ai_grades" / "answers.jsonl"  # never mixed with the labels of a person
 SPLITS = ("dev", "test", "tools")
 GATE_FILE = EVALS_DIR / "ci_baseline.json"
 # The search code loops over sets, and their order changes from process to process without a fixed seed.
@@ -174,6 +176,21 @@ def speed(args) -> int:
     return 0
 
 
+def mcp(args) -> int:
+    """Does MCP change what the agent's tools return, and how much time does it add?"""
+    apply_environment(load_version("agent"))
+    from app.config import settings
+
+    dev, tools = load_questions("dev"), load_questions("tools")
+    use_real_models(EVALS_DIR / ".cache")
+    result = measure_mcp([*dev, *tools][::3], tools[: args.count], load_corpus(), log)  # every third, to save time
+    path = EVALS_DIR / "reports" / "mcp-vs-direct.md"
+    path.write_text(mcp_report(result, settings.llm_model), encoding="utf-8", newline="\n")
+    log(path.read_text(encoding="utf-8"))
+    log(f"saved {path.relative_to(ROOT)}")
+    return 0
+
+
 def _need_a_person() -> None:
     if not sys.stdin.isatty():
         raise SystemExit("This command is for a person at a terminal. An AI agent must not give human labels.")
@@ -199,11 +216,12 @@ def label(args) -> int:
 def agreement(args) -> int:
     from app.evaluation.labelling import measure_agreement, read_labels
 
-    labels = read_labels(LABELS_FILE)
-    result = measure_agreement(labels, full_runs())
+    grader = "second AI" if args.ai else "person"
+    result = measure_agreement(read_labels(AI_GRADES_FILE if args.ai else LABELS_FILE), full_runs(), grader)
     if result is None:
         log("No human labels yet. Start with: python scripts/evaluate.py label")
         return 1
+    log(f"The judge compared with a {grader}:")
     for part in result["parts"]:
         kappa = "not defined" if part["kappa"] is None else f"{part['kappa']:.2f}"
         log(f"{part['name']}: same label for {part['agree']} of {part['n']} answers, Cohen's kappa {kappa}")
@@ -264,7 +282,10 @@ def main() -> int:
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
     command = add(label, "label answers to check the LLM judge (for a person)")
     command.add_argument("--count", type=int, default=50)
-    add(agreement, "how well the LLM judge agrees with the human labels")
+    command = add(agreement, "how well the LLM judge agrees with the human labels")
+    command.add_argument("--ai", action="store_true", help="use the grades of a second AI, not of a person")
+    command = add(mcp, "compare the agent's tools over MCP with direct calls")
+    command.add_argument("--count", type=int, default=26, help="number of agent tasks")
     command = add(gate, "fast regression check for CI")
     command.add_argument("--update", action="store_true", help="save the current scores as the new expectation")
 

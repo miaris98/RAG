@@ -10,8 +10,10 @@ import hashlib
 import json
 import os
 import platform
+import secrets
 import sqlite3
 import subprocess
+import threading
 import time
 from array import array
 from datetime import datetime, timezone
@@ -73,13 +75,18 @@ class CachedEmbeddings:
     def __init__(self, model, name: str, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self._model, self._name = model, name
-        self._db = sqlite3.connect(path)
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._lock = threading.Lock()  # the MCP server runs its tools in worker threads
         self._db.execute("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB)")
 
     def _key(self, text: str) -> str:
         return hashlib.sha256(f"{self._name}\n{text}".encode("utf-8")).hexdigest()
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        with self._lock:
+            return self._embed_documents(texts)
+
+    def _embed_documents(self, texts: List[str]) -> List[List[float]]:
         found: Dict[str, List[float]] = {}
         for text in texts:
             row = self._db.execute("SELECT vector FROM vectors WHERE key = ?", (self._key(text),)).fetchone()
@@ -204,6 +211,76 @@ def measure_speed(
         times.append(row)
         log(f"{number + 1}/{len(questions)} {row}")
     return times
+
+
+def measure_mcp(
+    searches: List[Question], tasks: List[Question], documents: List[CorpusDocument], log: Callable[[str], None] = print
+) -> Dict[str, Any]:
+    """Runs the same searches and agent tasks with direct tool calls and over a real MCP server, taking turns."""
+    from app.agent import mcp_client, operations, web_tool
+    from app.agent.operations import Caller
+    from app.config import settings
+    from app.observability.metrics import llm_circuit_breaker
+    from app.retrieval.embeddings import ModelRegistry
+    from app.security import zero_trust_auth
+    from mcp_server import serve_in_background
+
+    index_corpus({}, documents)
+    zero_trust_auth.use_key(secrets.token_hex(32))
+    result: Dict[str, Any] = {"searches": [], "answers": []}
+
+    def both(number: int, ask: Callable[[str], Any]) -> Dict[str, Any]:
+        """The one that starts changes every time."""
+        found, seconds = {}, {}
+        for way in ("direct", "mcp") if number % 2 == 0 else ("mcp", "direct"):
+            begin = time.perf_counter()
+            found[way] = ask(way)
+            seconds[way] = round(time.perf_counter() - begin, 4)
+        return {"found": found, "seconds": seconds}
+
+    def ask_agent(question: Question, way: str) -> Dict[str, Any]:
+        settings.agent_mcp_url = url if way == "mcp" else ""
+        llm_circuit_breaker.record_success()
+        web_tool.search_web = lambda _: question.web_results
+        return _ask_agent(_query_input({}, question), question)
+
+    original_web_search = web_tool.search_web
+    with serve_in_background() as url:
+        try:
+            for number, question in enumerate(searches):
+                caller = Caller("evaluation", roles=tuple(question.user_roles))
+                settings.agent_mcp_url = url  # the client reads the address here
+                query = question.question[:300]  # the longest search that the tools accept
+                operations.retrieve(query, caller)  # so that neither has to compute the embedding first
+                run = both(number, lambda way: (operations if way == "direct" else mcp_client).retrieve(query, caller))
+                direct, over_mcp = (
+                    [(c["chunk_id"], c["is_relevant"], c["parent_content"]) for c in run["found"][way]] for way in ("direct", "mcp")
+                )
+                result["searches"].append({"id": question.id, "same": direct == over_mcp, **run["seconds"]})
+            log(f"{len(searches)} searches done")
+
+            if tasks:
+                ModelRegistry.get_llm().invoke("Reply with OK.")
+            for number, question in enumerate(tasks):
+                # Not counted. The model server still holds another prompt then, and that alone can change the answer.
+                ask_agent(question, "direct")
+                run = both(number, lambda way: ask_agent(question, way))
+                direct, over_mcp = run["found"]["direct"], run["found"]["mcp"]
+                logs = [output["agent"]["tool_calls"] for output in (direct, over_mcp)]
+                calls = [[(call["tool"], call["arguments"], call["status"]) for call in log_] for log_ in logs]
+                same = {
+                    "same_calls": calls[0] == calls[1],
+                    "same_results": logs[0] == logs[1],  # with the text that the model read
+                    "same_answer": direct["answer"] == over_mcp["answer"],
+                    # A model can answer differently even if nothing changed. This shows how often.
+                    "same_answer_without_mcp": direct["answer"] == ask_agent(question, "direct")["answer"],
+                }
+                result["answers"].append({"id": question.id, **same, **run["seconds"]})
+                log(f"{number + 1}/{len(tasks)} {result['answers'][-1]}")
+        finally:
+            settings.agent_mcp_url = ""
+            web_tool.search_web = original_web_search
+    return result
 
 
 def _retrieve_only(query_input) -> Dict[str, Any]:

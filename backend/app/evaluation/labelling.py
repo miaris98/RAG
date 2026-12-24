@@ -131,8 +131,10 @@ def label_answers(
     return len(read_labels(path))
 
 
-def measure_agreement(labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Compares a person's labels with the judge's labels for the same answers."""
+def measure_agreement(
+    labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, Any]], grader: str = "person"
+) -> Optional[Dict[str, Any]]:
+    """Compares the labels of a person, or of a second AI, with the judge's labels for the same answers."""
     content, support = [], []
     for label in labels:
         record = next((r for r in runs.get(label["run"], {}).get("records", []) if r["id"] == label["id"]), None)
@@ -155,7 +157,7 @@ def measure_agreement(labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, An
                     "n": len(pairs),
                     "agree": sum(p == j for p, j in pairs),
                     "kappa": cohen_kappa(person, judge),
-                    "disagreements": {f"person {p}, judge {j}": n for (p, j), n in Counter(pairs).items() if p != j},
+                    "disagreements": {f"{grader} {p}, judge {j}": n for (p, j), n in Counter(pairs).items() if p != j},
                 }
             )
     return {"parts": parts}
