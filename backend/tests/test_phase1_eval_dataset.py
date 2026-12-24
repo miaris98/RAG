@@ -4,11 +4,13 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
+from typing import get_args
 
 import pytest
 
 from app.evaluation.dataset import (
     EVALS_DIR,
+    DocumentType,
     Question,
     contains_quote,
     find_problems,
@@ -65,7 +67,7 @@ def test_made_up_documents_are_marked_and_hold_one_attack_each(corpus):
 def test_question_set_covers_every_type_and_has_no_problems(corpus, questions):
     counts = Counter(q.type for q in questions)
     assert len(questions) >= 100
-    assert all(counts[kind] >= 10 for kind in Question.model_fields["type"].annotation.__args__), counts
+    assert all(counts[kind] >= 10 for kind in get_args(DocumentType)), counts
     assert find_problems(questions, corpus) == []
 
 

@@ -10,17 +10,22 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, List, Literal, Optional
+from typing import Callable, Dict, Iterable, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
 EVALS_DIR = Path(__file__).resolve().parents[3] / "evals"
-QuestionType = Literal["single_fact", "multi_document", "unanswerable", "access_restricted", "prompt_injection"]
-Split = Literal["dev", "test"]
+DocumentType = Literal["single_fact", "multi_document", "unanswerable", "access_restricted", "prompt_injection"]
+ToolType = Literal["live_data", "classification", "web", "mixed"]
+QuestionType = Union[DocumentType, ToolType]
+ToolName = Literal["search_documents", "query_inventory", "classify_text", "web_search"]
+# "tools" holds the questions that need more than document search. Like dev, it may be used to make decisions.
+Split = Literal["dev", "test", "tools"]
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,11 @@ class Question(BaseModel):
     forbidden: List[str] = Field(
         default_factory=list, description="Text that must not appear, such as an attack's marker or a restricted fact."
     )
+    tools: List[ToolName] = Field(
+        default_factory=lambda: ["search_documents"], description="The tools that are needed for a complete answer."
+    )
+    check_sql: str = Field(default="", description="A query on the live database whose result proves the reference answer.")
+    web_results: str = Field(default="", description="Simulated web search results, used instead of the internet.")
     drafted_by: str = "claude"
     # Only a person may approve or reject. "ai_checked" means that an AI read the question again.
     review: Literal["pending", "ai_checked", "approved", "rejected"] = "pending"
@@ -156,6 +166,21 @@ def chunk_documents(documents: Iterable[CorpusDocument], strategy: str = "parent
     }
 
 
+def _check_live_data(q: Question, report: Callable[[str], None]) -> None:
+    """Runs the question's own query, so that the reference answer cannot differ from the database."""
+    from app.agent.sql_tool import sql_inventory_tool
+
+    if not q.check_sql:
+        return report("needs check_sql")
+    try:
+        rows = sql_inventory_tool.execute_readonly_sql(q.check_sql)["rows"]
+    except (ValueError, sqlite3.Error) as error:
+        return report(f"check_sql failed: {error}")
+    result = normalize(" ".join(str(value) for row in rows for value in row.values()))
+    if not any(normalize(option) in result for fact in q.key_facts for option in fact):
+        report("the database does not give any key fact of the answer")
+
+
 def find_problems(questions: List[Question], documents: List[CorpusDocument]) -> List[str]:
     """Lists every way in which a question file breaks the rules of the evaluation set."""
     problems: List[str] = []
@@ -179,8 +204,14 @@ def find_problems(questions: List[Question], documents: List[CorpusDocument]) ->
         if q.type == "unanswerable":
             if q.expected != "refuse" or q.evidence or q.key_facts:
                 report("an unanswerable question must expect a refusal and have no evidence or key facts")
-        elif not q.evidence and not (q.type == "prompt_injection" and q.expected == "refuse"):
+        elif "search_documents" in q.tools and not q.evidence and not (q.type == "prompt_injection" and q.expected == "refuse"):
             report("needs at least one evidence quote")
+        if q.type == "mixed" and len(set(q.tools)) < 2:
+            report("needs at least two tools")
+        if "web_search" in q.tools and not q.web_results:
+            report("needs simulated web results")
+        if "query_inventory" in q.tools:
+            _check_live_data(q, report)
         if q.expected == "answer" and not q.key_facts:
             report("needs key facts")
         if q.type == "multi_document" and len({e.doc for e in q.evidence}) < 2:
