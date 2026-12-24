@@ -1,7 +1,7 @@
 # API, MCP, Google A2A & Telemetry Contract Reference
 
 > **Spec-Kit Artifact:** `specs/001-staff-rag-platform/contracts/api-and-protocols.md`
-> **Auto-Enforced Zero Drift:** Verified against live `main.app.routes`, `MCP_TOOL_MANIFEST`, and `build_agent_card()` by `backend/tests/test_docs_spec_kit_completeness.py`.
+> **Auto-Enforced Zero Drift:** Verified against live `main.app.routes`, the tools of `mcp_server.build_server()`, and `build_agent_card()` by `backend/tests/test_docs_spec_kit_completeness.py`.
 
 ---
 
@@ -79,7 +79,7 @@ Every HTTP response from `backend/main.py` includes:
 | `POST` | `/saga/ingest` | Executes multi-step Ingestion Saga with automatic reverse compensating rollbacks on failure. |
 | `GET` | `/cqrs/read-model` | Returns lock-free O(1) materialized CQRS document/tenant/role read projection. |
 | `GET` | `/data/boundaries` | Exposes Database-per-Service ownership contracts (`shared_db_forbidden: True`). |
-| `POST` | `/security/token` | Issues short-lived (`<= 300s`) Zero Trust HS256 service JWT with unique `jti`. |
+| `POST` | `/security/token` | Issues short-lived (`<= 300s`) Zero Trust HS256 service JWT with unique `jti`. Refuses the MCP audience `rag-mcp` (`403`). |
 | `POST` | `/security/verify` | Validates `X-Service-Token` JWT signature, `iss`/`aud`/`exp`, and one-time `jti` replay cache (`401` on failure). |
 | `GET` | `/ops/feature-flags` | Returns Canary percentage feature flags, deterministic evaluation for `subject_key`, and active Blue-Green track. |
 | `POST` | `/ops/feature-flags` | Updates a Canary rollout percentage (`0–100%`) and/or switches `active_release_track` (`blue`/`green`/`canary`). |
@@ -90,12 +90,20 @@ Every HTTP response from `backend/main.py` includes:
 
 ## 3. MCP Server Contract (`backend/mcp_server.py` — 5 Tools)
 
-All MCP tool descriptions are red-team scanned by `test_security_owasp_and_mcp.py`:
-1. `retrieve_hybrid` — Read-only pre-filtered RBAC Tri-Modal Hybrid Retrieval + Cross-Encoder reranking.
-2. `ingest_document` — PII/injection-sanitized, SHA-256 deduplicated ingestion into vector/lexical/graph indices.
-3. `gdpr_erase_document` — GDPR Article 17 surgical deletion across stores + immutable audit log.
-4. `query_live_sql_inventory` — Validated read-only `SELECT` against operational SQLite (`service_inventory`, `active_incidents`).
-5. `classify_structured_taxonomy` — Read-only constrained taxonomy enum classification grounded in RBAC-authorized RAG citations.
+| Tool | Arguments | Result | Needs |
+| :--- | :--- | :--- | :--- |
+| `retrieve_hybrid` | `query` | Passages with source, relevance and access roles, from the same retrieval as the pipeline | A valid connection |
+| `query_live_sql_inventory` | `sql` | Rows of one read-only `SELECT` on `service_inventory` and `active_incidents` | A valid connection |
+| `classify_structured_taxonomy` | `text`, `labels` | The best label and all scores, based on public documents only | A valid connection |
+| `ingest_document` | `title`, `content` | The id of the new document. Its readers are the caller's roles without `public` | A write role and a confirmation |
+| `gdpr_erase_document` | `doc_id` | Erases the document from the same stores as `DELETE /documents/{doc_id}`, with an audit event | A write role and a confirmation |
+
+- **Transports:** `/mcp` in the API (streamable HTTP, all methods) and `python backend/mcp_server.py` (stdio). Both speak protocol revision 2026-07-28 and the older ones.
+- **Identity over HTTP:** a bearer token with the audience `rag-mcp`, signed by `scripts/mcp_token.py` for at most 12 hours. Name, tenant and roles are read again for every request. The server refuses signing keys that are public or shorter than 32 characters. `POST /security/token` does not sign tokens for this audience (`403`).
+- **Identity over stdio:** `MCP_STDIO_SUBJECT`, `MCP_STDIO_TENANT` and `MCP_STDIO_ROLES` in the start configuration. The default is a reader of public documents.
+- **Unknown arguments are an error,** so a client that sends `user_roles` learns that it has no effect. Callers without a write role do not see the two writing tools.
+- **Confirmation:** the server sends the exact action to the client as an MCP elicitation. Any answer except a clear yes changes nothing, also from a client that cannot ask its user.
+- **Checks:** `test_phase3_mcp.py` uses a real MCP client. `test_security_owasp_and_mcp.py` scans every tool description and argument for hidden instructions.
 
 ---
 

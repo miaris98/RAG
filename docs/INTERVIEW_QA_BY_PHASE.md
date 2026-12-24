@@ -133,3 +133,47 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** `results_with_queries` and `measure_speed` in [experiment.py](../backend/app/evaluation/experiment.py), [test_phase2_agent_evals.py](../backend/tests/test_phase2_agent_evals.py), [speed report](../evals/reports/agent-speed-dev.md)
 
 **Likely follow-up:** *Which system is faster?* There is no clear difference on my laptop: 7.4 seconds for the pipeline and 8.8 for the agent, on 16 questions. The agent reads six times as many tokens, but both write about the same amount, and writing is the slow part. With a paid API, the extra tokens would cost money.
+
+---
+
+## Phase 3: MCP Server
+
+### 1. What does MCP add if your agent could already call the functions?
+
+**Answer:** "Inside one program, it adds nothing but time. My agent gets the same results with direct calls, and that stays the default. MCP is useful at the border between programs. I write a tool once, with its description, its argument types and its rules, and Claude Desktop, Claude Code or an IDE can use it without any code of mine. The mistake would be to write the tools twice. So the search, the SQL check, the permission check and the erasure live in one module, and both the agent and the MCP server call it. I compared the two ways on the same questions, taking turns. All 31 searches and all 26 agent tasks gave exactly the same result, and one search took about 17 milliseconds longer. Next to a model that needs two seconds, that is nothing."
+
+**Evidence:** [operations.py](../backend/app/agent/operations.py), [mcp_client.py](../backend/app/agent/mcp_client.py), [mcp-vs-direct.md](../evals/reports/mcp-vs-direct.md)
+
+**Likely follow-up:** *When would you let your own agent use MCP?* When the tools belong to another team or run on another machine. Then the extra time buys a clear border. In my project both run in the same process, so it only shows that the border works.
+
+### 2. How does your MCP server know who is calling?
+
+**Answer:** "From the connection, never from an argument. Over HTTP, the client sends a signed token with every request. It holds the name, the tenant and the roles, and it is only valid for this server, because the audience is checked. Over stdio, the client starts the server itself, so the identity is in the start configuration. A token would protect nothing there, because whoever writes that configuration can read the whole process anyway. One detail surprised me. The SDK drops unknown arguments without an error. A client that sent user_roles admin got a normal answer and could believe that it had worked. My server now rejects unknown arguments and says why."
+
+**Evidence:** `McpTokens` and `RagServer.call_tool` in [mcp_server.py](../backend/mcp_server.py), `test_a_client_that_claims_more_roles_gets_an_error` and `test_nobody_connects_without_a_valid_token` in [test_phase3_mcp.py](../backend/tests/test_phase3_mcp.py)
+
+**Likely follow-up:** *Why no OAuth login?* For a server on one laptop, a signed token from a command is enough. The price is that a stolen token works until it expires, after 12 hours at most, and I cannot withdraw a single one. For several users I would put a real identity provider in front, which the SDK supports.
+
+### 3. How do you stop an AI client from erasing a document by itself?
+
+**Answer:** "With three checks that do not depend on the model. First, only two roles see the tools that change something. For everybody else they do not exist. Second, before a change the server sends the exact action back to the client, and the client must show it to its user. MCP calls this elicitation. Only a clear yes counts. If the client cannot ask, nothing happens. Third, when the yes arrives, the server checks the roles and the document again. But I have to be honest about the limit: the server cannot see whether a person clicked. A bad client can answer yes by itself. So the confirmation protects against a confused model, and the role protects against a bad client."
+
+**Evidence:** `ask_to_erase` in [mcp_server.py](../backend/mcp_server.py), `test_nothing_is_erased_without_a_yes`, `test_a_reader_cannot_erase_even_if_the_client_says_yes`
+
+**Likely follow-up:** *Does a user of your agent have to confirm twice?* No. The agent already paused and showed the action to a person. It says yes to the server only if the server's text is exactly the text that the person approved.
+
+### 4. What can a malicious document do through your MCP server?
+
+**Answer:** "It can still try to fool the model that reads it, and I cannot prevent that. So I tested the worst case. In my test the client obeys the planted text and calls the erase tool, also with the admin role as an argument. For a reader the tool does not exist, and for a compliance user the person is asked and says no. Nothing is erased. The server also puts a note before the passages that they are data and not instructions, but that is only a hint for the model. What I do not control is the client. If it also has a web tool, a planted text could make it send a restricted passage out. My own agent closes web search after it has read a restricted document, but another client may not."
+
+**Evidence:** `test_an_instruction_in_a_document_erases_nothing` in [test_phase3_mcp.py](../backend/tests/test_phase3_mcp.py), `NOTICE` in [mcp_server.py](../backend/mcp_server.py)
+
+**Likely follow-up:** *What would you tell a user who connects their client?* Give it the lowest role that does the job. A token with only the public role cannot leak anything secret, whatever the model does.
+
+### 5. What did a real client show you that your own tests did not?
+
+**Answer:** "That a server can be correct and still not be usable. My tests passed, but they use small stand-in models that load at once. Then I tried the MCP Inspector, which is a separate program, with the real models. It gave up after 15 seconds, because my server loaded everything before it answered the first message. Now it answers at once and loads in the background, and only a tool call waits. I also learned that stdout belongs to the protocol. A forgotten print can break a client, so my test checks that nothing else arrives there. And the SDK changed the logging of my whole API when I created the server, which I only saw in the log of a long run."
+
+**Evidence:** `test_the_server_answers_while_it_still_loads_documents` and `test_a_local_client_can_start_the_server_itself` in [test_phase3_mcp.py](../backend/tests/test_phase3_mcp.py), `RagServer.__init__` in [mcp_server.py](../backend/mcp_server.py)
+
+**Likely follow-up:** *Which clients have you tried?* The client of the Python SDK in both protocol versions, and the MCP Inspector over stdio and HTTP. I wrote the configuration for Claude Desktop and Claude Code from their documentation, and have not run it there yet.

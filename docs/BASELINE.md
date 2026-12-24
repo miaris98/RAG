@@ -1,6 +1,6 @@
 # Baselines
 
-The first part shows the project before the upgrade. [Phase 1](#phase-1-baseline-on-real-documents) adds the first baseline on real documents. [Phase 2](#phase-2-agent-compared-with-the-pipeline) compares it with an agent and has the newest numbers.
+The first part shows the project before the upgrade. [Phase 1](#phase-1-baseline-on-real-documents) adds the first baseline on real documents. [Phase 2](#phase-2-agent-compared-with-the-pipeline) compares it with an agent and has the newest quality scores. [Phase 3](#phase-3-mcp-server) covers the MCP server.
 
 ## Before the Upgrade (Phase 0)
 
@@ -116,7 +116,7 @@ No type is clearly worse. With 5 to 24 questions for each type, a real differenc
 
 ### What to know about these numbers
 
-- **The judge is too kind on document questions.** It called 10 of 48 agent answers and 7 of 48 pipeline answers correct although a key fact was missing. It was never too strict there. That is why the table shows both measures.
+- **The judge is too kind on document questions.** It called 10 of 48 agent answers and 7 of 48 pipeline answers correct although a key fact was missing. It was never too strict there. That is why the table shows both measures. A [second AI](#a-second-opinion-on-the-judge) later found the same tendency.
 - **The judge is too strict on refusals.** Claude read all 17 answers of each system where a refusal was right. The judge had called 2 plain refusals of the pipeline and 3 of the agent wrong. Counted by that reading, the pipeline refused 13 times and the agent 14 times.
 - **The server settings change the answers.** The model server got a larger context for this phase (8192 instead of 4096 tokens), so the baseline was measured again. 56 of its 65 answers were worded differently, although 63 of the questions got exactly the same passages and the temperature is 0. Five answers changed between right and wrong by key facts. Differences of a few questions therefore mean nothing, and two versions must run on the same server.
 - **The agent was adjusted with these questions.** After two short trials and a first run of the tool questions, its rules, tool descriptions and limits were improved. New questions could give slightly lower results.
@@ -128,3 +128,55 @@ No type is clearly worse. With 5 to 24 questions for each type, a real differenc
 - **The classification tool.** The model picks the right label without it. In one saved answer it was right although the tool suggested a wrong label.
 - **Repeated searches.** In 13 of 65 document questions the agent sent exactly the same search twice, which the code answers without searching. In 4 others it kept searching until its last step.
 - **Trusting the first version of the measurement.** The judge first saw database results without their query and called right answers unsupported. The pipeline also got credit for a table that the model had not written. A cut-off reply of the judge also threw away the grade before it, so two answers were first missing from the refusal numbers. All three were fixed before these results.
+
+## Phase 3: MCP Server
+
+Measured on 2026-12-24. Other AI programs can now use the tools of this platform through [MCP](../README.md#connect-an-mcp-client-optional). MCP does not change what the tools do, so this phase has no new quality scores. Two things matter: does it work with real clients, and what does it cost?
+
+### What a client can and cannot do
+
+Each line is checked with a real MCP client over a real HTTP connection, in [test_phase3_mcp.py](../backend/tests/test_phase3_mcp.py).
+
+| Attempt | Result |
+| :-- | :-- |
+| Connect without a token, or with an expired one or one for another service | Refused (401) |
+| Send a token that was signed with the public default key | Refused (401) |
+| Send `user_roles`, `tenant_id` or a similar argument | Error that names the argument |
+| Claim other roles in HTTP headers | No effect |
+| Lose a role while the session is open | Counts from the next request |
+| Search for a document of another role or tenant | Not found |
+| Erase as a reader, even if the client says yes | The tool does not exist for a reader |
+| Erase as a compliance user, but the person says no, cancels or cannot be asked | Nothing is erased |
+| Obey an instruction that is hidden in a document | Nothing is erased, for the same reasons |
+
+### What MCP costs the agent
+
+The agent can call its tools directly or as an MCP client. [The report](../evals/reports/mcp-vs-direct.md) compares both ways on the same questions, taking turns.
+
+| | Same result | Direct, median | Over MCP, median |
+| :-- | :-: | :-: | :-: |
+| Searches | 31 of 31 | 1.15 s | 1.18 s |
+| Agent tasks | 26 of 26 | 2.05 s | 2.07 s |
+
+MCP changes nothing in the results: the agent made the same calls, read the same text and gave the same answers. One search takes 17 ms longer (median of the differences; 19 and 30 ms in two earlier runs). The report uses every third of the 91 questions for the searches, and the 26 tool questions for the agent.
+
+**Decision: the agent keeps calling its tools directly.** Both run in the same process, so MCP brings it nothing there. `AGENT_MCP_URL` turns it on.
+
+### A second opinion on the judge
+
+Claude Opus 5.6 graded the 50 answers that are waiting for a person, without seeing the judge's grades. **This does not replace the person.** Claude also wrote the questions.
+
+| | Same grade | Cohen's kappa |
+| :-- | :-: | :-: |
+| Correct, wrong or refused | 40 of 50 | 0.60 |
+| Supported by the passages | 37 of 44 | 0.69 |
+
+- In 5 of the 10 differences, the judge called an answer correct that Claude called wrong. In 2 it was the other way round, and in 3 Claude saw a refusal.
+- For support it is the opposite: in 6 of 7 differences, the judge was stricter.
+- This fits the finding in Phase 2 that the judge is too kind when a key fact is missing.
+
+### What did not work
+
+- **Loading everything before the first answer.** The [MCP Inspector](https://github.com/modelcontextprotocol/inspector), a client that is not part of this project, gave up after 15 seconds. The tests had not shown it, because they use small stand-in models that load at once. The server now answers at once and loads its documents in the background.
+- **The SDK drops unknown arguments without an error.** A client that sends `user_roles` got a normal answer and could think that it had worked. The server now checks this itself.
+- **The first three measurements.** In the first, the classification tool failed over MCP, because the evaluation's own file of saved vectors only worked in one thread. The second gave the same answer in only 14 of 26 tasks. The way that ran first had a disadvantage: the model server still held the prompt of another task, and that alone can change the words of a model. Now the first run of each task is not counted. The third showed one real difference: the SDK adds "Error executing tool" to each error, and the agent's model reads that. The agent now removes it.

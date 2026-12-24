@@ -26,6 +26,7 @@
 2. When `X-Service-Token` is present on `POST /a2a` or `POST /security/verify`, invalid, expired, or replayed tokens MUST return HTTP `401`.
 3. `TamperEvidentAuditLogger` (`backend/app/guardrails/audit.py`) MUST sanitize PII, block prompt-injection artifacts, automatically scrub managed secrets via `secrets_provider.redact_secrets()`, and chain every event with SHA-256 (`prev_hash -> event_hash`).
 4. All documentation, prompts, and MCP tool descriptions MUST remain free of OWASP LLM01/LLM02 and MCP tool-poisoning signatures (verified by `test_security_owasp_and_mcp.py` and `test_docs_spec_kit_completeness.py`).
+5. MCP clients send the same token with every request. Their tokens (audience `rag-mcp`) are therefore the only exception to rule 1: they may last up to 12 hours and be used many times. They MUST NOT be accepted by another service, signed with a key that is public or shorter than 32 characters, or handed out by an HTTP endpoint.
 
 ## Article V — GDPR Article 17 Right to Be Forgotten
 1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, CQRS Read Projections, and saved agent sessions that read it, and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.
@@ -43,6 +44,7 @@
 1. Specialist Subagents (`retrieval_specialist`, `sql_ops_specialist`, `compliance_auditor`, `web_researcher`) MUST each hold only their minimum required tool scopes and execute under supervisor tracing.
 2. Operational SQL access (`backend/app/agent/sql_tool.py`) MUST strictly allow read-only `SELECT` queries on its two tables, reject all DML/DDL mutations, and stop a query that runs too long.
 3. When a language model chooses the tools (`backend/app/agent/tool_agent.py`), tenant and roles MUST come from the server. No prompt, tool argument or saved session may set them. Every run MUST have a limit on steps, time and tokens, and every action that adds or deletes something MUST wait until a person approves exactly that action. After the agent has read a restricted document, it MUST NOT send anything to an outside service in that session.
+4. The MCP server (`backend/mcp_server.py`) MUST take the caller's name, tenant and roles only from the connection, and MUST reject unknown tool arguments. Adding or erasing a document MUST need a write role and a confirmation of exactly that action.
 
 ## Article IX — Eval-Driven & Test-Driven Development (EDD + TDD)
 1. Every capability MUST be introduced via TDD (Red -> Green -> Live Verification -> Merge) with zero regressions across the full `pytest backend/tests/ -v` suite.

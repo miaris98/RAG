@@ -38,8 +38,9 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 
 - **Dense search does not use Milvus.** It scans vectors held in memory. Milvus only stores a copy, which the first search loads if the in-memory index is empty.
 - **GDPR erasure does not delete from Milvus,** so an erased document that was stored there can return after a restart.
-- **Callers choose their own tenant and roles** in the HTTP API and in the MCP functions, and the delete endpoints check no permissions. Only `/agent/query` and `/agent/approve` take the roles from a signed token, but `POST /security/token` still gives a token with any role to anybody.
-- **`mcp_server.py` is not a running MCP server yet.** It has tool descriptions and functions, but no MCP SDK or transport.
+- **Callers choose their own tenant and roles** in the HTTP API, and the delete endpoints check no permissions. `/agent/query` and `/agent/approve` take the roles from a signed token, but `POST /security/token` still gives a token with any role to anybody.
+- **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.
+- **An MCP client can answer the confirmation by itself.** The server asks before it adds or erases a document, but it cannot check that a person clicked. Give write roles only to clients that you trust.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
@@ -54,6 +55,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 | :--- | :--- | :--- | :--- |
 | **Gradio 4-Tab Studio** | [http://127.0.0.1:7860](http://127.0.0.1:7860) | [http://localhost:7860](http://localhost:7860) | Main interactive UI (Ingestion, SSE Query, Ablations, Audit Center) |
 | **FastAPI Swagger UI** | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) | [http://localhost:8000/docs](http://localhost:8000/docs) | Interactive OpenAPI schema (`/ingest/cdc`, `/query-structured`, `/feedback`, GDPR erase) |
+| **MCP server** | `http://127.0.0.1:8000/mcp` | `http://localhost:8000/mcp` | Tools for other AI clients, needs a [token](#connect-an-mcp-client-optional) |
 | **User Feedback KPIs** | [http://127.0.0.1:8000/feedback](http://127.0.0.1:8000/feedback) | [http://localhost:8000/feedback](http://localhost:8000/feedback) | Rolling thumbs-up/down satisfaction rate & recent user ratings |
 | **Shards & Semantic Clusters** | [http://127.0.0.1:8000/corpus/shards-and-clusters](http://127.0.0.1:8000/corpus/shards-and-clusters) | [http://localhost:8000/corpus/shards-and-clusters](http://localhost:8000/corpus/shards-and-clusters) | Airbnb tenant partition shards & Spotify `sem.*` clusters |
 | **Cache & Prefix Stats** | [http://127.0.0.1:8000/cache/stats](http://127.0.0.1:8000/cache/stats) | [http://localhost:8000/cache/stats](http://localhost:8000/cache/stats) | Semantic Cache + LinkedIn Shared-Prefix KV amortization (`POST /cache/prewarm`) |
@@ -200,6 +202,72 @@ The model must support tool calls and needs a context of about 8,000 tokens. Sta
 
 ---
 
+## Connect an MCP Client (Optional)
+
+[MCP](https://modelcontextprotocol.io) lets other AI programs, such as Claude Desktop, Claude Code or an IDE, use the tools of this platform: search the documents, read the live service tables, classify a text, and add or erase a document.
+
+### The quick way: the client starts the server
+
+This needs no key and no running API. The server loads the built-in sample documents. It cannot see the documents that you added to a running API, so use the second way for them.
+
+Put this into the configuration of your client. Claude Desktop reads `%APPDATA%\Claude\claude_desktop_config.json`, and Claude Code reads `.mcp.json` in your project. Replace `C:\\path\\to\\RAG`:
+
+```json
+{
+  "mcpServers": {
+    "staff-rag": {
+      "command": "C:\\path\\to\\RAG\\.venv312\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\RAG\\backend\\mcp_server.py", "--sample"],
+      "env": { "MCP_STDIO_ROLES": "public" }
+    }
+  }
+}
+```
+
+Restart the client and ask: *"What does ERR_LEDGER_9042 mean? Use staff-rag."* The first answer takes longer, because the models are loaded, and the very first time also downloaded.
+
+### With your own documents: connect to the running API
+
+1. Create a signing key as described in `.env.example`, and put it into `.env` as `ZERO_TRUST_JWT_SECRET`. Without a key of your own, the MCP server refuses every token.
+2. Start the API. In fast local mode, add `--env-file ..\.env` to the `uvicorn` command.
+3. Create a token. This command stores it in a variable, so it does not appear on the screen:
+
+   ```powershell
+   $env:RAG_MCP_TOKEN = .\.venv312\Scripts\python.exe scripts\mcp_token.py --subject me --roles public --hours 8
+   ```
+
+4. Start your client from the same window, so that it can read the variable. For Claude Code, this goes into `.mcp.json`:
+
+   ```json
+   {
+     "mcpServers": {
+       "staff-rag": {
+         "type": "http",
+         "url": "http://127.0.0.1:8000/mcp",
+         "headers": { "Authorization": "Bearer ${RAG_MCP_TOKEN}" }
+       }
+     }
+   }
+   ```
+
+### Check the connection
+
+The official [MCP Inspector](https://github.com/modelcontextprotocol/inspector) needs Node.js. This lists the tools:
+
+```powershell
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --transport http --method tools/list --header "Authorization: Bearer $env:RAG_MCP_TOKEN"
+```
+
+### Who may do what
+
+- **Roles come from the token or the start configuration.** No tool has an argument for them, and unknown arguments are an error.
+- **Changes need a write role and a yes.** Only `compliance` and `admin` see the tools that add or erase a document. The client must then show you the exact action and ask. If it cannot ask, nothing changes.
+- **Only this computer can connect.** The server answers only requests to `localhost` or `127.0.0.1`.
+
+The tool-calling agent can use its tools over MCP too. Set `AGENT_MCP_URL=http://127.0.0.1:8000/mcp`. It must be the address of this same API, because erasing a document also has to reach the agent's saved sessions.
+
+---
+
 ## Step 4: Compare Two Versions of the System
 
 The evaluation set has 136 questions. 110 ask about documents, most of them eight real NIST publications and some simulated company documents. The other 26 need live data, categories or simulated web results. [evals/README.md](evals/README.md) explains the questions, the labels and the rules. Claude drafted and checked them. No person has approved them yet.
@@ -218,8 +286,9 @@ A version is a small file in `evals/versions/`. To test an idea, copy `baseline.
 |---|---|
 | `evaluate.py review --split dev` | You approve or reject the drafted questions, one by one |
 | `evaluate.py label --count 50` | You grade 50 answers without seeing the judge's grades |
-| `evaluate.py agreement` | Shows how often the judge agrees with you, as Cohen's kappa |
+| `evaluate.py agreement` | Shows how often the judge agrees with you, as Cohen's kappa. With `--ai`, it uses the grades of a second AI instead |
 | `evaluate.py speed` | Compares the speed of the agent and the pipeline on the same questions, taking turns |
+| `evaluate.py mcp` | Compares the agent's tools over MCP with direct calls |
 | `evaluate.py gate` | The fast check that CI runs. It takes about a minute and needs no models |
 
 ---
@@ -260,7 +329,7 @@ RAG/
 │   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore
 │   │   ├── evaluation/            # Question set, experiment runner, LLM judge, labels and reports; also the older 5-mode ablation
 │   │   └── worker/                # RabbitMQ async query & ingestion workers with thread fallback
-│   ├── mcp_server.py              # RBAC-scoped MCP server (5 tools: retrieve, ingest, GDPR erase, SQL, taxonomy)
+│   ├── mcp_server.py              # MCP server over stdio and HTTP (5 tools: retrieve, ingest, GDPR erase, SQL, taxonomy)
 │   ├── main.py                    # FastAPI gateway
 │   ├── debug.py                   # CLI diagnostic & ablation inspector
 │   └── tests/                     # Automated TDD unit, integration, spec-kit, microservices, subagents, A2A, judge, CDC, PDF, SQL, GDPR & OWASP tests
