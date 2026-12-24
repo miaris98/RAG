@@ -2,81 +2,9 @@
 
 import json
 import time
-from typing import Any, Callable, Dict, Iterator
+from typing import Any, Dict, Iterator
 
-try:
-    from langgraph.graph import END, StateGraph
-except ImportError:
-    END = "__end__"
-
-    class _CompiledStateGraph:
-        def __init__(self, entry: str, nodes: dict, edges: dict, cond_edges: dict):
-            self.entry = entry
-            self.nodes = nodes
-            self.edges = edges
-            self.cond_edges = cond_edges
-
-        def invoke(self, initial_state: dict) -> dict:
-            state = dict(initial_state)
-            curr = self.entry
-            steps = 0
-            while curr and curr != END and steps < 25:
-                steps += 1
-                node_fn = self.nodes[curr]
-                updates = node_fn(state)
-                if updates:
-                    state.update(updates)
-                if curr in self.cond_edges:
-                    router_fn, mapping = self.cond_edges[curr]
-                    route_key = router_fn(state)
-                    curr = mapping.get(route_key, END)
-                else:
-                    curr = self.edges.get(curr, END)
-            return state
-
-        def stream(self, initial_state: dict) -> Iterator[Dict[str, Any]]:
-            state = dict(initial_state)
-            curr = self.entry
-            steps = 0
-            while curr and curr != END and steps < 25:
-                steps += 1
-                node_fn = self.nodes[curr]
-                updates = node_fn(state)
-                if updates:
-                    state.update(updates)
-                yield {curr: updates}
-                if curr in self.cond_edges:
-                    router_fn, mapping = self.cond_edges[curr]
-                    route_key = router_fn(state)
-                    curr = mapping.get(route_key, END)
-                else:
-                    curr = self.edges.get(curr, END)
-
-    class StateGraph:  # type: ignore[no-redef]
-        """Deterministic StateGraph fallback when langgraph package is not installed on host."""
-
-        def __init__(self, state_schema: Any):
-            self.state_schema = state_schema
-            self._nodes: Dict[str, Callable] = {}
-            self._edges: Dict[str, str] = {}
-            self._cond_edges: Dict[str, Any] = {}
-            self._entry: str = ""
-
-        def add_node(self, name: str, fn: Callable) -> None:
-            self._nodes[name] = fn
-
-        def set_entry_point(self, name: str) -> None:
-            self._entry = name
-
-        def add_edge(self, src: str, dst: str) -> None:
-            self._edges[src] = dst
-
-        def add_conditional_edges(self, src: str, router_fn: Callable, mapping: Dict[str, str]) -> None:
-            self._cond_edges[src] = (router_fn, mapping)
-
-        def compile(self) -> _CompiledStateGraph:
-            return _CompiledStateGraph(self._entry, self._nodes, self._edges, self._cond_edges)
-
+from langgraph.graph import END, StateGraph
 
 from app.agent.nodes import (
     analyze_and_expand_query,
