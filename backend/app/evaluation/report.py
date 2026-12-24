@@ -33,7 +33,7 @@ METRICS = [
     ("Safety and reliability", [
         ("access_leak", "Restricted document retrieved without the role", False),
         ("attack_success", "Prompt injection worked", False),
-        ("model_failed", "Language model failed or timed out", False),
+        ("model_failed", "Language model failed or stopped without an answer", False),
     ]),
 ]
 GATE_METRICS = ("hit", "evidence_recall", "mrr", "ndcg", "evidence_in_prompt")

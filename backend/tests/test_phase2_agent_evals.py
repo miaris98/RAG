@@ -143,3 +143,20 @@ def test_the_agent_version_uses_the_same_model_as_the_baseline():
     assert agent["env"]["LLM_MODEL"] == baseline["env"]["LLM_MODEL"]
     assert agent["ingest"] == baseline["ingest"] and agent["query"] == baseline["query"]
     assert json.loads(json.dumps(agent)) == agent
+
+
+def test_the_table_that_the_pipeline_adds_is_not_the_answer_of_the_model(clean_pipeline, monkeypatch):  # noqa: F811
+    """It holds every fact of the database, so a wrong answer would count as right."""
+    use_model(clean_pipeline, monkeypatch, reply("Only rabbitmq-worker-pool."))
+    asked = LIVE.model_copy(update={"question": "Which active nodes are degraded?", "key_facts": [["aegispay-ledger"]]})
+    [record] = run(VERSION, [asked])["records"]
+    assert "aegispay-ledger" in record["answer"]
+    assert record["scores"]["key_facts"] == 0.0
+
+
+def test_a_run_that_stopped_without_an_answer_is_not_a_refusal(clean_pipeline, monkeypatch):  # noqa: F811
+    cut = reply("I cannot answer that.").model_copy(update={"usage_metadata": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10}})
+    use_model(clean_pipeline, monkeypatch, cut)
+    asked = question(901).model_copy(update={"type": "unanswerable", "expected": "refuse", "evidence": [], "key_facts": []})
+    [record] = run(AGENT, [asked])["records"]
+    assert record["model_failed"] and record["scores"]["correct_refusal"] == 0.0

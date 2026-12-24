@@ -39,8 +39,9 @@ def score_retrieval(question: Question, passages: Sequence[str], relevant_in_cor
 
 
 def model_text(answer: str) -> str:
-    """The part the model wrote. The pipeline adds sources and quotes from the documents below it."""
-    return re.split(r"### Verified Inline Citations|\*\*Verified Sources:\*\*", answer)[0].strip()
+    """The part the model wrote. The pipeline adds the live tables, sources and quotes from the documents below it."""
+    added = r"### Live SQL Inventory & Incident DB \(Agoda|### Verified Inline Citations|\*\*Verified Sources:\*\*"
+    return re.split(added, answer)[0].strip()
 
 
 def is_refusal(answer: str) -> bool:

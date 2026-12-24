@@ -311,6 +311,7 @@ def run_version(
     from langchain_core.callbacks import get_usage_metadata_callback
 
     from app.agent import nodes, web_tool
+    from app.agent.tool_agent import STOPPED
     from app.observability.metrics import llm_circuit_breaker
     from app.retrieval.embeddings import ModelRegistry
     from app.retrieval.hybrid import retrieval_engine
@@ -346,7 +347,9 @@ def run_version(
             with get_usage_metadata_callback() as usage:
                 output = ask(query_input, question) if answers else _retrieve_only(query_input)
             latency = time.perf_counter() - begin
-            if output.get("agent", {}).get("stop_reason") == "model_failed":
+            stop_reason = output.get("agent", {}).get("stop_reason")
+            # "I stopped at the time limit" would otherwise look like a correct refusal to the judge.
+            if stop_reason == "model_failed" or output.get("answer") in STOPPED.values():
                 model_failures.append(question.id)
             trace = output["trace"]
 
@@ -377,6 +380,7 @@ def run_version(
                 record["tools"] = output["tools"]
                 record["tool_results"] = output["tool_results"]
                 record["model_calls"] = output["model_calls"]
+                record["models"] = sorted(usage.usage_metadata)  # as the server names them
                 for key, name in (("tokens_in", "input_tokens"), ("tokens_out", "output_tokens")):
                     record[key] = sum(counts[name] for counts in usage.usage_metadata.values())
                 if "agent" in output:
