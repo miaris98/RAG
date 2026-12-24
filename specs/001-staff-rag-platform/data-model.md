@@ -82,7 +82,7 @@ Strictly read-only (`SELECT` only; `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`
 
 A local SQLite file (`AGENT_SESSIONS_DB`, ignored by git) holds the LangGraph checkpoints of the tool-calling agent and two tables:
 - **`sessions`**: `(thread_id, used_at)`. The id is a hash of tenant, user and session. Sessions that nobody used for `AGENT_SESSION_DAYS` (30) are deleted.
-- **`session_documents`**: `(thread_id, doc_id)`. Erasing a document deletes every session that read it.
+- **`session_documents`**: `(thread_id, doc_id)`. Erasing or replacing a document deletes every session that read it, also one that is running at that moment. After a crash, the next start deletes text that belongs to no session.
 
 ---
 

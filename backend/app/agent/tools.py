@@ -23,6 +23,7 @@ from app.retrieval.hybrid import retrieval_engine
 
 # Eight passages of about 300 tokens leave room for the rules, the earlier turns and the answer in 8192 tokens.
 MAX_PASSAGES = 8
+MAX_RESULT_CHARACTERS = 4000
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,10 @@ def _query_inventory(arguments: InventoryArguments, caller: Caller, passages: Li
     result = sql_inventory_tool.execute_readonly_sql(re.sub(r"\s+", " ", arguments.sql).strip().removesuffix(";"))
     if not result["rows"]:
         return ToolResult("The query ran, but no row matches. Check that each value belongs to its column.")
-    return ToolResult(f"{result['row_count']} rows: {json.dumps(result['rows'], ensure_ascii=False)}")
+    text = f"{result['row_count']} rows: {json.dumps(result['rows'], ensure_ascii=False)}"
+    if len(text) > MAX_RESULT_CHARACTERS:
+        raise ToolError("The result is too long. Ask for fewer rows or columns.")
+    return ToolResult(text)
 
 
 # --- classify_text ---
@@ -176,9 +180,11 @@ class ClassifyArguments(Arguments):
 
 
 def _classify(arguments: ClassifyArguments, caller: Caller, passages: List[Dict[str, Any]]) -> ToolResult:
+    # Only public documents may influence the scores. They would otherwise tell the model which words are in a
+    # restricted document, without any passage that closes the web.
     result = execute_structured_taxonomy_query(
         StructuredQueryRequest(
-            text=arguments.text, allowed_labels=arguments.labels, tenant_id=caller.tenant_id, user_roles=list(caller.roles)
+            text=arguments.text, allowed_labels=arguments.labels, tenant_id=caller.tenant_id, user_roles=["public"]
         )
     )
     scores = ", ".join(f"{label} {score:.2f}" for label, score in result.candidate_label_scores.items())

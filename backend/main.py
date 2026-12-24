@@ -19,7 +19,7 @@ from app.agent.graph import execute_rag_pipeline, stream_rag_pipeline_sse
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import supervisor_orchestrator
-from app.agent.tool_agent import ApprovalExpired, SessionNotFound, answer_approval, run_agent
+from app.agent.tool_agent import ApprovalExpired, DocumentErased, SessionNotFound, answer_approval, run_agent
 from app.agent.tools import Caller
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
@@ -529,7 +529,7 @@ async def get_live_sql_inventory_status():
 
 
 @app.post("/inventory/sql-query")
-async def run_readonly_sql_inventory_query(req: SQLQueryRequest):
+def run_readonly_sql_inventory_query(req: SQLQueryRequest):
     """#25 Agoda OpsBot strictly read-only SELECT SQL query endpoint."""
     try:
         return sql_inventory_tool.execute_readonly_sql(req.sql)
@@ -574,6 +574,8 @@ def ask_tool_agent(req: AgentQueryRequest, request: Request):
         return run_agent(req.text, _agent_caller(request), req.session_id, allow_web=req.enable_web_search)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DocumentErased as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/agent/approve")
@@ -583,7 +585,7 @@ def decide_on_agent_action(req: AgentApprovalRequest, request: Request):
         return answer_approval(req.session_id, req.approval_id, req.approved, _agent_caller(request))
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ApprovalExpired as exc:
+    except (ApprovalExpired, DocumentErased) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

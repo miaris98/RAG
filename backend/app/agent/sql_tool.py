@@ -40,7 +40,9 @@ class LiveSQLInventoryTool:
         self._conn.row_factory = sqlite3.Row
         self._seed_tables()
         self._conn.set_authorizer(_allow_only_reading)
-        self._conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 100_000)  # no query can fill the memory with one value
+        # The time check runs between the steps of a query, so no single step may take long or fill the memory.
+        self._conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 5_000)
+        self._conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 100)
 
     def _seed_tables(self) -> None:
         with self._lock:
@@ -89,7 +91,7 @@ class LiveSQLInventoryTool:
 
         with self._lock:
             deadline = time.monotonic() + self._max_seconds
-            self._conn.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+            self._conn.set_progress_handler(lambda: time.monotonic() > deadline, 100)
             try:
                 cur = self._conn.cursor()
                 cur.execute(cleaned)

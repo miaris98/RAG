@@ -32,11 +32,11 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 
 ### 4. How do two retry layers turn 2 attempts into 4?
 
-**Answer:** "Retries multiply when layers are nested. My answer step wraps the LLM call in a retry helper with a maximum of two attempts. Inside it, the LLM client has its own setting of one retry, which means two tries per call. Two times two is four connection attempts. I found this through a failing test. With no LLM server running, each refused connection took about two seconds on Windows, so the first job needed longer than the three seconds the test allowed. I made the test wait up to sixty seconds. That fixed the test, but both retry layers are still there. The cleaner design is to retry in one layer only."
+**Answer:** "Retries multiply when layers are nested. My answer step wraps the LLM call in a retry helper with a maximum of two attempts. Inside it, the LLM client has its own setting of one retry, which means two tries per call. Two times two is four connection attempts. I found this through a failing test. With no LLM server running, each refused connection took about two seconds on Windows, so the first job needed longer than the three seconds the test allowed. First I made the test wait up to sixty seconds, which only fixed the test. In Phase 2 I fixed the cause: the client's own retries are now zero. By then the same problem had shown up again, because a hanging server could make my agent wait twice as long as its time limit."
 
-**Evidence:** `max_attempts=2` in [nodes.py](../backend/app/agent/nodes.py), `max_retries=1` in [embeddings.py](../backend/app/retrieval/embeddings.py), commit `5b05bfe`, [BASELINE.md](BASELINE.md)
+**Evidence:** `max_attempts=2` in [nodes.py](../backend/app/agent/nodes.py), `max_retries=0` in [embeddings.py](../backend/app/retrieval/embeddings.py), commit `5b05bfe`, `test_only_one_layer_repeats_a_failed_call` in [test_phase2_agent.py](../backend/tests/test_phase2_agent.py)
 
-**Likely follow-up:** *Which layer would you keep?* The outer one, because it reports to the circuit breaker and records retry counts. I would set the client's own retries to zero, since the breaker currently counts two failures where four connections were attempted.
+**Likely follow-up:** *Why did you keep the outer layer?* It reports to the circuit breaker and records retry counts. With both layers, the breaker counted two failures where four connections were attempted.
 
 ### 5. Why measure a baseline before changing anything?
 

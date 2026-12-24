@@ -16,7 +16,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Dict, List, Optional, TypedDict
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
@@ -37,6 +37,7 @@ from app.models import PipelineTrace, QueryInput
 from app.observability.metrics import llm_circuit_breaker
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
+from app.retrieval.hybrid import retrieval_engine
 
 MAX_REPLY_TOKENS = 700
 MAX_CALLS_PER_REPLY = 4
@@ -69,6 +70,10 @@ STOPPED = {
 
 class SessionNotFound(LookupError):
     """There is no such session for this caller. It does not say if somebody else has one."""
+
+
+class DocumentErased(RuntimeError):
+    """A document that the session had read was erased by somebody else while the agent was working."""
 
 
 class ApprovalExpired(RuntimeError):
@@ -141,10 +146,13 @@ def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds:
     started = now()
 
     def attempt() -> AIMessage:
+        left = seconds - (now() - started)
+        if left <= 0:
+            raise TimeoutError("no time left for another attempt")
         with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
             chaos_controller.maybe_inject("ollama")
             options: Dict[str, Any] = {
-                "timeout": max(1.0, seconds - (now() - started)),
+                "timeout": left,
                 # Not as a normal option: LangChain would rename it, and Ollama ignores the new name without an error.
                 "extra_body": {"max_tokens": MAX_REPLY_TOKENS},
             }
@@ -166,7 +174,8 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         return {"stop_reason": "token_limit"}
 
     started = now()
-    last_step = state["steps"] + 1 >= limits.steps
+    # After a deletion the model can only report it: every further step would save the deleted text again.
+    last_step = state["erased"] or state["steps"] + 1 >= limits.steps
     messages = _prompt(state) + ([HumanMessage(LAST_STEP)] if last_step else [])
     tools = [] if last_step else [tool.schema() for tool in runtime.context.tools.values()]
     try:
@@ -189,7 +198,8 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
     if tokens_in < characters / 12:  # English has about 4 characters per token, so most of the prompt is missing
         return {**update, "stop_reason": "context_too_small"}
     if last_step:
-        return {**update, "messages": [AIMessage(content=reply.content)], "stop_reason": "step_limit"}
+        reason = "answered" if state["erased"] else "step_limit"
+        return {**update, "messages": [AIMessage(content=reply.content)], "stop_reason": reason}
     if not (reply.tool_calls or reply.invalid_tool_calls or state["tool_calls"] or state["reminded"]):
         return {**update, "reminded": True}
     calls = [{**c, "id": c.get("id") or f"call_{uuid.uuid4().hex[:8]}"} for c in reply.tool_calls]
@@ -245,6 +255,14 @@ def _explain(error: ValueError) -> str:
     return str(error)
 
 
+def _remember_documents(thread_id: str, passages: List[Dict[str, Any]]) -> None:
+    """Notes what the session has read, so that erasing one of these documents deletes the session."""
+    doc_ids = {p["doc_id"] for p in passages}
+    agent_sessions.remember_documents(thread_id, doc_ids)
+    if not doc_ids <= {document["doc_id"] for document in retrieval_engine.list_documents()}:
+        agent_sessions.delete(thread_id)  # one was erased between the search and this note
+
+
 def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     started = now()
     context = runtime.context
@@ -284,7 +302,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
             if result.passages is not None:
                 passages = result.passages
                 restricted = restricted or any_restricted(passages)
-                agent_sessions.remember_documents(context.thread_id, {p["doc_id"] for p in passages})
+                _remember_documents(context.thread_id, passages)
             erased = erased or bool(result.erased_document)
         except ValueError as error:
             text = entry["result"] = _explain(error)
@@ -321,12 +339,14 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
         if not passages:
             search = runtime.context.tools["search_documents"]
             passages = search.run(search.arguments(query=state["question"][:300]), runtime.context.caller, []).passages
-            agent_sessions.remember_documents(runtime.context.thread_id, {p["doc_id"] for p in passages})
+            _remember_documents(runtime.context.thread_id, passages)
         text = _build_extractive_fallback_answer(state["question"], shown(passages), "")
     elif stop_reason in STOPPED and not text:
         text = STOPPED[stop_reason]
     elif not any(entry["evidence"] for entry in state["tool_calls"]):
         text, stop_reason = NO_EVIDENCE, "no_evidence"
+    if state["erased"] and not text:
+        text = str(last.content) if isinstance(last, ToolMessage) else "The document was deleted."
     checked = _keep_real_citations(text, len(shown(passages)))
     if checked != text and len(re.findall(r"\[Doc", checked)) < len(re.findall(r"\[Doc", text)):
         flags.append("unknown_citation")
@@ -417,16 +437,22 @@ def _open_session(caller: Caller, session_id: str):
 def _run(graph_input: Any, context: RunContext, session_id: str) -> Dict[str, Any]:
     graph = _builder.compile(checkpointer=agent_sessions.saver)
     config = {"configurable": {"thread_id": context.thread_id}, "recursion_limit": 4 * context.limits.steps + 5}
-    graph.invoke(graph_input, config, context=context, durability="sync")
-    snapshot = graph.get_state(config)
+    snapshot = None
+    try:
+        graph.invoke(graph_input, config, context=context, durability="sync")
+        snapshot = graph.get_state(config)
+    finally:
+        # Erasing a document deletes the sessions that read it, but this run has saved its text again since then.
+        erased = not agent_sessions.exists(context.thread_id)
+        if erased:
+            agent_sessions.delete(context.thread_id)
+    if erased and not snapshot.values["erased"]:
+        raise DocumentErased("A document that the agent had read was erased in the meantime. Please ask again.")
     if snapshot.interrupts:
         return {"status": "needs_approval", "session_id": session_id, "approval": snapshot.interrupts[0].value}
 
     state = snapshot.values
-    output = {"status": "done", "session_id": session_id, **state["output"]}
-    if state["erased"]:
-        agent_sessions.delete(context.thread_id)  # this session quoted the document that is now gone
-        output["session_id"] = None
+    output = {"status": "done", "session_id": None if erased else session_id, **state["output"]}
     caller = context.caller
     _record_observability_and_audit(
         QueryInput(text=state["question"], tenant_id=caller.tenant_id, user_roles=list(caller.roles)), output
@@ -482,5 +508,7 @@ def answer_approval(session_id: str, approval_id: str, approved: bool, caller: C
         snapshot = _open_session(caller, session_id)
         if not snapshot.interrupts or snapshot.interrupts[0].value["id"] != approval_id:
             raise ApprovalExpired("This session does not wait for this approval.")
+        # With the roles of the session, not the new ones: more roles would change the action that was shown.
+        caller = replace(caller, roles=tuple(snapshot.values["roles"]))
         context = RunContext(caller, Limits(), snapshot.values["allow_web"], thread_id_of(caller, session_id))
         return _run(Command(resume=approved is True), context, session_id)

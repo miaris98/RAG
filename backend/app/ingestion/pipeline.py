@@ -3,6 +3,7 @@
 import time
 from typing import Dict, List
 
+from app.agent.sessions import agent_sessions
 from app.data.cqrs import cqrs_read_model
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
@@ -221,6 +222,7 @@ class IngestionPipeline:
             deleted_chunks += retrieval_engine.delete_by_doc_id(old_id)
             invalidated_cache += semantic_cache.invalidate_by_doc_id(old_id)
             cqrs_read_model.remove_document(old_id)
+            agent_sessions.forget_document(old_id)
 
         if event.action == "delete":
             audit_logger.log_event(

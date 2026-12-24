@@ -11,14 +11,14 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from app.agent import tool_agent, web_tool
 from app.agent.sessions import AgentSessions
-from app.agent.tool_agent import ApprovalExpired, Limits, SessionNotFound, answer_approval, run_agent
+from app.agent.tool_agent import ApprovalExpired, DocumentErased, Limits, SessionNotFound, answer_approval, run_agent
 from app.agent.tools import Caller, available_tools
 from app.config import settings
 from app.data import erasure
 from app.evaluation.experiment import use_ci_substitutes
 from app.guardrails.audit import audit_logger
 from app.ingestion.pipeline import ingestion_pipeline
-from app.models import DocumentInput
+from app.models import CDCEventRequest, DocumentInput
 from app.observability.metrics import llm_circuit_breaker
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
@@ -251,6 +251,29 @@ def test_a_run_stops_at_the_time_limit_and_says_so(model, documents, monkeypatch
     assert result["agent"]["stop_reason"] == "time_limit"
 
 
+def test_a_server_that_hangs_does_not_double_the_time_limit(model, documents, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(tool_agent, "now", lambda: clock[0])
+
+    class Hangs(ScriptedModel):
+        def invoke(self, messages):
+            self.prompts.append(messages)
+            clock[0] += self.options[-1]["timeout"]
+            raise TimeoutError("no answer")
+
+    scripted = model()
+    scripted.__class__ = Hangs
+    result = run_agent("How long are backups of the wiki kept?", READER, limits=Limits(seconds=30))
+    assert result["agent"]["stop_reason"] == "model_failed"
+    assert clock[0] <= 30 and len(scripted.prompts) == 1
+
+
+def test_only_one_layer_repeats_a_failed_call(monkeypatch):
+    """The client would otherwise repeat a call by itself, with the full time limit again."""
+    monkeypatch.setattr(ModelRegistry, "_llm", None)
+    assert ModelRegistry.get_llm().max_retries == 0
+
+
 def test_a_prompt_that_the_server_cut_is_not_trusted(model, documents):
     """Ollama drops the start of a long prompt, and with it the rules, without any error."""
     model(reply("", call("search_documents", query="wiki backups"), tokens=(12, 5)))
@@ -349,6 +372,14 @@ def test_the_web_is_also_closed_after_passages_were_shown_without_a_model(model,
     model(reply("", call("web_search", query="red binder")), reply("I cannot search the web."))
     run_agent("Look that up on the web.", engineer, first["session_id"])
     assert sent_to_the_web == []
+
+
+def test_classification_does_not_look_into_restricted_documents(documents, sent_to_the_web):
+    """Its scores would tell the model which words are in a document, without closing the web."""
+    tool = available_tools(Caller(subject="eva", roles=("public", "engineering")), True)["classify_text"]
+    arguments = tool.arguments(text="Where is the vault door code for the Lisbon office?", labels=["red binder", "blue folder"])
+    with_role = tool.run(arguments, Caller(subject="eva", roles=("public", "engineering")), []).text
+    assert with_role == tool.run(arguments, READER, []).text
 
 
 def test_public_documents_do_not_close_the_web(model, documents, sent_to_the_web):
@@ -458,7 +489,86 @@ def test_two_changes_at_once_are_not_approved_together(model, documents):
     assert "One" in titles and "Two" not in titles
 
 
+def test_an_approval_with_more_roles_does_not_change_the_action(model, documents):
+    """The person approved "readable for: compliance", so a token with more roles must not add readers."""
+    model(reply("", call("add_document", title="Coffee", content="The coffee machine is cleaned every Friday.")), reply("Stored."))
+    paused = run_agent("Store this note.", WRITER)
+    assert "readable for: compliance." in paused["approval"]["action"]
+    more_roles = Caller(subject="wim", roles=("public", "compliance", "engineering"))
+    answer_approval(paused["session_id"], paused["approval"]["id"], True, more_roles)
+    saved = next(d for d in retrieval_engine.list_documents() if d["title"] == "Coffee")
+    assert saved["access_roles"] == ["compliance"]
+
+
 # --- saved sessions ---
+
+
+def saved_text(store):
+    """Everything in the file of the sessions, also what no session points to any more."""
+    rows = [row for table in ("checkpoints", "writes") for row in store.saver.conn.execute(f"SELECT * FROM {table}")]
+    return b" ".join(value for row in rows for value in row if isinstance(value, bytes))
+
+
+def test_nothing_of_a_deleted_document_stays_in_the_file(model, documents, sessions):
+    """The model wants to go on after the deletion, which would save the passages again."""
+    llm = ask_to_delete(model, reply("The handbook is deleted.", call("add_document", title="Two", content="A second change.")))
+    paused = run_agent("Delete the document about wiki backups, then store a note.", WRITER)
+    assert b"35 days" in saved_text(sessions)
+    done = answer_approval(paused["session_id"], paused["approval"]["id"], True, WRITER)
+    assert done["status"] == "done" and done["session_id"] is None
+    assert "tools" not in llm.options[-1], "after a deletion the model can only answer"
+    assert b"35 days" not in saved_text(sessions)
+
+
+def test_a_document_that_is_erased_during_a_run_leaves_nothing_behind(model, documents, sessions):
+    class ErasesMeanwhile(ScriptedModel):
+        def invoke(self, messages):
+            if len(self.prompts) == 1:  # the model has the passages, and another request erases the document
+                erasure.erase_document(documents["handbook"])
+            return super().invoke(messages)
+
+    scripted = model()
+    scripted.__class__ = ErasesMeanwhile
+    scripted.replies = [reply("", call("search_documents", query="wiki backups")), reply("35 days [Doc 1].")]
+    with pytest.raises(DocumentErased):
+        run_agent("How long are backups of the wiki kept?", READER)
+    assert b"35 days" not in saved_text(sessions)
+
+
+def test_a_document_that_is_erased_during_the_search_leaves_nothing_behind(model, documents, sessions, monkeypatch):
+    remember = sessions.remember_documents
+
+    def erased_just_before(thread_id, doc_ids):
+        erasure.erase_document(documents["handbook"])
+        remember(thread_id, doc_ids)
+
+    monkeypatch.setattr(sessions, "remember_documents", erased_just_before)
+    model(reply("", call("search_documents", query="wiki backups")), reply("35 days [Doc 1]."))
+    with pytest.raises(DocumentErased):
+        run_agent("How long are backups of the wiki kept?", READER)
+    assert b"35 days" not in saved_text(sessions)
+
+
+def test_leftovers_of_a_crash_are_deleted_at_the_next_start(model, documents, sessions, monkeypatch):
+    model(reply("", call("search_documents", query="wiki backups")), reply("35 days [Doc 1]."))
+    run_agent("How long are backups of the wiki kept?", READER)
+    sessions._execute("DELETE FROM sessions")  # the server stopped between two steps of a deletion
+    sessions.close()
+    restarted = AgentSessions(sessions._path)
+    assert b"35 days" not in saved_text(restarted)
+    restarted.close()
+
+
+def test_a_document_replaced_by_its_source_system_leaves_the_sessions_too(model, sessions, monkeypatch):
+    monkeypatch.setattr("app.ingestion.pipeline.agent_sessions", sessions)
+    retrieval_engine.clear()
+    event = {"external_id": "page-1", "title": "Wiki page", "source": "wiki"}
+    ingestion_pipeline.process_cdc_event(CDCEventRequest(action="upsert", content="Backups of the wiki are kept for 35 days.", **event))
+    model(reply("", call("search_documents", query="wiki backups")), reply("35 days [Doc 1]."))
+    session = run_agent("How long are backups of the wiki kept?", READER)["session_id"]
+    ingestion_pipeline.process_cdc_event(CDCEventRequest(action="delete", content="", **event))
+    assert not sessions.exists(tool_agent.thread_id_of(READER, session))
+    retrieval_engine.clear()
 
 
 def test_erasing_a_document_deletes_the_sessions_that_read_it(model, documents, sessions):

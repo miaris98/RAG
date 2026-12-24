@@ -101,7 +101,7 @@ class ModelRegistry:
                         openai_api_base=settings.llm_api_base,
                         openai_api_key=settings.llm_api_key,
                         model_name=settings.llm_model,
-                        max_retries=1,
+                        max_retries=0,  # retry_with_backoff repeats a failed call, and one layer is enough
                         request_timeout=45,
                     )
         return cls._llm

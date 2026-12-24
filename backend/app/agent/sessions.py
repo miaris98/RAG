@@ -6,6 +6,7 @@ erased, and after a while in any case.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -39,6 +40,9 @@ class AgentSessions:
                         "CREATE TABLE IF NOT EXISTS session_documents "
                         "(thread_id TEXT, doc_id TEXT, PRIMARY KEY (thread_id, doc_id))"
                     )
+                    # What a crash left behind: text without a session, which nobody could find and delete later.
+                    for table in ("checkpoints", "writes", "session_documents"):
+                        cursor.execute(f"DELETE FROM {table} WHERE thread_id NOT IN (SELECT thread_id FROM sessions)")
                 self._saver = saver
             return self._saver
 
@@ -61,12 +65,14 @@ class AgentSessions:
             self._execute("INSERT OR IGNORE INTO session_documents VALUES (?, ?)", thread_id, doc_id)
 
     def delete(self, thread_id: str) -> None:
+        self._execute("DELETE FROM sessions WHERE thread_id = ?", thread_id)  # first, so that a crash leaves no session
         self.saver.delete_thread(thread_id)
         self._execute("DELETE FROM session_documents WHERE thread_id = ?", thread_id)
-        self._execute("DELETE FROM sessions WHERE thread_id = ?", thread_id)
 
     def forget_document(self, doc_id: str) -> int:
         """Deletes every session that read this document."""
+        if self._saver is None and not os.path.exists(self._path):
+            return 0  # nobody has used the agent yet
         threads = [row[0] for row in self._execute("SELECT thread_id FROM session_documents WHERE doc_id = ?", doc_id)]
         for thread_id in threads:
             self.delete(thread_id)
