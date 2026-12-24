@@ -1,0 +1,443 @@
+# RAG Platform: 200 Interview Questions and Answers
+
+Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at commit `c815bdf`. The graphify graph predates HEAD (built at `872ccb0c`), so each claim was checked in source. Where the existing docs and the code disagree, the answer follows the code and is tagged **[Gap]**. Answers are capped at three lines.
+
+---
+
+## 1. Architecture & Project Overview
+
+- **Q1. What is this project in one sentence?** A local-first, microservices RAG platform (FastAPI, LangGraph, Milvus, RabbitMQ, Ollama, Gradio, Prometheus, Grafana) that answers questions over ingested documents with citations, role-based access, resilience patterns, and an audit log.
+
+- **Q2. Which services does docker-compose define?** Ten: rabbitmq, etcd, minio, milvus, ollama, fastapi-backend, frontend, attu, prometheus, and grafana. The README says "9 containers", which is out of date.
+
+- **Q3. How large is the API surface?** `backend/main.py` declares 46 route decorators covering ingestion, retrieval, cache, A2A, saga, security, and ops endpoints. The Gradio UI in `frontend/app.py` calls them through `BACKEND_URL`.
+
+- **Q4. What is the entry point for a standard query?** `execute_rag_pipeline()` in `backend/app/agent/graph.py`. It checks the labeled-query sidecar, then the semantic cache, runs the compiled LangGraph, packages the trace, stores the cache entry, and writes an audit event.
+
+- **Q5. How is the backend package organized?** By concern: `ingestion`, `retrieval`, `agent`, `evaluation`, `guardrails`, `resilience`, `observability`, `data` (saga and CQRS), `gateway`, `security`, `a2a`, `memory`, and `worker`.
+
+- **Q6. Why split the code into packages?** Each package owns one concern, so tests can target it and a dependency such as Milvus or Ollama can be replaced without touching the rest. The concentration of logic in `retrieval/hybrid.py` (about 720 lines) is still a maintainability risk.
+
+- **Q7. How is configuration loaded?** `RAGSettings` in `backend/app/config.py` is a dataclass whose fields default from environment variables, such as `RRF_K=60`, `CHILD_CHUNK_SIZE=380`, and `RELEVANCE_THRESHOLD=0.25`. A module-level `settings` singleton is imported everywhere.
+
+- **Q8. Which LLM is the default and why?** `llama3.1` served by Ollama at `OLLAMA_BASE_URL`, with temperature `0.0` for repeatable output. `LLM_API_BASE` can point it at any OpenAI-compatible endpoint.
+
+- **Q9. Which embedding and reranker models are used?** `all-MiniLM-L6-v2` (384-dim bi-encoder) and `cross-encoder/ms-marco-MiniLM-L-6-v2` (reranker). If the Hugging Face weights fail to load, a deterministic hashed n-gram embedder takes over.
+
+- **Q10. What is the difference between dense, sparse, and hybrid retrieval here?** Dense is embedding cosine similarity, sparse is BM25 (a custom `PurePythonBM25Okapi` with k1=1.5, b=0.75), and hybrid fuses them with Reciprocal Rank Fusion (RRF).
+
+- **Q11. Which retrieval modes exist?** `dense`, `sparse`, `hybrid_rrf`, `hybrid_rerank`, and `hybrid_graph_rerank`. The last is the default and adds the entity graph and a cross-encoder rerank on top of RRF.
+
+- **Q12. What does the LangGraph StateGraph look like?** Six nodes: `analyze_and_expand_query`, `retrieve_and_rerank`, `grade_retrieval_crag`, `external_web_search` (conditional), `synthesize_cited_answer`, and `verify_faithfulness_self_rag`. A conditional edge after self-RAG can loop back to retrieval.
+
+- **Q13. What happens if the `langgraph` package is missing?** `graph.py` ships a minimal fallback `StateGraph` with the same methods (`add_node`, `add_conditional_edges`, `compile`, `invoke`, `stream`) and a 25-step cap. This lets CI run without LangGraph installed.
+
+- **Q14. Where is the cycle in the graph?** Only one: `verify_faithfulness_self_rag` back to `retrieve_and_rerank`, taken when faithfulness is below 0.75 and retries remain. Each retry raises `top_k` by 2, capped at 10.
+
+- **Q15. What state moves through the graph?** `RAGGraphState` (`agent/state.py`) holds the query, tenant, roles, route, chunks, CRAG decision, draft answer, citations, faithfulness, retry count, and per-stage latencies. Each node returns a partial update.
+
+- **Q16. How are queries guarded?** When `enable_guardrails` is set, the query text is sanitized and flags such as `pii_redacted` or `prompt_injection_detected` are recorded in the trace. Ingestion applies the same sanitizer when `apply_guardrails` is set.
+
+- **Q17. What is the labeled-query sidecar?** A store of vetted question-and-answer pairs keyed by query text and scoped by tenant and roles. A hit returns the vetted answer with route `labeled_query_sidecar` and skips retrieval entirely.
+
+- **Q18. How does multi-turn memory work?** `ConversationMemoryStore` keeps the last 6 turns per `session_id` and uses them to resolve pronoun-led follow-ups such as "it" or "that error". Session queries skip the semantic cache because their meaning depends on history.
+
+- **Q19. Where do traces go?** `PipelineTrace` is built in `_package_output` and recorded by `TraceCollector`, which keeps up to 500 traces in memory and can forward to Langfuse. The traces are exposed at `/traces`.
+
+- **Q20. How are the project phases (P1 to P4) organized?** P1 covers operations, observability, and compliance; P2 covers evaluation and calibration; P3 covers subagents, A2A, and CI; P4 covers resilient microservices. Test files are named after them, such as `test_todo_p4_1_resilience_patterns.py`.
+
+---
+
+## 2. Ingestion, Chunking & Deduplication
+
+- **Q21. What happens during document ingestion, in order?** Guardrails sanitize the text, the chunker builds parent and child chunks, `retrieval_engine.add_chunks` embeds and indexes them, CQRS is updated, cache entries for the document are invalidated, and an audit event is written.
+
+- **Q22. What chunking strategies are available?** `fixed` (1000-char windows, 150 overlap), `contextual_recursive` (800-char splits that keep headings, code fences, and tables intact), and `parent_child` (the default: 380-char children inside 1200-char parents).
+
+- **Q23. Why parent-child chunking?** Small children match precisely, while the larger parent window is passed to the LLM so it sees the surrounding conditions and steps. Retrieval happens at child level, and generation gets the parent.
+
+- **Q24. How are chunk IDs generated?** `chunk_id = "chk_" + SHA-256(parent_id + enriched child text)[:24]`. Identical content gets the same ID, and `add_chunks` skips IDs it already holds, which makes re-ingestion idempotent.
+
+- **Q25. How are parent IDs built?** `par_` plus the first 16 hex characters of a hash over `doc_id:section` and the parent text. All children of one parent share the ID, and RRF later merges them into one parent window.
+
+- **Q26. Why keep code fences and tables atomic?** A plain character splitter can cut a code block or table mid-statement, which hurts both embeddings and what the LLM reads. `_split_preserving_structure` and `_split_preserving_tables` protect those blocks.
+
+- **Q27. What is contextual enrichment?** Each chunk gets a header (title, source, section, code symbols), plus an optional prefix from an LLM contextualizer. The enriched text is what gets embedded and what feeds the chunk ID.
+
+- **Q28. What if the LLM contextualizer is unavailable?** `generate_contextual_prefix` falls back to a deterministic prefix. The backend used is stored in each chunk as `contextualizer_backend`, so callers can see which path ran.
+
+- **Q29. How is late chunking implemented?** When `enable_late_chunking` is set, each child vector is blended with the full-document embedding before normalization. The blend weight `alpha` is clamped to [0.05, 0.5] with a default of 0.25.
+
+- **Q30. Is this the same as the late chunking in the paper?** No. It is a linear blend of a document vector into each chunk vector, not token-level contextualized embeddings from one transformer pass. **[Gap]** The code and docs still label it "Perplexity-style late chunking".
+
+- **Q31. How are code symbols extracted?** `extract_code_symbols` pulls function and class names and language hints into `code_symbols` and `code_languages` metadata. The symbols are also added to the header so that queries mentioning them can match.
+
+- **Q32. How are PDFs parsed?** `extract_structured_markdown_from_pdf` tries `pypdf` first and rebuilds whitespace- or pipe-aligned tables as Markdown. A regex over PDF text operators is the fallback for simple, uncompressed files.
+
+- **Q33. What does the CDC endpoint do?** `POST /ingest/cdc` takes events keyed by `external_id`. `process_cdc_event` deletes existing versions for that ID from retrieval, cache, and CQRS, then indexes the new version (or stops, for a delete action).
+
+- **Q34. Is CDC atomic?** No. The superseded versions are deleted before the new one is indexed, with no rollback if indexing fails. The docs call it "atomic version precedence", which overstates the code. **[Gap]**
+
+- **Q35. How is document version used at retrieval?** The `version` metadata gives a boost of `1 + 0.04 × min(version − 1, 10)`. A newer version wins ties against an otherwise equal older one.
+
+- **Q36. How is freshness used?** `freshness_boost = 0.85 + 0.15 × exp(−0.004 × age_days)`, with age capped at 365 days. A new document scores 1.0, a year-old one about 0.88, and the half-life is about 173 days.
+
+- **Q37. What does the sample corpus contain?** Three built-in enterprise documents: AegisPay RFC-402, a RAG playbook, and a governance directory. They are used by `ingest-sample` and by the golden benchmark.
+
+- **Q38. What does deduplication look like to a user?** Re-ingesting the same text reports `chunks_indexed_new: 0` and `chunks_skipped_duplicate > 0`. The UI uses this to demonstrate idempotency.
+
+- **Q39. How are tenant shards assigned?** `compute_shard_id(tenant_id, doc_id, shards_per_tenant=2)` places each document in one of two shards for its tenant. Retrieval only looks at shards with the caller's tenant prefix.
+
+- **Q40. What are the semantic IDs?** A hierarchical ID like `sem.<domain>.<topic>.c<00-15>`. The domain and topic come from a keyword lexicon, and the 4-bit code is the sign of four vector-block sums. It is a lightweight stand-in for a learned quantizer.
+
+---
+
+## 3. Retrieval: RBAC, Dense, BM25, Graph & RRF
+
+- **Q41. What is Stage 0 and why run it first?** Stage 0 builds the set of chunk IDs the caller may see (tenant match plus role overlap) before any scoring. Scoring other tenants' chunks, even to discard them, risks leakage and wastes the top-K budget.
+
+- **Q42. How is role matching done?** A chunk's `access_roles` are intersected with the caller's `user_roles`, both lowercased. If `user_roles` is omitted, the code falls back to `public`, `engineering`, and `compliance`.
+
+- **Q43. Is the authorization filter applied inside Milvus?** No. `_authorized_chunk_ids` computes the allowed set in Python, and the scorers only consider those IDs. No filter expression is sent to Milvus at query time.
+
+- **Q44. Does dense search query Milvus?** No. It loops over the in-memory `_dense_vectors` dict and computes cosine similarity for each authorized chunk. Milvus is only written to (`upsert`) and read on first retrieval when the local registry is empty. **[Gap]**
+
+- **Q45. So what does "Milvus offline" change?** Retrieval runs from memory either way. Milvus connectivity mainly changes the degradation label (`L2_LOCAL_HYBRID_FALLBACK` versus `L0`), so the "Milvus dense search" wording in the docs is inaccurate. **[Gap]**
+
+- **Q46. How is BM25 implemented?** `PurePythonBM25Okapi` uses smoothed IDF `log(1 + (N − df + 0.5) / (df + 0.5))` and k1=1.5, b=0.75. It scores by looping over every document.
+
+- **Q47. What are the scaling limits of the BM25 path?** Scoring is O(documents × query terms) with no inverted index, and the whole index is rebuilt after every ingest or delete. That is fine for about 100 documents and not for millions. **[Gap]**
+
+- **Q48. What is the entity knowledge graph?** An in-memory co-occurrence graph: entities (technical IDs, CamelCase words, proper nouns) link to the chunks that mention them and to each other. A direct entity hit scores 1.0 and a one-hop neighbor scores 0.35.
+
+- **Q49. What is the weakness of the entity graph?** Every pair of entities in a chunk becomes a neighbor edge, so dense chunks create many noisy edges. One-hop propagation can then pull in unrelated chunks, since the extractor is a regex heuristic rather than a relation model.
+
+- **Q50. How does Reciprocal Rank Fusion work here?** Each modality adds `weight / (k + rank)` with k = 60 (`RRF_K`), and the contributions are summed per chunk. Working on ranks avoids normalizing BM25 scores against cosine scores.
+
+- **Q51. What modality weights are in play?** Dense and sparse default to 1.0 and the graph weight is 0.85. The router overrides them: `lexical_lookup` sets sparse 1.6 and dense 0.8, and `conceptual_hyde` sets dense 1.3.
+
+- **Q52. What happens to several children of one parent?** They are collapsed by `parent_id`. The best child stays, and each extra child adds 0.15 × its RRF score, so a parent supported by several children ranks higher.
+
+- **Q53. What are the candidate pool sizes?** Dense and sparse each keep the top 10 (`RETRIEVAL_TOP_K_DENSE` and `_SPARSE`). The rerank pool is `max(3 × top_k, 12)`, and the final `top_k` defaults to 5 and ranges 1 to 20 per request.
+
+- **Q54. What does the retrieval funnel show?** Counts at each stage (corpus, RBAC-authorized, dense/BM25/graph candidates, RRF pool, parent windows, CRAG-relevant, MMR-selected) and per-stage timings. The UI renders it as the candidate funnel.
+
+- **Q55. Is the funnel telemetry safe under concurrency?** No. It is stored on the shared engine as `_last_funnel` and read in a separate call after `retrieve()` returns, so concurrent queries can swap each other's telemetry. **[Gap]**
+
+- **Q56. Can retrievals run in parallel?** Not in the engine. `retrieve()` holds one global `RLock` for its whole body, so in-process retrievals are serialized, which limits throughput under load. **[Gap]**
+
+- **Q57. What happens when no chunk is authorized?** The funnel records zero authorized chunks and `retrieve()` returns an empty list. The CRAG gate then labels the result `insufficient_web_fallback`.
+
+- **Q58. How does the index recover after a restart?** On the first retrieval, if the local registry is empty, `_hydrate_from_milvus_if_empty` reads the Milvus collection and rebuilds chunks, BM25, and the entity graph. This is how a restarted backend gets its index back.
+
+- **Q59. What does that imply for GDPR erasure?** `delete_by_doc_id` removes chunks from memory, BM25, and the graph, but never deletes them from Milvus. After a restart with Milvus still populated, the erased chunks come back. **[Gap]**
+
+- **Q60. Why is in-memory cosine search a problem at scale?** It is O(N) per query, with a Python function per candidate. It is fine for a demo corpus but is the reason dense search must move into Milvus, with the authorization filter pushed down, for real scale.
+
+---
+
+## 4. Reranking, Post-Processing & Metrics
+
+- **Q61. What does a cross-encoder do that a bi-encoder cannot?** It scores the query and passage together with full attention, so it catches negation, exact numbers, and multi-constraint logic that compressed embeddings lose. The cost is one forward pass per candidate pair.
+
+- **Q62. How is the cross-encoder logit turned into a score?** `sigmoid(logit / 1.5)` after clamping the logit to ±20. The final value is `min(0.999, 0.82 × ce_prob + 0.18 × lexical_overlap)`.
+
+- **Q63. What is the lexical overlap term?** `0.7 × unigram recall + 0.3 × bigram recall` of the query's content words in the chunk. It boosts exact identifiers and phrasing that the model may underweight.
+
+- **Q64. How does the relevance threshold work?** `RELEVANCE_THRESHOLD` (0.25) marks a chunk `is_relevant` when its calibrated probability is at least that value. Only relevant chunks reach `relevant_chunks` and the prompt.
+
+- **Q65. What if the cross-encoder fails to load?** `_apply_fallback_scores` uses a fixed mix: 0.55 lexical overlap, 0.25 dense score, and 0.20 RRF score. Ranking still works, with lower quality.
+
+- **Q66. How does the negation adjustment work?** If the query contains a negation word (not, never, without, and so on), chunks without one have their probability multiplied by 0.85 and are re-sorted. It is a word-presence heuristic, not a semantic check.
+
+- **Q67. What is MMR and what does it optimize?** Maximal Marginal Relevance picks the next chunk that maximizes `0.65 × relevance − 0.35 × max Jaccard similarity` to already selected parents. It removes near-duplicate parent windows.
+
+- **Q68. Why Jaccard for MMR similarity?** It is cheap and needs no embeddings. Its weakness is that paraphrased duplicates share few exact tokens and slip through.
+
+- **Q69. What is the Lost-in-the-Middle reordering?** Chunks are placed in the order [1, 3, 5, …, 6, 4, 2], so the strongest evidence sits at the start and end of the prompt. The motivation is the finding that models attend less to the middle of long contexts.
+
+- **Q70. What does `crag_relevant_count` tell you?** It counts the final chunks that cleared the relevance threshold. It shows how much evidence survived the gate, which is the first thing to check when an answer is weak.
+
+- **Q71. How is NDCG@K computed with binary relevance?** DCG is the sum of `rel / log2(rank + 1)`, divided by the DCG of the ideal ordering of the same relevance vector. It is 0 if no relevant chunk is in the top K.
+
+- **Q72. What is MRR@K?** The reciprocal of the rank of the first relevant chunk in the top K, or 0 if there is none. It rewards placing a good hit at the top.
+
+- **Q73. How is "relevant" defined in the golden set?** A chunk is relevant when it contains every expected keyword, case-insensitively (`is_chunk_match`). That is keyword containment, not human judgment, so it can credit a chunk that has the words but does not answer the question. **[Gap]**
+
+- **Q74. What is Context Precision@K?** The fraction of the top K chunks that are relevant under the keyword rule. It measures precision of the retrieved set, not the quality of the final answer.
+
+- **Q75. What do the measured results show?** On the 103-document run at K=5, `hybrid_graph_rerank` reached MRR@5 1.0 and the highest ContextPrecision@5 (0.30), at about 428 ms versus 790 ms for `hybrid_rerank`. Those numbers come from six queries, so they are indicative only.
+
+- **Q76. Why would the graph mode be faster than the plain rerank mode?** The modes run in sequence and the cross-encoder loads on first use, so the first rerank mode likely pays the warm-up cost. The 428 ms versus 790 ms gap is probably an ordering artifact, which should be re-measured in random order.
+
+- **Q77. How does the pool size affect latency?** Cross-encoder cost grows linearly with the number of candidates, and the pool is `max(3 × top_k, 12)`. Raising `RERANK_TOP_K` or the candidate counts raises latency roughly in proportion.
+
+- **Q78. Why gate on the rerank score instead of only ordering?** Ordering always returns something. The threshold lets the pipeline say "no evidence" and trigger the CRAG fallback instead of answering from weak chunks.
+
+- **Q79. Is the 0.25 threshold calibrated?** No. The blend is a heuristic and the threshold was set by hand against the golden set, not fit to labeled data. **[Gap]**
+
+- **Q80. How can you see what was dropped?** The funnel's `pruned_chunks` (first five shown) lists each rejected chunk with a reason, such as `crag_below_threshold`, `mmr_diversity_filtered`, or `below_threshold`.
+
+---
+
+## 5. Orchestration: Routing, CRAG & Self-RAG
+
+- **Q81. What does the query router decide?** `analyze_and_expand_query` picks one of four routes: `lexical_lookup` (technical IDs), `multi_hop` (comparisons), `conceptual_hyde` (explain or architecture questions), or `standard`. Each route also changes expansion and retrieval weights.
+
+- **Q82. How are routes detected?** With regexes: `TECHNICAL_ID_PATTERN` (for example `ERR_LEDGER_9042`), `MULTIHOP_CONNECTORS` (compare, versus, both), and `CONCEPTUAL_PREFIX` (explain, how does, why does). It is rule-based, not an LLM classifier.
+
+- **Q83. What does the `conceptual_hyde` route actually do?** It appends a templated "hypothetical" passage built from the query terms, not one generated by the LLM. The name suggests HyDE, but the behavior is a fixed sentence template. **[Gap]**
+
+- **Q84. How does the multi-hop route decompose a query?** It splits the query on `with`, `and`, `versus`, `vs`, or `compared to`, and adds each part with at least two words as a sub-query. The split is naive and can break a phrase that contains "and". **[Gap]**
+
+- **Q85. How does the CRAG grader label results?** A top relevant chunk at or above 0.40 means `sufficient`; below 0.40 means `ambiguous_web_augmented`; no relevant chunks means `insufficient_web_fallback`.
+
+- **Q86. Does the CRAG gate actually skip web search when web is enabled?** No. `route_after_crag` sends every query to `external_web_search` when `enable_web_search` is true, so a `sufficient` label never skips it. The gate currently only annotates the trace. **[Gap]**
+
+- **Q87. What happens when web search is disabled?** `external_web_search` records "External web search disabled by request configuration" and synthesis runs on internal evidence only. The CRAG decision is still recorded in the trace.
+
+- **Q88. How is web search protected?** It sits behind a `web_search` bulkhead (4 slots), a circuit breaker (opens after 3 failures), two attempts with backoff, and a chaos hook. When the breaker is open, the node records "skipped" and the pipeline continues.
+
+- **Q89. How is the answer synthesized?** `synthesize_cited_answer` asks the LLM for an answer over the relevant chunks with citation instructions. If the LLM breaker is open or the call fails, it falls back to an extractive answer built from the best supporting quote per chunk.
+
+- **Q90. What does Self-RAG check?** `verify_faithfulness_self_rag` measures the share of the draft's content tokens that appear in the source parent text (the support ratio). It is a lexical overlap check, not an entailment check. **[Gap]**
+
+- **Q91. How is the faithfulness score computed?** `0.75 × min(1, 1.35 × support_ratio) + 0.25` if any `[Doc i]` citation is present. Below 0.75 with retries left, the graph loops back with `top_k` raised by 2.
+
+- **Q92. How could Self-RAG be fooled?** Any citation tag adds 0.25 whether or not the cited passage supports the claim, and wording copied from the source inflates overlap. The judge and calibration set exist to catch this, but they are not in the inline loop. **[Gap]**
+
+- **Q93. What bounds the self-correction loop?** The request's `max_retries`, with a `critique_history` entry for each retry. The fallback graph runner also caps execution at 25 steps.
+
+- **Q94. How are citations constructed?** `_build_structured_citations` picks the best supporting quote per relevant chunk and emits `[Doc i: title §section]` references. A "Verified Inline Citations & Evidence Quotes" bibliography is appended.
+
+- **Q95. Why use structured citations at all?** They let a reviewer, or the judge, check each claim against a specific chunk, which is the project's groundedness principle. A dangling or invalid `[Doc i]` reference can then be detected automatically.
+
+- **Q96. What does `enable_query_expansion` control?** When off, the query goes through retrieval unchanged. When on, the router may add a lexical variant (`lexical_lookup`, `standard`), sub-queries (`multi_hop`), or a templated passage (`conceptual_hyde`).
+
+- **Q97. How does the semantic cache interact with the graph?** It is checked before the graph runs, and a hit skips the whole graph. Session-scoped queries bypass it.
+
+- **Q98. How does a client see per-node progress?** `stream_rag_pipeline_sse` emits one server-sent event per node with its status, the query route, and the CRAG decision, so the UI can show live progress.
+
+- **Q99. Why an explicit graph instead of a ReAct agent?** Fixed edges give bounded latency and predictable routing, which matters with a small local 8B model. The tradeoff is less flexibility for tool chains outside the defined edges.
+
+- **Q100. What would you fix first in orchestration?** Make CRAG actually gate web search, replace the templated HyDE with an LLM-generated hypothetical document, and add an NLI or judge-based faithfulness check alongside the lexical one.
+
+---
+
+## 6. Evaluation & LLM Judge
+
+- **Q101. What evaluation endpoints and modules exist?** `POST /evaluate` runs the ablation and judge. `run_ablation_benchmark` in `evaluation/benchmark.py` is what the CI gate calls directly.
+
+- **Q102. What is in the golden set?** Six queries (Q1 to Q6) covering an exact error code, an exact rotation ID, a semantic paraphrase, an SLO threshold, a governance question, and encryption and retention. Each has expected keywords.
+
+- **Q103. Is six queries enough for a regression gate?** No. One miss out of six drops HitRate to 0.83, so the 0.9 threshold in effect requires perfect recall, and the confidence in any result is low. **[Gap]**
+
+- **Q104. What does the CI gate assert?** For `hybrid_graph_rerank` at `top_k=3`: HitRate@3 ≥ 0.9 and MRR@3 ≥ 0.9. It runs on pushes to `main` or `feat/*` and on pull requests to `main`.
+
+- **Q105. What else does the CI workflow run?** `pytest` over `backend/tests`, plus a syntax check of `frontend/app.py` and the smoke script, on Python 3.10 with Ubuntu.
+
+- **Q106. How many tests are there?** 92 test functions by a count of `def test_` in `backend/tests`. The README and interview guide still say 89. **[Gap]**
+
+- **Q107. What is the LLM judge?** `RAGJudgeEvaluator` scores faithfulness, relevance, and citation validity. It uses a lexical heuristic by default and can call an Ollama model as judge when one is available.
+
+- **Q108. How does the judge check citations?** It extracts `[Doc N]` references and backticked artifacts, then flags references beyond the context, and filenames that do not appear in the retrieved chunks, as likely hallucinations.
+
+- **Q109. How is the judge calibrated?** `HUMAN_CALIBRATION_SET` holds labeled examples, and `run_human_calibration_check` reports agreement with them. The set is small, so the agreement figure is a sanity check rather than a statistical result.
+
+- **Q110. How does the judge's faithfulness heuristic work?** It splits the answer into sentences, drops glue words, and counts the share of content tokens found in the context, with a 5-character stem match. It measures word overlap, not semantic entailment. **[Gap]**
+
+- **Q111. Which IR metrics are reported per mode?** HitRate@K, MRR@K, NDCG@K, Context Precision@K, and mean latency, all averaged over the golden set for each mode.
+
+- **Q112. Why report latency next to quality?** Cross-encoder modes improve rank quality at a latency cost. Putting both in one table makes that tradeoff visible for each mode.
+
+- **Q113. Why not use RAGAS or TruLens?** The project keeps its metrics dependency-free and runnable offline in CI, which suits a demo. The cost is external credibility, so a production version should adopt a maintained framework and a larger labeled set.
+
+- **Q114. How is the benchmark seeded?** With `seed_golden_corpus`, the sample documents are ingested with `parent_child` before measurement, so results depend on that sample corpus.
+
+- **Q115. What does the 103-document measurement add?** It checks that ranking quality holds as distractors grow. It still uses the same six queries, so the question set stays small.
+
+- **Q116. How do the judge and Self-RAG differ?** Self-RAG runs inline on each query to decide retries. The judge scores a finished response offline against a reference set.
+
+- **Q117. How do the labeled-query sidecar and the golden set differ?** The sidecar serves vetted answers at request time and skips retrieval. The golden set measures retrieval quality and is never served to users.
+
+- **Q118. How do you add a golden question?** Append an entry with `id`, `category`, `query`, and `expected_keywords` to `GOLDEN_QA_BENCHMARK`. The gate and report pick it up without other changes.
+
+- **Q119. What would make the evaluation trustworthy?** Human chunk-level relevance labels, a set of hundreds of queries, confidence intervals on each metric, and sampled judge scores in production for drift detection.
+
+- **Q120. What are the main evaluation gaps?** Keyword-containment relevance, a six-query gate, a lexical faithfulness heuristic, and no held-out split for tuning thresholds. The numbers catch regressions but do not support a production quality claim. **[Gap]**
+
+---
+
+## 7. Resilience, Degradation & Observability
+
+- **Q121. Which resilience patterns are implemented?** Bulkheads (`BulkheadPool`, a bounded semaphore), retry with exponential backoff and jitter, circuit breakers, graceful degradation levels L0 to L3, chaos injection, canary flags, a gateway rate limiter, saga compensation, and service discovery.
+
+- **Q122. What are the bulkhead sizes?** `milvus_vector` 8, `ollama_llm` 4, `sql_opsbot` 8, `web_search` 4, and 4 for any other pool. The dense path waits up to 0.2 s for a slot, and the default wait is 0.05 s.
+
+- **Q123. What happens when a bulkhead is full?** `slot()` raises `BulkheadRejectedError`, the caller falls back or degrades, and L3 is triggered when two or more bulkheads are saturated at once.
+
+- **Q124. How do the circuit breakers behave?** The LLM breaker opens after 2 failures and the web breaker after 3, and both stay open for 30 seconds. After that they move to HALF_OPEN, and a success closes them while a failure reopens them.
+
+- **Q125. Does HALF_OPEN limit probe traffic?** No. `allow_request` returns True for every caller in HALF_OPEN, so a burst of requests can all probe the dependency at once. A single-probe guard is the standard fix. **[Gap]**
+
+- **Q126. How does retry with backoff work?** It retries up to `max_attempts`, waiting `min(2 s, 0.05 s × 2^attempt)` plus up to 30% jitter, and records each failure in the breaker and in retry telemetry.
+
+- **Q127. What is wrong with the retry policy?** It retries on any `Exception`, including `BulkheadRejectedError` and injected chaos faults, which can amplify load on a dependency that is already struggling. Retrying only transient errors is safer. **[Gap]**
+
+- **Q128. How is the degradation level chosen?** L3 if two or more bulkheads are saturated, L1 if the LLM or web breaker is open, L2 if Milvus is not connected, and L0 otherwise.
+
+- **Q129. Is `core_rag_available` computed?** No. `evaluate_degradation_level` hard-codes it to `True`, so the health endpoint reports availability even at L3. It should reflect whether the answer path can still run. **[Gap]**
+
+- **Q130. What does L1 change for the user?** With the LLM breaker open, synthesis uses extractive answers built from the best evidence quotes. The response keeps its citations but loses fluent prose.
+
+- **Q131. What is the chaos controller for?** It injects failures or latency into one of five allow-listed targets (`ollama`, `duckduckgo`, `milvus`, `rabbitmq`, `sql_opsbot`) to exercise the degradation paths, using the `/ops/chaos` endpoints.
+
+- **Q132. Is chaos injection safe to leave reachable?** The targets are restricted, but `/ops/chaos` has no authentication check, so any caller who can reach the API can break dependencies. Restrict those routes at the gateway in production. **[Gap]**
+
+- **Q133. How do canary flags pick users?** `FeatureFlagManager` hashes `flag_name:subject_key` with SHA-256 and takes the first 8 hex digits mod 100. A subject below the rollout percentage gets the feature, and the assignment is sticky per subject.
+
+- **Q134. What do the release tracks do?** The active track is `blue`, `green`, or `canary`, and the gateway middleware sets `X-Release-Track` on every response, so a client or load balancer can see which track served it.
+
+- **Q135. How does the gateway rate limiter work?** A per-client sliding-window log allows 600 requests per 60 seconds. Extra requests get HTTP 429, with `Retry-After` computed from the oldest entry in the window.
+
+- **Q136. What is the limit of the in-memory rate limiter?** Its state is per process. With three replicas, each one allows its own 600 requests a minute, so a shared store such as Redis is needed for a global limit. **[Gap]**
+
+- **Q137. What does service discovery do?** `ServiceRegistry` stores instances with TTL heartbeats, prunes expired ones, and resolves a service name to an instance. It is seeded with local defaults and held in memory.
+
+- **Q138. What does observability cover?** Prometheus metrics at `/metrics/prometheus` (latency percentiles, cache, guardrails, GDPR, breakers), Langfuse-compatible traces at `/traces`, the audit ledger, and user feedback counters.
+
+- **Q139. How are waterfalls produced?** `TraceCollector` records a span for each stage and sub-stage with start and duration, and `_render_waterfall_markdown` draws them as a text timeline for the UI.
+
+- **Q140. How often does Prometheus scrape the backend?** Every 5 seconds: `observability/prometheus.yml` sets both `scrape_interval` and `evaluation_interval` to 5s, targeting `fastapi-backend:8000/metrics/prometheus`.
+
+---
+
+## 8. Security, Zero Trust, GDPR & Audit
+
+- **Q141. What are the main security controls?** PII and injection guardrails, short-lived HS256 service tokens with replay protection, secret redaction in the audit log, A2A role ceilings, a SQL read-only guard, and a hash-chained audit ledger.
+
+- **Q142. What does the guardrail sanitizer detect?** Email addresses, US-format SSNs (`###-##-####`), common API-key prefixes (`sk_`, `pk_`, `api_`, `tok_`, `ghp_`, `sk-`), and four regex prompt-injection phrasings, such as text telling the model to disregard its earlier instructions. Matches are replaced and flagged.
+
+- **Q143. What are the limits of regex PII detection?** It misses names, phone numbers, addresses, and non-US identifiers, and it can flag IDs that merely look like SSNs. The next step is a named-entity model or a dedicated DLP service. **[Gap]**
+
+- **Q144. How strong is the prompt-injection defense?** It catches a few fixed phrasings, not paraphrased or multi-step injections. It is defense in depth on ingested text, not a complete control.
+
+- **Q145. How are service tokens issued and verified?** `ZeroTrustTokenAuthority` issues HS256 JWTs with `iss`, `sub`, `aud`, `roles`, `iat`, `exp`, and a random `jti`. Verification checks the signature in constant time, the issuer, the audience, expiry, TTL ≤ 300 s, and `jti` replay.
+
+- **Q146. What are the token lifetime defaults?** `issue_token` defaults to 120 seconds and rejects any TTL above 300 seconds. The replay cache keeps each `jti` until its expiry.
+
+- **Q147. Where does the signing secret come from?** From `ZERO_TRUST_JWT_SECRET`. If unset, the code falls back to a hard-coded development key, which must not reach production. **[Gap]**
+
+- **Q148. Which endpoints require a service token?** `/security/verify` and `/a2a` check for a Bearer token. The main query, ingest, feedback, ops, and GDPR endpoints do not. **[Gap]**
+
+- **Q149. Why does that matter for RBAC?** Roles arrive in the request body as `user_roles`, so any caller who can reach the API can claim any role. Access control is only as strong as the network boundary. **[Gap]**
+
+- **Q150. What role set does a query get by default?** `QueryInput.user_roles` defaults to `public`, `engineering`, and `compliance`. A request that omits roles therefore receives compliance-scoped documents, and the default should be `public` only. **[Gap]**
+
+- **Q151. How does A2A stop privilege escalation?** `resolve_effective_roles` intersects requested roles with a per-peer ceiling from `PEER_AGENT_ROLE_CEILINGS`. Unknown peers get only `public`, and any role above the ceiling is stripped and reported.
+
+- **Q152. What is a confused deputy, and how is it handled?** It is a trusted agent that is tricked into using its own privileges for a less-privileged caller. Here the peer's ceiling caps the effective roles no matter what the request asks for.
+
+- **Q153. What does the SecretsProvider do?** It is a least-privilege store where each service may read only its registered secrets. `get_secret` enforces that allow-list, and `redact_secrets` scrubs known values from text before it is logged.
+
+- **Q154. How does the audit ledger work?** `TamperEvidentAuditLogger` hashes each event's canonical JSON together with the previous event's hash, so changing any earlier event breaks the chain. `verify_chain` recomputes every hash to check it.
+
+- **Q155. What are the limits of the audit ledger?** It is in memory, lost on restart, and capped at 2000 events with FIFO eviction. `verify_chain` starts at the oldest retained event, so truncating old events goes undetected, and with no external anchor the chain can be rebuilt. **[Gap]**
+
+- **Q156. What does `DELETE /documents/{doc_id}` erase?** It removes the document from retrieval (dense map, BM25, entity graph) and from the semantic cache, records a metric, and appends a `gdpr_article17_erasure` audit event. It does not call CQRS, so the read model still lists the document. **[Gap]**
+
+- **Q157. What does GDPR erasure miss?** It never deletes the vectors from Milvus, so a restart can rehydrate erased chunks. It also leaves the CQRS projection in place, so `/cqrs/read-model` still shows the document. **[Gap]**
+
+- **Q158. How is the audit trail kept free of PII?** Summaries are passed through `sanitize_text` and `redact_secrets` before they are stored, so the ledger does not hold raw emails or keys.
+
+- **Q159. How does the SQL OpsBot guard work?** Statements must start with `SELECT `, may not contain semicolons, comments, or DDL/DML keywords, and results are capped at 100 rows. The connection is an in-memory SQLite database that is not opened read-only, so the guard is purely textual. **[Gap]**
+
+- **Q160. What security fix should come first?** Authenticate every caller and derive roles from the verified token instead of the request body. Then protect the ops, ingest, and GDPR endpoints the same way, default roles to `public`, and remove the hard-coded JWT fallback secret.
+
+---
+
+## 9. Data Patterns, Agents, Deployment & DevOps
+
+- **Q161. What is the saga pattern here?** `SagaOrchestrator` runs ordered steps for ingestion: chunk and sanitize, index vector and lexical, update the CQRS projection, and record audit lineage. If a step fails, it runs the completed steps' compensations in reverse order.
+
+- **Q162. What if a compensation itself fails?** The failure is logged as `compensation_error` in the step log and the saga reports `compensated`. Nothing retries it, so an operator would have to reconcile the store by hand. **[Gap]**
+
+- **Q163. Is the saga durable?** No. Saga state lives in process memory, so a crash mid-saga leaves partly indexed data with no recovery log or outbox. **[Gap]**
+
+- **Q164. What is the CQRS read model?** `CQRSReadProjection` keeps a precomputed snapshot (document titles, sources, tenants, and chunk counts) that writes update and reads serve without touching the write stores.
+
+- **Q165. What does "database per service" mean in this project?** `data/cqrs.py` holds a declarative list of service-to-store boundaries. It documents the target design, while the services still share one process and in-memory state. **[Gap]**
+
+- **Q166. What are the specialist subagents?** Four least-privilege specialists (retrieval, SQL-ops, compliance, web research), each with an allow-list of tools. `SupervisorOrchestrator` fans requests out through a `ThreadPoolExecutor` capped at three workers.
+
+- **Q167. How does the supervisor enforce isolation?** Each subagent gets only its allowed tools and the caller's roles, and a test asserts that no subagent surfaces chunks outside those roles (`test_supervisor_enforces_rbac_isolation_across_subagents`).
+
+- **Q168. What is A2A here?** Google's Agent-to-Agent protocol: `/.well-known/agent.json` publishes an agent card, and `POST /a2a` handles JSON-RPC 2.0 task calls (send, get, cancel) with SSE streaming.
+
+- **Q169. How is the A2A task store bounded?** `A2ATaskManager` keeps at most 500 tasks in memory and drops the oldest. The store does not survive a restart.
+
+- **Q170. What does the MCP server expose?** `backend/mcp_server.py` defines five tools: retrieve (hybrid), ingest a document, GDPR erase, the live SQL inventory query, and structured taxonomy classification. Each is RBAC-scoped.
+
+- **Q171. What does the Compose stack give you?** Milvus with etcd and MinIO, RabbitMQ, Ollama, the FastAPI backend, the Gradio frontend, Attu, Prometheus, and Grafana, on one network with named volumes for persistence.
+
+- **Q172. What does the smoke test check?** `scripts/docker_stack_smoke_test.py` waits for `/health/resilience`, seeds the sample corpus through `/ingest-sample`, and runs an SSE query against `/query-stream`. It is an end-to-end check of the running stack.
+
+- **Q173. What does the 100-document script do?** `scripts/generate_100_docs_and_measure.py` generates 100 synthetic documents and PDFs, ingests them into the running stack, and records latency and quality numbers. Those numbers feed the architecture decision report.
+
+- **Q174. What do the Kubernetes and Istio manifests cover?** `deploy/k8s` has the gateway Deployment, Service, HPA, PodDisruptionBudget, and NetworkPolicy. `deploy/mesh` has Istio STRICT mTLS and retry and outlier policies.
+
+- **Q175. Is the Terraform deployable as is?** The docs call it a skeleton for an immutable cluster and release-track setup, so treat it as a template and not a tested deployment. **[Gap]**
+
+- **Q176. How is Grafana provisioned?** `observability/grafana` provisions the Prometheus datasource and the `rag_observability.json` dashboard automatically, so no manual setup is needed.
+
+- **Q177. What does the GitHub Actions workflow cover?** `.github/workflows/edd.yml` runs the test suite, the syntax checks, and the five-mode ablation regression gate on pushes and pull requests.
+
+- **Q178. How is configuration kept out of code?** Settings come from environment variables in `config.py`, and Compose supplies service endpoints and credentials. Production secrets should move to a secret manager rather than plain environment variables.
+
+- **Q179. What is the Spec-Kit folder for?** `specs/001-staff-rag-platform` holds the spec, plan, data model, API contracts, and runbook, and `.specify/memory` holds the constitution with the invariants. A test (`test_docs_spec_kit_completeness`) checks those documents exist.
+
+- **Q180. How would you take this to real traffic?** Move the in-memory state (cache, audit, flags, rate limits, JWT replay) to Redis and PostgreSQL, push dense search into Milvus with a real filter, make the gateway enforce authentication, then scale replicas behind the HPA.
+
+---
+
+## 10. Known Gaps, Tradeoffs & Critique
+
+- **Q181. What is the most important correctness gap?** The dense path is a Python brute-force scan, not a Milvus search, so the Milvus architecture in the docs is aspirational. Moving dense search into a Milvus query with the authorization filter fixes both scale and accuracy of the docs. **[Gap]**
+
+- **Q182. Where do the docs overstate the dense path?** The architecture doc and README say "Milvus dense search". The code writes to Milvus and reads it only to hydrate an empty registry, while all query-time scoring is local. **[Gap]**
+
+- **Q183. What is wrong with the GDPR claim as written?** The docs say erasure covers the dense store and CQRS. Milvus keeps the vectors, the rehydrate path restores them after a restart, and CQRS is not updated by the delete endpoint. **[Gap]**
+
+- **Q184. Does the CRAG gate work as documented?** No. The docs say it gates the web fallback, but with web search enabled every query goes to the web. The gate needs to change before the claim can stand. **[Gap]**
+
+- **Q185. What is wrong with the semantic cache key?** The scope covers tenant, roles, retrieval mode, and the web flag, but not `top_k`, self-RAG, guardrails, or the fusion weights. A cached answer can be served for a request with different settings. **[Gap]**
+
+- **Q186. What is the biggest architectural limit?** Almost all state is in-process (cache, audit, discovery, flags, rate limits, JWT replay, BM25, graph). Horizontal scaling breaks correctness, not just performance, and the docs list this as the first gap.
+
+- **Q187. How would you test the tamper-evidence claim?** Modify one stored event, then truncate the oldest events, and run `verify_chain`. The modification is caught, but truncation is not, and rebuilding the chain from scratch shows why an external anchor is needed.
+
+- **Q188. What does RRF give up compared with score fusion?** It is scale-free and avoids normalizing BM25 against cosine, but it discards score magnitude. A very confident dense match counts the same as a marginal one at the same rank.
+
+- **Q189. What does the cross-encoder cost buy?** Better rank-1 accuracy, for roughly 400 to 790 ms of extra latency per query in the docs' measurements. That is reasonable for high-stakes answers but too slow for autocomplete-style use.
+
+- **Q190. What does parent-child chunking cost?** It stores text twice and costs about 2.8× the ingestion time of the `fixed` strategy in the docs' measurements, in exchange for precise matching with full context.
+
+- **Q191. What does a deterministic LangGraph trade away?** Bounded, testable routing and fewer surprises with small models, against less flexibility for tool chains the graph does not define.
+
+- **Q192. What does the local-first design trade away?** Zero cloud cost and repeatable demos. The lexical components (faithfulness, judge, semantic IDs, the contextualizer fallback) are weaker than hosted equivalents.
+
+- **Q193. Why is the fallback embedder a risk?** If MiniLM fails to load, the hashed n-gram embedder keeps running, so cache similarity and dense ranking degrade silently. `ModelRegistry.status()` reports the backend, but query responses do not flag reduced quality. **[Gap]**
+
+- **Q194. Why is the retrieval funnel valuable?** Each stage count shows where evidence was lost (RBAC, scoring, pruning, MMR), which is the most useful debugging view for a RAG system. It also needs the concurrency fix described in Q55.
+
+- **Q195. Where is concurrency risk highest?** Shared mutable state with a global retrieval lock, the funnel telemetry, a full BM25 rebuild on every ingest, and the circuit breaker's unlimited probes. The global lock is the first throughput bottleneck. **[Gap]**
+
+- **Q196. How would you prioritize fixes?** Security and integrity first (server-side auth and roles, Milvus and CQRS erasure, the CRAG gate, the cache key), then scale (Milvus dense search, durable state, a shared rate limiter).
+
+- **Q197. Which doc statements are out of date?** Test count (89 in docs, 92 in code), container count (9 vs 10), fixed chunk size (about 380 in the benchmark doc, 1000 in code), and the Milvus dense, CQRS erasure, and atomic CDC claims. **[Gap]**
+
+- **Q198. What did graphify reveal about the design?** The graph (1,380 nodes, 2,554 edges, 103 communities) makes `QueryInput` and `execute_rag_pipeline()` the most-connected nodes, and it shows retrieval and security as the hubs. It was built at `872ccb0c`, so run `graphify update .` before using it on HEAD.
+
+- **Q199. What would a 30-day hardening plan contain?** Week 1: server-side auth, public-only default roles, no fallback JWT secret. Week 2: Milvus dense search with filters, and erasure covering Milvus and CQRS. Week 3: a working CRAG gate and corrected cache key. Week 4: durable audit and saga state, shared rate limiting, CI on live containers.
+
+- **Q200. How would you explain this project in two minutes?** A local-first RAG platform with pre-filtered RBAC, hybrid reranked retrieval, CRAG and Self-RAG in LangGraph, and resilience and audit patterns. Be upfront that dense search is in-memory, query endpoints lack auth, and the eval set is small.
