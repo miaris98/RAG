@@ -1,0 +1,222 @@
+"""Simulated traffic with a known truth, to check the statistics before anybody relies on them.
+
+Nothing here is real user data. The assignment to variants uses the same buckets as the app.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass
+from typing import Dict, List
+
+import numpy as np
+
+from app.experiments.statistics import NORMAL, compare, sample_ratio_p_value, users_needed
+from app.resilience.progressive_delivery import FeatureFlagManager
+
+TRUE_EFFECT = 0.10  # the agent gives 10 more right answers in 100, for every kind of question
+MARGIN = NORMAL.inv_cdf(0.975)
+
+
+# --- A/B tests ---
+
+
+def _simulate_users(name: str, users: int, control: float, treatment: float, rng: random.Random) -> List[tuple]:
+    """(in treatment, satisfied) for each user, in the order in which they come."""
+    flags = FeatureFlagManager()
+    flags.set_flag(name, True, 50)
+    people = [flags.evaluate(name, f"user-{number}") for number in range(users)]
+    return [(treated, float(rng.random() < (treatment if treated else control))) for treated in people]
+
+
+def _finds_a_difference(people: List[tuple]) -> bool:
+    result = compare([v for treated, v in people if not treated], [v for treated, v in people if treated])
+    return result is not None and not result.low <= 0 <= result.high
+
+
+def check_aa_tests(tests: int = 1000, users: int = 800, share: float = 0.54) -> Dict[str, float]:
+    """Both variants are the same, so every difference that is found is a false alarm."""
+    rng = random.Random(0)
+    alarms = early = split = 0
+    for number in range(tests):
+        people = _simulate_users(f"aa-{number}", users, share, share, rng)
+        treated = sum(t for t, _ in people)
+        split += sample_ratio_p_value(users - treated, treated, 0.5) < 0.001
+        alarms += _finds_a_difference(people)
+        early += any(_finds_a_difference(people[: users * look // 10]) for look in range(1, 11))
+    return {"false_alarms": alarms / tests, "false_alarms_with_ten_looks": early / tests, "split_alarms": split / tests}
+
+
+def check_power(baseline: float, effect: float, tests: int = 1000) -> float:
+    """How often a test of the planned size finds an effect that is really there."""
+    rng = random.Random(1)
+    users = 2 * users_needed(baseline, effect)
+    return sum(
+        _finds_a_difference(_simulate_users(f"power-{number}", users, baseline, baseline + effect, rng)) for number in range(tests)
+    ) / tests  # fmt: skip
+
+
+def ab_report(tests: int = 1000, users: int = 800) -> str:
+    aa, power = check_aa_tests(tests, users), check_power(0.54, 0.10, tests)
+    return "\n".join(
+        [
+            "# Can the A/B tests be trusted?",
+            "",
+            f"**All users and results here are simulated.** Only the assignment is real: it uses the buckets of the app. {tests} "
+            "tests for each line.",
+            "",
+            "| Check | Result | Expected |",
+            "|---|---:|---:|",
+            f"| A/A test ({users} users, both variants the same) finds a difference | {aa['false_alarms']:.1%} | 5 % |",
+            f"| The same A/A test, but somebody looks 10 times and stops at the first difference | {aa['false_alarms_with_ten_looks']:.1%} | more than 5 % |",
+            f"| The split check raises an alarm for a correct split | {aa['split_alarms']:.1%} | 0.1 % |",
+            f"| A test of the planned size finds a real gain from 54 % to 64 % ({users_needed(0.54, 0.10)} users for each variant) | {power:.1%} | 80 % |",
+            "",
+            "The second line is why the analysis hides the effect until the planned number of users is reached.",
+            "",
+        ]
+    )
+
+
+# --- causal analysis ---
+
+
+@dataclass
+class Traffic:
+    difficulty: np.ndarray  # 0 (easy) to 1 (hard), logged for every question
+    agent: np.ndarray  # did the router send the question to the agent?
+    right: np.ndarray  # was the answer right?
+
+
+@dataclass(frozen=True)
+class Effect:
+    value: float
+    low: float
+    high: float
+
+
+def simulate_traffic(questions: int, seed: int, randomised: bool = False, hidden_reason: bool = False) -> Traffic:
+    """The router sends harder questions to the agent more often, and harder questions fail more often.
+
+    `hidden_reason` adds a second reason that the router uses but nobody logs, such as an angry user.
+    """
+    rng = np.random.default_rng(seed)
+    difficulty = rng.random(questions)
+    hidden = rng.random(questions) < 0.3 if hidden_reason else np.zeros(questions, dtype=bool)
+    chance = np.full(questions, 0.5) if randomised else _sigmoid(5 * (difficulty - 0.5) + 2.0 * hidden)
+    agent = rng.random(questions) < chance
+    success = 0.85 - 0.55 * difficulty - 0.2 * hidden + TRUE_EFFECT * agent
+    return Traffic(difficulty, agent, rng.random(questions) < np.clip(success, 0, 1))
+
+
+def _sigmoid(values: np.ndarray) -> np.ndarray:
+    return 1 / (1 + np.exp(-values))
+
+
+def _effect(influence: np.ndarray, value: float) -> Effect:
+    margin = MARGIN * influence.std(ddof=1) / math.sqrt(len(influence))
+    return Effect(value, value - margin, value + margin)
+
+
+def naive_estimate(traffic: Traffic) -> Effect:
+    """Right answers of the agent minus right answers of the pipeline, without a look at the difficulty."""
+    return _weighted_difference(traffic, np.ones(len(traffic.right)))
+
+
+def chance_of_the_agent(difficulty: np.ndarray, agent: np.ndarray) -> np.ndarray:
+    """The propensity score: a logistic regression that learns from the log how the router decided."""
+    features = np.column_stack([np.ones_like(difficulty), difficulty])
+    weights = np.zeros(2)
+    for _ in range(25):  # Newton's method
+        chance = _sigmoid(features @ weights)
+        step = np.linalg.solve(features.T @ (features * (chance * (1 - chance))[:, None]), features.T @ (agent - chance))
+        weights += step
+        if np.abs(step).max() < 1e-8:
+            break
+    return _sigmoid(features @ weights)
+
+
+def weighted_estimate(traffic: Traffic) -> Effect:
+    """A question counts more if its system was an unlikely choice. Both groups then look like the whole traffic."""
+    chance = np.clip(chance_of_the_agent(traffic.difficulty, traffic.agent), 0.01, 0.99)
+    return _weighted_difference(traffic, np.where(traffic.agent, 1 / chance, 1 / (1 - chance)))
+
+
+def _weighted_difference(traffic: Traffic, weights: np.ndarray) -> Effect:
+    n, right = len(weights), traffic.right.astype(float)
+    parts, means = [], []
+    for group in (traffic.agent, ~traffic.agent):
+        used = weights * group
+        mean = (used * right).sum() / used.sum()
+        means.append(mean)
+        parts.append(n * used * (right - mean) / used.sum())
+    return _effect(parts[0] - parts[1], means[0] - means[1])
+
+
+ESTIMATES = (
+    ("Simple comparison of the log", False, naive_estimate),
+    ("Log, weighted by the propensity score", False, weighted_estimate),
+    ("Randomised A/B test", True, naive_estimate),
+)
+
+
+def repeat_causal(runs: int = 500, questions: int = 4000, hidden_reason: bool = False) -> List[Dict[str, float]]:
+    rows = []
+    for number, (name, randomised, estimate) in enumerate(ESTIMATES):
+        effects = [
+            estimate(simulate_traffic(questions, seed=1000 * number + run, randomised=randomised, hidden_reason=hidden_reason))
+            for run in range(runs)
+        ]
+        rows.append(
+            {
+                "name": name,
+                "first": effects[0],
+                "mean": float(np.mean([e.value for e in effects])),
+                "width": float(np.mean([e.high - e.low for e in effects])),
+                "holds_truth": float(np.mean([e.low <= TRUE_EFFECT <= e.high for e in effects])),
+            }
+        )
+    return rows
+
+
+def causal_report(runs: int = 500, questions: int = 4000) -> str:
+    def table(hidden_reason: bool) -> List[str]:
+        lines = [
+            "| Estimate | One run, 95 % interval | Mean of all runs | Interval holds the truth |",
+            "|---|---|---:|---:|",
+        ]
+        for row in repeat_causal(runs, questions, hidden_reason):
+            one = row["first"]
+            lines.append(
+                f"| {row['name']} | {100 * one.value:+.1f} ({100 * one.low:+.1f} to {100 * one.high:+.1f}) | "
+                f"{100 * row['mean']:+.1f} | {row['holds_truth']:.0%} |"
+            )
+        return lines
+
+    return "\n".join(
+        [
+            "# Does the agent help, if it gets the harder questions?",
+            "",
+            f"**The traffic is simulated,** so the truth is known: the agent gives **{100 * TRUE_EFFECT:+.0f} points** more right "
+            f"answers for every question. {runs} runs with {questions} questions each. All numbers are points of 100.",
+            "",
+            "## The log holds the reason of the router",
+            "",
+            "The router sends hard questions to the agent more often, and the difficulty is logged.",
+            "",
+            *table(False),
+            "",
+            "The simple comparison says that the agent hurts, because it compares hard questions with easy ones. Weighting repairs "
+            "this, but its interval is wider than the one of a randomised test with the same number of questions.",
+            "",
+            "## The router also uses a reason that nobody logged",
+            "",
+            "For example, angry users are sent to the agent, and their questions fail more often.",
+            "",
+            *table(True),
+            "",
+            "Now the weighted estimate is wrong too, and nothing in the log shows it. Only the randomised test is still right.",
+            "",
+        ]
+    )
