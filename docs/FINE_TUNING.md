@@ -25,14 +25,15 @@ The app and the training need different versions of the same libraries, so each 
 
 | Environment | Packages | Commands |
 | :-- | :-- | :-- |
-| App | `backend/requirements.txt` | `sources`, `questions`, `examples`, `reranker-dev`, `monitor`, `pause` |
+| App | `backend/requirements.txt` | `sources`, `questions`, `search`, `examples`, `rule`, `prompted`, `results`, `reranker-dev`, `monitor`, `pause` |
 | Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `reranker` |
 
 ## Steps
 
 ```
 python scripts/finetune.py questions               # Ollama must run with the model qwen3:4b
-python scripts/finetune.py examples                # retrieves passages, labels them, checks for leaks
+python scripts/finetune.py search                  # finds passages; may run while the questions are written
+python scripts/finetune.py examples                # labels the passages, checks for leaks
 python scripts/finetune.py check                   # trains two steps on the longest examples
 python scripts/finetune.py reranker lora --seed 0
 python scripts/finetune.py reranker-dev            # the original reranker in the real pipeline
@@ -51,6 +52,8 @@ The search of the app then finds passages for the question, and the label follow
 - All parts of the question have their quote in the found passages: `sufficient`.
 - Some parts: `partial`.
 - None: `insufficient`.
+
+Two-part questions are the only source of `partial`. If the search missed the passage that a part was written about, the passage is inserted at a random place, and the example is marked with `inserted`. Without this, half of these questions could not be used. The `dev` questions have no inserted passages.
 
 **These labels are made by a program from questions that a model wrote. They are not human-labelled.** The tuned models are judged on the `dev` questions, which have verified quotes and are never used for training.
 

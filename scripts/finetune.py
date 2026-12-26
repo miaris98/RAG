@@ -1,7 +1,8 @@
 """Fine-tuning of the evidence grader and the reranker. Models, data and logs go into the folder FINETUNE_HOME.
 
   python scripts/finetune.py questions     # a local model writes training questions (Ollama must run)
-  python scripts/finetune.py examples      # retrieves passages, labels them, checks for leaks
+  python scripts/finetune.py search        # finds passages for the questions; may run while questions are written
+  python scripts/finetune.py examples      # labels the passages and checks for leaks
   python scripts/finetune.py check         # needs the GPU: does the longest example fit, are the tokens right?
   python scripts/finetune.py grader trial --seed 0
   python scripts/finetune.py pause         # saves a checkpoint and stops; continue with: grader --resume RUN
@@ -11,6 +12,7 @@ docs/FINE_TUNING.md explains the steps and the two Python environments.
 """
 
 import argparse
+import json
 import os
 import random
 import subprocess
@@ -107,6 +109,32 @@ def questions(args) -> int:
     return 0
 
 
+def search(args) -> int:
+    """Searches for every question that has no saved result yet. May run while questions are still written."""
+    home = home_dir()
+    version, _ = search_models()
+    while missing := unsearched(home):
+        save_search(home, missing[:100], version)
+    return 0
+
+
+def unsearched(home):
+    from app.evaluation.experiment import pipeline_hash
+    from finetuning import data
+
+    code = pipeline_hash()  # results of an older pipeline are not reused
+    done = {row["id"] for row in data.read_jsonl(home / "data" / "retrieved.jsonl") if row["pipeline_hash"] == code}
+    return [row for row in data.read_jsonl(home / "data" / "questions.jsonl") if not row["rejected"] and row["id"] not in done]
+
+
+def save_search(home, rows, version) -> None:
+    from app.evaluation.experiment import pipeline_hash
+
+    with open(home / "data" / "retrieved.jsonl", "a", encoding="utf-8") as out:
+        for row in retrieve(rows, version):
+            out.write(json.dumps({**row, "pipeline_hash": pipeline_hash()}, ensure_ascii=False) + "\n")
+
+
 def retrieve(rows, version):
     """The passages that the real pipeline finds for each question, best first."""
     from app.evaluation.dataset import Evidence, Question, load_corpus
@@ -163,7 +191,15 @@ def examples(args) -> int:
         leaks = data.find_leaks([{**row, "passages": []} for row in kept], evaluation, [], embeddings.embed_documents)
         leaking = {problem.split(":")[0] for problem in leaks}
         run.event("too_close_to_evaluation", problems=leaks)
-        found = list(retrieve([row for row in kept if row["id"] not in leaking], version))
+        if missing := unsearched(home):
+            save_search(home, missing, version)
+        texts = {data.row_key(work): [passage["text"] for passage in work] for work in data.read_jsonl(folder / "sources.jsonl")}
+        saved = {row["id"]: row for row in data.read_jsonl(folder / "retrieved.jsonl")}
+        found = [
+            {**saved[row["id"]], "sources": dict(zip(sorted(row["quotes"]), texts[row["id"]]))}
+            for row in kept
+            if row["id"] not in leaking
+        ]
         built = data.build_examples(found, quotes)
         run.event("examples_built", labels=dict(Counter(f"{e['side']} {e['label']}" for e in built)))
         sets = {side: data.balance([e for e in built if e["side"] == side], count) for side, count in PER_LABEL.items()}
@@ -180,7 +216,11 @@ def examples(args) -> int:
         }
         for name, rows in sets.items():
             data.write_jsonl(folder / f"{name}.jsonl", rows)
-            run.outputs[name] = {"hash": data.dataset_hash(rows), "labels": dict(Counter(row["label"] for row in rows))}
+            run.outputs[name] = {
+                "hash": data.dataset_hash(rows),
+                "labels": dict(Counter(row["label"] for row in rows)),
+                "with_inserted_source": dict(Counter(row["label"] for row in rows if row.get("inserted"))),
+            }
         run.result = {"questions": len(kept), "too_close_to_evaluation": len(leaking), "built": len(built), "leaks": 0}
         log(f"{run.result} {run.outputs}")
     return 0
@@ -279,7 +319,7 @@ def rule(args) -> int:
     home = home_dir()
     sets, hashes = load_sets()
     with Run("eval", "rule", seed=0, inputs=hashes, home=home) as run:
-        limits = grading.fit_rule(sets["train"])
+        limits = grading.fit_rule([row for row in sets["train"] if not row["inserted"]])  # the others have no score
         for name, grade in (
             ("current", lambda row: row["rule"]),
             ("fitted", lambda row: grading.rule_with_limits(limits, row["probs"])),
@@ -355,7 +395,8 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("sources", help="choose the passages to write about (questions does this first)").set_defaults(run=sources)
     commands.add_parser("questions", help="a local model writes training questions").set_defaults(run=questions)
-    commands.add_parser("examples", help="retrieve passages, label them and check for leaks").set_defaults(run=examples)
+    commands.add_parser("search", help="find passages for all questions written so far").set_defaults(run=search)
+    commands.add_parser("examples", help="label the passages and check for leaks").set_defaults(run=examples)
     commands.add_parser("check", help="train a few steps on the longest examples").set_defaults(run=check)
     train = commands.add_parser("grader", help="train the evidence grader with QLoRA")
     train.add_argument("name", nargs="?", default="trial")

@@ -133,7 +133,7 @@ def read_lines(path: Path, last: Optional[int] = None) -> List[Dict[str, Any]]:
     if not path.exists():
         return []
     rows = []
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = path.read_text(encoding="utf-8").rstrip("\n").split("\n")
     for line in lines[-last:] if last else lines:
         try:
             rows.append(json.loads(line))

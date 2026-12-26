@@ -53,9 +53,10 @@ def dataset_hash(examples: Sequence[Mapping[str, Any]]) -> str:
 
 
 def read_jsonl(path: Path) -> List[Dict[str, Any]]:
+    """All complete lines. Another process may be writing the last one."""
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")[:-1] if line.strip()]
 
 
 def write_jsonl(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -157,6 +158,10 @@ def exact_quote(passage: str, quote: str) -> Optional[str]:
     return None
 
 
+def row_key(passages: Sequence[Mapping[str, str]]) -> str:
+    return _hash(*(passage["id"] for passage in passages))
+
+
 def write_questions(
     sources: Sequence[Dict[str, str]],
     pairs: Sequence[Tuple[Dict[str, str], Dict[str, str]]],
@@ -171,7 +176,7 @@ def write_questions(
     work: List[Tuple[Dict[str, str], ...]] = [*((source,) for source in sources), *pairs]
     random.Random(0).shuffle(work)  # so that a stopped run still has both kinds
     for passages in work:
-        key = _hash(*(passage["id"] for passage in passages))
+        key = row_key(passages)
         if key in done:
             continue
         if len(passages) == 1:
@@ -210,24 +215,37 @@ def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[s
     """Up to three examples for each question: with all the evidence, with a part of it and without it.
 
     Each question brings its retrieved `passages`, best first. Removed passages are replaced by the next best ones, so
-    the examples without evidence are still about the topic.
+    the examples without evidence are still about the topic. If the search missed the passage that a part of the question
+    was written about, it takes the place of another passage. `inserted` counts these.
     """
     rng = random.Random(seed)
     examples = []
     for question in questions:
-        quotes = question["quotes"]
+        quotes, sources = question["quotes"], question.get("sources", {})
         passages = [text for text in question["passages"] if not any(_contains(text, quote) for quote in forbidden)]
 
-        def without(parts) -> List[str]:
-            gone = [quote for part in parts for quote in quotes[part]]
-            return [text for text in passages if not any(_contains(text, q) or _says_the_same(text, q) for q in gone)]
+        def without(removed: Sequence[Any]) -> Tuple[List[str], int]:
+            gone = [quote for part in removed for quote in quotes[part]]
+            wanted = [quote for part in quotes if part not in removed for quote in quotes[part]]
+            allowed = lambda text: not any(_contains(text, q) or _says_the_same(text, q) for q in gone)  # noqa: E731
+            texts, inserted = [text for text in passages if allowed(text)][:TOP_K], 0
+            for part in (part for part in quotes if part not in removed):
+                if any(_contains(text, quote) for text in texts for quote in quotes[part]) or part not in sources:
+                    continue
+                places = [i for i, text in enumerate(texts) if not any(_contains(text, quote) for quote in wanted)]
+                if places and allowed(sources[part]):
+                    texts[rng.choice(places)] = sources[part]
+                    inserted += 1
+            return texts, inserted
 
-        versions = {"sufficient": passages, "insufficient": without(quotes)}
+        removals: Dict[str, List[List[Any]]] = {"sufficient": [[]], "insufficient": [list(quotes)]}
         if len(quotes) > 1:
-            versions["partial"] = without([rng.choice(sorted(quotes))])
-        for label, texts in versions.items():
-            texts = texts[:TOP_K]
-            if texts and grade_evidence(quotes, texts) == label:
+            removals["partial"] = [[part] for part in rng.sample(sorted(quotes), len(quotes))]
+        for label, options in removals.items():
+            versions = [version for version in map(without, options) if version[0] and grade_evidence(quotes, version[0]) == label]
+            if versions:
+                texts, inserted = min(versions, key=lambda version: version[1])
+                probs = question.get("probs", {})
                 examples.append(
                     {
                         "id": f"{question['id']}-{label}",
@@ -237,7 +255,8 @@ def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[s
                         "question": question["question"],
                         "quotes": quotes,
                         "passages": texts,
-                        "probs": [question["probs"][text] for text in texts] if "probs" in question else [],
+                        "inserted": inserted,
+                        "probs": [probs[text] for text in texts if text in probs],
                     }
                 )
     return examples

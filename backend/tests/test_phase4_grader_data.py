@@ -103,6 +103,40 @@ def test_each_question_gives_the_labels_that_its_evidence_allows():
         assert example["label"] == grade_evidence(example["quotes"], example["passages"])
 
 
+def test_a_file_can_be_read_while_another_process_still_writes_it(tmp_path):
+    rows = [{"text": "one\u2028two\x85three"}, {"text": "second"}]  # both characters end a line for str.splitlines
+    data.write_jsonl(tmp_path / "rows.jsonl", rows)
+    with open(tmp_path / "rows.jsonl", "a", encoding="utf-8") as out:
+        out.write('{"text": "half a li')
+    assert data.read_jsonl(tmp_path / "rows.jsonl") == rows
+
+
+def test_a_source_that_the_search_missed_is_inserted_and_marked():
+    """Without this, half of the two-part questions give no `partial` example, and that is the hardest grade."""
+    missed = {**written(3, {"1": [A], "2": [B]}, ["p1", "p2", "p3", "p4", "p5", "p6"]), "sources": {"1": f"a {A}", "2": f"b {B}"}}
+    by = {e["label"]: e for e in build_examples([missed], [], seed=0)}
+    assert {label: e["inserted"] for label, e in by.items()} == {"sufficient": 2, "partial": 1, "insufficient": 0}
+    assert all(len(e["passages"]) == 5 and e["label"] == grade_evidence(e["quotes"], e["passages"]) for e in by.values())
+    places = set()
+    for seed in range(20):
+        [example] = [e for e in build_examples([missed], [], seed) if e["label"] == "partial"]
+        places.add(next(i for i, text in enumerate(example["passages"]) if A in text or B in text))
+    assert len(places) == 5, "a fixed place would give the grade away"
+
+
+def test_what_the_search_found_is_preferred_to_an_inserted_source():
+    """One of the two parts was found. Removing the other one needs no insertion, whatever the random order is."""
+    half = {**written(4, {"1": [A], "2": [B]}, ["p1", A, "p2", "p3"]), "sources": {"1": A, "2": B}}
+    for seed in range(10):
+        [example] = [e for e in build_examples([half], [], seed) if e["label"] == "partial"]
+        assert example["inserted"] == 0 and A in example["passages"]
+
+
+def test_a_source_that_gives_the_other_part_away_is_not_inserted():
+    both = {**written(5, {"1": [A], "2": [B]}, ["p1", "p2"]), "sources": {"1": f"{A} {B}", "2": f"{A} {B}"}}
+    assert "partial" not in {e["label"] for e in build_examples([both], [], seed=0)}
+
+
 def test_a_passage_that_says_the_same_in_other_words_does_not_stay_as_insufficient():
     twin = "Identify, Protect, Detect, Respond, and Recover are the five functions of the framework core."
     [example] = [e for e in build_examples([written(1, {1: [A]}, [A, twin, "p1", "p2"])], [], seed=0) if e["label"] == "insufficient"]
