@@ -109,6 +109,7 @@ def evaluation_examples(saved: Dict[str, Any], questions) -> List[Dict[str, Any]
                 "question": question.question,
                 "quotes": dict(quotes),
                 "passages": passages,
+                "probs": [item["prob"] for item in record["retrieved"][:5]],
                 "label": grade_evidence(quotes, passages),
                 "passages_in_use": [text(item) for item in in_use],
                 "label_in_use": grade_evidence(quotes, [text(item) for item in in_use]),

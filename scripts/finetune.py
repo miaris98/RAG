@@ -141,6 +141,7 @@ def retrieve(rows, version):
         yield {
             **row,
             "passages": list(dict.fromkeys(texts)),
+            "probs": {text: item["prob"] for text, item in reversed(list(zip(texts, record["retrieved"])))},  # the best one stays
             "chunks": [pieces[item["chunk"]] for item in record["retrieved"]],  # the reranker reads the small pieces
             "source_chunks": [text for text in pieces.values() if any(contains_quote(text, quote) for quote in proof)],
         }
@@ -271,6 +272,42 @@ def reranker_dev(args) -> int:
     return 0
 
 
+def rule(args) -> int:
+    """Fits the limits of the current rule to the training data. This is what a tuned model has to beat."""
+    from finetuning import grading
+
+    home = home_dir()
+    sets, hashes = load_sets()
+    with Run("eval", "rule", seed=0, inputs=hashes, home=home) as run:
+        limits = grading.fit_rule(sets["train"])
+        for name, grade in (
+            ("current", lambda row: row["rule"]),
+            ("fitted", lambda row: grading.rule_with_limits(limits, row["probs"])),
+        ):
+            rows = [{key: row[key] for key in ("id", "group", "type", "label")} | {"predicted": grade(row)} for row in sets["dev"]]
+            run.result[name] = grading.scores(rows)
+            run.evaluation(f"dev {name}", run.result[name], rows)
+            log(f"{name}: macro-F1 {run.result[name]['macro_f1']}, accuracy {run.result[name]['accuracy']}")
+        run.result["limits"] = limits
+    return 0
+
+
+def prompted_command(args) -> int:
+    from finetuning import grading, prompted
+
+    home = home_dir()
+    sets, hashes = load_sets()
+    url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    with Run("eval", f"prompted-{args.model.replace(':', '-')}", seed=0, config={"model": args.model}, inputs=hashes, home=home) as run:
+        prompted.grade(sets["dev"][:1], args.model, url)  # loads the model
+        rows = prompted.grade(sets["dev"], args.model, url)
+        times = sorted(row["ms"] for row in rows)
+        run.result = {**grading.scores(rows), "median_ms": times[len(times) // 2], **prompted.memory_mib(args.model, url)}
+        run.evaluation("dev", run.result, rows)
+        log(str(run.result))
+    return 0
+
+
 def pause(args) -> int:
     folder = newest_run(home_dir())
     (folder / "PAUSE").touch()
@@ -321,6 +358,10 @@ def main() -> int:
     ranking = commands.add_parser("reranker-dev", help="run the pipeline on the dev questions with a tuned reranker")
     ranking.add_argument("--model", metavar="RUN", help="without it, the original reranker is measured")
     ranking.set_defaults(run=reranker_dev)
+    commands.add_parser("rule", help="fit the limits of the current rule, as an opponent for the tuned grader").set_defaults(run=rule)
+    larger = commands.add_parser("prompted", help="grade the dev questions with a larger model that is only prompted")
+    larger.add_argument("model", help="a model on the Ollama server, for example qwen3:4b")
+    larger.set_defaults(run=prompted_command)
     commands.add_parser("pause", help="save a checkpoint and stop the newest run").set_defaults(run=pause)
     commands.add_parser("monitor", help="serve the state of the newest run for Prometheus").set_defaults(run=monitor)
     args = parser.parse_args()

@@ -237,6 +237,7 @@ def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[s
                         "question": question["question"],
                         "quotes": quotes,
                         "passages": texts,
+                        "probs": [question["probs"][text] for text in texts] if "probs" in question else [],
                     }
                 )
     return examples

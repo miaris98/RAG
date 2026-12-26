@@ -58,6 +58,28 @@ def rule_grade(relevant_probabilities: Sequence[float]) -> str:
     return "sufficient" if relevant_probabilities[0] >= SUFFICIENT_FROM else "partial"
 
 
+def rule_with_limits(limits: Mapping[str, float], probs: Sequence[float]) -> str:
+    """The same kind of rule as in the pipeline, but with other limits for the score of the best passage."""
+    best = max(probs, default=-1.0)
+    if best >= limits["sufficient_from"]:
+        return "sufficient"
+    return "partial" if best >= limits["partial_from"] else "insufficient"
+
+
+def fit_rule(rows: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
+    """The cheapest possible training: the two limits with the best macro-F1. It costs no memory and no time to use."""
+    pairs = [(max(row["probs"], default=-1.0), row["label"]) for row in rows]
+    ordered = sorted({best for best, _ in pairs})
+    cuts = [ordered[round(share / 50 * (len(ordered) - 1))] for share in range(51)] + [1.01]
+    options = [
+        {"partial_from": low, "sufficient_from": high} for low in sorted(set(cuts)) for high in sorted(set(cuts)) if low <= high
+    ]
+    return max(
+        options,
+        key=lambda limits: macro_f1([{"label": label, "predicted": rule_with_limits(limits, [best])} for best, label in pairs]),
+    )
+
+
 def confusion(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Dict[str, int]]:
     """How often each true label (first key) got each grade (second key)."""
     table = {label: {**dict.fromkeys(LABELS, 0), "unreadable": 0} for label in LABELS}
