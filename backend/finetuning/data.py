@@ -18,6 +18,7 @@ WRITER_MODEL = "qwen3:4b"  # Apache-2.0, so its output may be used for training
 TOP_K = 5  # as many passages as the pipeline retrieves
 RETRIEVED = 10  # more than that, so that removed passages can be replaced
 BLOCK = 10  # neighbouring passages often state the same fact, so blocks of them stay on one side
+SAME_MEANING = 0.45  # below it, a rewritten question had often lost one of its parts
 TOO_SIMILAR = 0.85  # cosine similarity of two questions; above it, they probably ask the same
 
 WRITE_ONE = """Write one question that a security officer could ask and that this passage answers.
@@ -289,6 +290,14 @@ def rewrite_questions(
     return result
 
 
+def reject_drifted(rows: Sequence[Mapping[str, Any]], embed: Callable[[List[str]], List[Sequence[float]]]) -> List[Dict[str, Any]]:
+    """Also rejects the questions that no longer ask for the same as the original."""
+    kept = [row for row in rows if row["rejected"] is None]
+    pairs = zip(embed([row["question"] for row in kept]), embed([row["original"] for row in kept])) if kept else []
+    lost = {row["id"] for row, (new, old) in zip(kept, pairs) if _cosine(new, old) < SAME_MEANING}
+    return [{**row, "rejected": "lost a part of the meaning" if row["id"] in lost else row["rejected"]} for row in rows]
+
+
 def final_questions(rows: Sequence[Mapping[str, Any]], rewritten: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     """Everyday wording where it worked. One question in five keeps the words of the document, because users do that too."""
     everyday = {row["id"]: row["question"] for row in rewritten if row["rejected"] is None}
@@ -306,32 +315,59 @@ def _says_the_same(passage: str, quote: str) -> bool:
     return bool(words) and len(words & set(re.findall(r"[a-z0-9]+", passage.lower()))) / len(words) >= 0.8
 
 
+def choose_decoys(
+    work: Sequence[Mapping[str, str]], quotes: Mapping[str, Sequence[str]], works: Sequence[Sequence[Mapping[str, str]]], seed: int
+) -> Dict[str, str]:
+    """For each part of a question, a passage from the same document and side that does not answer any part."""
+    rng, proof, own = random.Random(seed), [quote for part in quotes.values() for quote in part], {passage["id"] for passage in work}
+    result = {}
+    for part, passage in zip(sorted(quotes), work):
+        options = [
+            other["text"] for items in works for other in items
+            if (other["doc"], other["side"]) == (passage["doc"], passage["side"]) and other["id"] not in own
+            and not any(_contains(other["text"], quote) or _says_the_same(other["text"], quote) for quote in proof)
+        ]  # fmt: skip
+        if options:
+            result[part] = rng.choice(options)
+    return result
+
+
 def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[str], seed: int = 0) -> List[Dict[str, Any]]:
     """Up to three examples for each question: with all the evidence, with a part of it and without it.
 
     Each question brings its retrieved `passages`, best first. Removed passages are replaced by the next best ones, so
     the examples without evidence are still about the topic. If the search missed the passage that a part of the question
-    was written about, it takes the place of another passage. `inserted` counts these.
+    was written about, it takes the place of another passage. `inserted` counts these. If such a part is left out, an
+    unrelated passage is inserted in the same way, so that an inserted passage says nothing about the label.
     """
     rng = random.Random(seed)
     examples = []
     for question in questions:
-        quotes, sources = question["quotes"], question.get("sources", {})
+        quotes, sources, decoys = question["quotes"], question.get("sources", {}), question.get("decoys", {})
         passages = [text for text in question["passages"] if not any(_contains(text, quote) for quote in forbidden)]
 
-        def without(removed: Sequence[Any]) -> Tuple[List[str], int]:
+        has = lambda texts, part: any(_contains(text, quote) for text in texts for quote in quotes[part])  # noqa: E731
+        missed = {part for part in quotes if not has(passages[:TOP_K], part)}
+
+        def without(removed: Sequence[Any]) -> Tuple[List[str], int, int]:
             gone = [quote for part in removed for quote in quotes[part]]
             wanted = [quote for part in quotes if part not in removed for quote in quotes[part]]
             allowed = lambda text: not any(_contains(text, q) or _says_the_same(text, q) for q in gone)  # noqa: E731
-            texts, inserted = [text for text in passages if allowed(text)][:TOP_K], 0
-            for part in (part for part in quotes if part not in removed):
-                if any(_contains(text, quote) for text in texts for quote in quotes[part]) or part not in sources:
-                    continue
-                places = [i for i, text in enumerate(texts) if not any(_contains(text, quote) for quote in wanted)]
-                if places and allowed(sources[part]):
-                    texts[rng.choice(places)] = sources[part]
-                    inserted += 1
-            return texts, inserted
+            texts, count = [text for text in passages if allowed(text)][:TOP_K], {"sources": 0, "decoys": 0}
+            new = set()
+            for part in quotes:
+                if part in removed:
+                    kind, text = "decoys", decoys.get(part) if part in missed else None
+                else:
+                    kind, text = "sources", None if has(texts, part) else sources.get(part)
+                places = [
+                    i for i, old in enumerate(texts) if old not in new and not any(_contains(old, quote) for quote in wanted)
+                ]
+                if text and places and allowed(text):
+                    texts[rng.choice(places)] = text
+                    new.add(text)
+                    count[kind] += 1
+            return texts, count["sources"], count["decoys"]
 
         removals: Dict[str, List[List[Any]]] = {"sufficient": [[]], "insufficient": [list(quotes)]}
         if len(quotes) > 1:
@@ -339,7 +375,7 @@ def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[s
         for label, options in removals.items():
             versions = [version for version in map(without, options) if version[0] and grade_evidence(quotes, version[0]) == label]
             if versions:
-                texts, inserted = min(versions, key=lambda version: version[1])
+                texts, inserted, unrelated = min(versions, key=lambda version: version[1])
                 probs = question.get("probs", {})
                 examples.append(
                     {
@@ -351,6 +387,7 @@ def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[s
                         "quotes": quotes,
                         "passages": texts,
                         "inserted": inserted,
+                        "decoys": unrelated,
                         "probs": [probs[text] for text in texts if text in probs],
                     }
                 )

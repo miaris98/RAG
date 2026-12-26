@@ -54,7 +54,7 @@ The search of the app then finds passages for the question, and the label follow
 - Some parts: `partial`.
 - None: `insufficient`.
 
-Two-part questions are the only source of `partial`. If the search missed the passage that a part was written about, the passage is inserted at a random place, and the example is marked with `inserted`. Without this, half of these questions could not be used. The `dev` questions have no inserted passages.
+Two-part questions are the only source of `partial`. If the search missed the passage that a part was written about, the passage is inserted at a random place, and the example is marked with `inserted`. Where the missing part is left out, an unrelated passage of the same document is inserted instead, so an inserted passage says nothing about the label. Without the inserted sources, half of these questions could not be used. The `dev` questions have no inserted passages.
 
 ## Two shortcuts that the first trial took
 

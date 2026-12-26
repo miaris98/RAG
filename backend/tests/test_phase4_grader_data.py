@@ -132,6 +132,27 @@ def test_what_the_search_found_is_preferred_to_an_inserted_source():
         assert example["inserted"] == 0 and A in example["passages"]
 
 
+def test_an_inserted_passage_does_not_give_the_label_away():
+    """Without decoys, only examples with evidence would hold a passage that the search did not find."""
+    passages = ["p1", "p2", "p3", "p4", "p5", "p6"]
+    sources, decoys = {"1": f"a {A}", "2": f"b {B}"}, {"1": "decoy 1", "2": "decoy 2"}
+    missed = {**written(6, {"1": [A], "2": [B]}, passages), "sources": sources, "decoys": decoys}
+    by = {e["label"]: e for e in build_examples([missed], [], seed=0)}
+    assert set(by) == set(LABELS)
+    for example in by.values():
+        assert len(set(example["passages"]) - set(passages)) == 2 and len(example["passages"]) == 5
+        assert example["inserted"] + example["decoys"] == 2
+    found = {**written(7, {"1": [A]}, [A, *passages]), "sources": {"1": A}, "decoys": {"1": "decoy 1"}}
+    assert all(e["decoys"] == 0 for e in build_examples([found], [], seed=0)), "the search found it, so nothing is inserted"
+
+
+def test_a_decoy_comes_from_the_same_document_and_side_but_holds_no_evidence():
+    works = [[{"id": str(n), "doc": "d" if n < 6 else "x", "side": "train" if n % 2 else "validation", "text": f"t{n}"}] for n in range(12)]
+    quotes = {"1": ["t3"]}
+    decoys = {data.choose_decoys(works[1], quotes, works, seed)["1"] for seed in range(30)}
+    assert decoys == {"t5"}, "not itself, not the quote, not another document, not the other side"
+
+
 def test_a_source_that_gives_the_other_part_away_is_not_inserted():
     both = {**written(5, {"1": [A], "2": [B]}, ["p1", "p2"]), "sources": {"1": f"{A} {B}", "2": f"{A} {B}"}}
     assert "partial" not in {e["label"] for e in build_examples([both], [], seed=0)}
@@ -243,6 +264,19 @@ def test_rewriting_continues_where_it_stopped_and_some_questions_keep_the_words_
     assert len(final) == 40 and 10 <= len(changed) < sum(row["rejected"] is None for row in done)
     assert all(row["quotes"] == {"1": [A]} and row["source_id"] in {r["id"] for r in rows} for row in final)
     assert final == data.final_questions(rows, done)
+
+
+def test_a_question_that_lost_its_meaning_keeps_the_original_words():
+    """Its label belongs to the original question. If half of it is gone, the label is wrong."""
+    rows = [
+        {"id": "good", "question": "g", "original": "g0", "rejected": None},
+        {"id": "lost", "question": "l", "original": "l0", "rejected": None},
+        {"id": "never", "question": "l", "original": "l0", "rejected": "not a clear question"},
+    ]
+    vectors = {"g": [1, 0.5], "g0": [1, 0], "l": [0.3, 1], "l0": [1, 0]}
+    result = data.reject_drifted(rows, lambda texts: [vectors[text] for text in texts])
+    assert [row["rejected"] for row in result] == [None, "lost a part of the meaning", "not a clear question"]
+    assert rows[1]["rejected"] is None, "the saved rows stay as they are"
 
 
 def test_a_rewritten_question_must_stay_the_same_question():

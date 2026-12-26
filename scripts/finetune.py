@@ -119,14 +119,15 @@ def search(args) -> int:
     return 0
 
 
-def usable_questions(home, everyday: bool = True):
+def usable_questions(home, everyday: bool = True, embed=None):
     """The accepted questions about the current choice of passages, in everyday words where that worked."""
     from finetuning import data
 
     folder = home / "data"
     planned = {data.row_key(work) for work in data.read_jsonl(folder / "sources.jsonl")}
     kept = [row for row in data.read_jsonl(folder / "questions.jsonl") if not row["rejected"] and row["id"] in planned]
-    return data.final_questions(kept, data.read_jsonl(folder / "rewritten.jsonl") if everyday else [])
+    rewritten = data.read_jsonl(folder / "rewritten.jsonl") if everyday else []
+    return data.final_questions(kept, data.reject_drifted(rewritten, embed) if embed else rewritten)
 
 
 def rewrite(args) -> int:
@@ -217,9 +218,9 @@ def examples(args) -> int:
 
     home = home_dir()
     folder = home / "data"
-    kept = usable_questions(home)
-    texts = {data.row_key(work): [passage["text"] for passage in work] for work in data.read_jsonl(folder / "sources.jsonl")}
+    works = {data.row_key(work): work for work in data.read_jsonl(folder / "sources.jsonl")}
     version, embeddings = search_models()
+    kept = usable_questions(home, embed=embeddings.embed_documents)
     evaluation, quotes = held_out()
     inputs = {"questions": data.dataset_hash(kept)}
     with Run("data", "examples", seed=0, config={"chosen": CHOSEN, "too_similar": data.TOO_SIMILAR}, inputs=inputs, home=home) as run:
@@ -230,8 +231,12 @@ def examples(args) -> int:
             save_search(home, missing, version)
         saved = {row["id"]: row for row in data.read_jsonl(folder / "retrieved.jsonl")}
         found = [
-            {**saved[row["id"]], "sources": dict(zip(sorted(row["quotes"]), texts[row["source_id"]]))}
-            for row in kept
+            {
+                **saved[row["id"]],
+                "sources": dict(zip(sorted(row["quotes"]), (passage["text"] for passage in works[row["source_id"]]))),
+                "decoys": data.choose_decoys(works[row["source_id"]], row["quotes"], list(works.values()), seed=number),
+            }
+            for number, row in enumerate(kept)
             if row["id"] not in leaking
         ]
         built = data.build_examples(found, quotes)
@@ -255,6 +260,7 @@ def examples(args) -> int:
                 "labels": dict(Counter(row["label"] for row in rows)),
                 "by_parts": dict(Counter(f"{len(row['quotes'])} {row['label']}" for row in rows)),
                 "with_inserted_source": dict(Counter(row["label"] for row in rows if row.get("inserted"))),
+                "with_inserted_passage": dict(Counter(row["label"] for row in rows if row.get("inserted") or row.get("decoys"))),
             }
         everyday = sum(row["id"] != row["source_id"] for row in kept)
         run.result = {"questions": len(kept), "in_everyday_words": everyday, "too_close_to_evaluation": len(leaking), "built": len(built), "leaks": 0}
@@ -355,7 +361,7 @@ def rule(args) -> int:
     home = home_dir()
     sets, hashes = load_sets()
     with Run("eval", "rule", seed=0, config={"rule": "two limits for the best score"}, inputs=hashes, home=home) as run:
-        limits = grading.fit_rule([row for row in sets["train"] if not row["inserted"]])  # the others have no score
+        limits = grading.fit_rule([row for row in sets["train"] if not row["inserted"] and not row["decoys"]])  # the others have no score
         for name, grade in (
             ("current", lambda row: row["rule"]),
             ("fitted", lambda row: grading.rule_with_limits(limits, row["probs"])),
