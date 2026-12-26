@@ -78,3 +78,45 @@ def test_a_prompt_that_the_server_would_cut_stops_the_comparison(server, monkeyp
     monkeypatch.setattr(prompted, "CONTEXT", 8)
     with pytest.raises(SystemExit, match="cut"):
         prompted.grade([{"id": "a", "question": "Q?", "passages": [], "label": "partial"}], "m", "http://server")
+
+
+def graded(predictions):
+    labels = ["sufficient", "partial", "insufficient"] * 4
+    return [{"id": str(n), "group": str(n // 2), "label": t, "predicted": p} for n, (t, p) in enumerate(zip(labels, predictions))]
+
+
+def save_run(home, name, kind, seed, dev_hash, sets, outputs=None, status="finished", started="1", **result):
+    folder = home / "runs" / f"{kind}-{name}-{seed}-{started}"
+    folder.mkdir(parents=True)
+    manifest = {"kind": kind, "name": name, "seed": seed, "status": status, "started": started, "inputs": {"dev": dev_hash}}
+    manifest |= {"outputs": outputs or {}, "result": result}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    lines = [json.dumps({"set": s, "epoch": e, **row}) for (s, e), rows in sets.items() for row in rows]
+    (folder / "predictions.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_the_table_holds_every_grader_and_only_runs_on_the_same_questions(tmp_path):
+    from finetuning.results import dev_grades, table
+
+    right, wrong = graded(["sufficient", "partial", "insufficient"] * 4), graded(["sufficient"] * 12)
+    save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): right[:6] + wrong[6:]})
+    save_run(tmp_path, "prompted-qwen", "eval", 0, "h", {("dev", None): wrong})
+    epochs = {("dev", 0): wrong, ("dev", 1): right, ("dev", 2): wrong, ("validation", 1): wrong}
+    save_run(tmp_path, "trial", "grader", 0, "h", epochs, {"best_epoch": 1})
+    save_run(tmp_path, "trial", "grader", 1, "h", epochs, {"best_epoch": 1}, status="failed")
+    save_run(tmp_path, "trial", "grader", 2, "old data", epochs, {"best_epoch": 1})
+    found = dev_grades(tmp_path, "h")
+    assert list(found) == ["current rule", "fitted rule", "prompted qwen", "untuned", "tuned trial, seed 0"]
+    rows = {row["grader"]: row for row in table(found, "fitted rule")}
+    assert rows["tuned trial, seed 0"]["macro_f1"] == 1.0
+    assert rows["tuned trial, seed 0"]["minus_fitted rule"]["low"] >= 0
+    assert "minus_fitted rule" not in rows["fitted rule"]
+    assert rows["untuned"]["macro_f1"] == rows["current rule"]["macro_f1"] < 0.4
+
+
+def test_the_newest_run_replaces_an_older_one_with_the_same_name(tmp_path):
+    from finetuning.results import dev_grades
+
+    save_run(tmp_path, "prompted-qwen", "eval", 0, "h", {("dev", None): graded(["partial"] * 12)}, started="1")
+    save_run(tmp_path, "prompted-qwen", "eval", 0, "h", {("dev", None): graded(["sufficient"] * 12)}, started="2")
+    assert {row["predicted"] for row in dev_grades(tmp_path, "h")["prompted qwen"]} == {"sufficient"}

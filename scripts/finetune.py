@@ -308,6 +308,19 @@ def prompted_command(args) -> int:
     return 0
 
 
+def results(args) -> int:
+    from finetuning.results import dev_grades, table
+
+    _, hashes = load_sets()
+    rows = table(dev_grades(home_dir(), hashes["dev"]), "fitted rule", "untuned")
+    for row in rows:
+        log(f"{row['grader']}: macro-F1 {row['macro_f1']} {row['interval']}, accuracy {row['accuracy']}, F1 {row['f1']}")
+        for name in ("minus_fitted rule", "minus_untuned"):
+            if name in row:
+                log(f"    {name.replace('_', ' ')}: {row[name]['difference']:+} ({row[name]['low']:+} to {row[name]['high']:+})")
+    return 0
+
+
 def pause(args) -> int:
     folder = newest_run(home_dir())
     (folder / "PAUSE").touch()
@@ -362,6 +375,7 @@ def main() -> int:
     larger = commands.add_parser("prompted", help="grade the dev questions with a larger model that is only prompted")
     larger.add_argument("model", help="a model on the Ollama server, for example qwen3:4b")
     larger.set_defaults(run=prompted_command)
+    commands.add_parser("results", help="compare all graders on the dev questions").set_defaults(run=results)
     commands.add_parser("pause", help="save a checkpoint and stop the newest run").set_defaults(run=pause)
     commands.add_parser("monitor", help="serve the state of the newest run for Prometheus").set_defaults(run=monitor)
     args = parser.parse_args()

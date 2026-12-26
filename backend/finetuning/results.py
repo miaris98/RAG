@@ -1,0 +1,47 @@
+"""Puts the grades of all graders on the dev questions into one table."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Sequence
+
+from finetuning.grading import compare, interval, macro_f1, scores
+from finetuning.telemetry import read_lines
+
+
+def dev_grades(home: Path, dev_hash: str) -> Dict[str, List[Dict[str, Any]]]:
+    """The newest finished run of each grader that used exactly this dev data."""
+    manifests = [(json.loads(file.read_text(encoding="utf-8")), file.parent) for file in (home / "runs").glob("*/manifest.json")]
+    found: Dict[str, List[Dict[str, Any]]] = {}
+    for manifest, folder in sorted(manifests, key=lambda item: item[0]["started"]):
+        if manifest["status"] != "finished" or manifest.get("inputs", {}).get("dev") != dev_hash:
+            continue
+        rows, name = read_lines(folder / "predictions.jsonl"), manifest["name"]
+        if manifest["kind"] == "grader" and "best_epoch" in manifest["outputs"]:
+            best = manifest["outputs"]["best_epoch"]
+            found["untuned"] = [row for row in rows if row["set"] == "dev" and row["epoch"] == 0]
+            if best:
+                tuned = [row for row in rows if row["set"] == "dev" and row["epoch"] == best]
+                found[f"tuned {name}, seed {manifest['seed']}"] = tuned
+        elif manifest["kind"] == "eval" and name == "rule":
+            for kind in ("current", "fitted"):
+                found[f"{kind} rule"] = [row for row in rows if row["set"] == f"dev {kind}"]
+        elif manifest["kind"] == "eval" and name.startswith("prompted-"):
+            found[name.replace("prompted-", "prompted ", 1)] = [row for row in rows if row["set"] == "dev"]
+    order = ("current", "fitted", "prompted", "untuned", "tuned")
+    return dict(sorted(found.items(), key=lambda item: (order.index(item[0].split()[0]), item[0])))
+
+
+def table(grades: Mapping[str, Sequence[Dict[str, Any]]], *opponents: str) -> List[Dict[str, Any]]:
+    result = []
+    for name, rows in grades.items():
+        row = {"grader": name, **scores(rows), "interval": interval([rows], lambda systems: macro_f1(systems[0]))}
+        for opponent in opponents:
+            if opponent in grades and opponent != name:
+                row[f"minus_{opponent}"] = compare(grades[opponent], rows)
+        times = sorted(item["ms"] for item in rows if "ms" in item)
+        if times:
+            row["median_ms"] = times[len(times) // 2]
+        result.append(row)
+    return result
