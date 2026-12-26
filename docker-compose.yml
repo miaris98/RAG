@@ -163,6 +163,7 @@ services:
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./observability/finetuning_alerts.yml:/etc/prometheus/finetuning_alerts.yml:ro
     depends_on:
       - fastapi-backend
     networks:

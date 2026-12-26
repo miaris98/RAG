@@ -1,0 +1,31 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "refresh": "5s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["rag", "finetuning"],
+  "time": {"from": "now-1h", "to": "now"},
+  "title": "RAG Fine-Tuning",
+  "uid": "rag-finetuning",
+  "version": 1,
+  "panels": [
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}, "gridPos": {"h": 6, "w": 6, "x": 0, "y": 0}, "id": 1, "title": "Progress", "type": "gauge", "targets": [{"expr": "finetune_step / finetune_planned_steps", "legendFormat": "{{run}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "1 means yes. A crashed run gave no sign of life for a minute.", "fieldConfig": {"defaults": {}, "overrides": []}, "gridPos": {"h": 6, "w": 12, "x": 6, "y": 0}, "id": 2, "title": "State", "type": "stat", "targets": [{"expr": "finetune_running", "legendFormat": "running", "refId": "A"}, {"expr": "finetune_failed", "legendFormat": "failed", "refId": "B"}, {"expr": "finetune_crashed", "legendFormat": "crashed", "refId": "C"}, {"expr": "finetune_broken_losses_total", "legendFormat": "broken losses", "refId": "D"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}, "gridPos": {"h": 6, "w": 6, "x": 18, "y": 0}, "id": 3, "title": "Seconds since the Last Step", "type": "stat", "targets": [{"expr": "finetune_seconds_since_last_step", "legendFormat": "{{run}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"min": 0}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 6}, "id": 4, "title": "Training Loss", "type": "timeseries", "targets": [{"expr": "finetune_loss", "legendFormat": "{{run}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "Measured after each epoch. The validation data chooses the epoch.", "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 6}, "id": 5, "title": "Macro-F1 on Validation and Dev", "type": "timeseries", "targets": [{"expr": "finetune_macro_f1", "legendFormat": "{{set}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "If it rises while the training loss falls, the model starts to memorise, and the run stops.", "fieldConfig": {"defaults": {"min": 0}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 6}, "id": 6, "title": "Validation Loss", "type": "timeseries", "targets": [{"expr": "finetune_loss_eval", "legendFormat": "{{set}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "sci"}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 13}, "id": 7, "title": "Learning Rate", "type": "timeseries", "targets": [{"expr": "finetune_step_learning_rate", "legendFormat": "{{run}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"min": 0}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 13}, "id": 8, "title": "Gradient Size", "type": "timeseries", "targets": [{"expr": "finetune_step_grad_norm", "legendFormat": "{{run}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 13}, "id": 9, "title": "Seconds per Step", "type": "timeseries", "targets": [{"expr": "finetune_step_seconds", "legendFormat": "{{run}}", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"min": 0}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 0, "y": 20}, "id": 10, "title": "GPU Temperature and Power", "type": "timeseries", "targets": [{"expr": "finetune_gpu_temperature", "legendFormat": "temperature, C", "refId": "A"}, {"expr": "finetune_gpu_power_watts", "legendFormat": "power, W", "refId": "B"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "Heat shows here first: the GPU stays at its temperature limit and runs slower.", "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 8, "y": 20}, "id": 11, "title": "GPU Speed", "type": "timeseries", "targets": [{"expr": "finetune_gpu_clock_mhz / finetune_gpu_clock_max_mhz", "legendFormat": "share of the highest clock speed", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "mbytes", "min": 0}, "overrides": []}, "gridPos": {"h": 7, "w": 8, "x": 16, "y": 20}, "id": 12, "title": "GPU Memory", "type": "timeseries", "targets": [{"expr": "finetune_gpu_memory_used_mib", "legendFormat": "used by all programs", "refId": "A"}, {"expr": "finetune_step_gpu_memory_peak_mib", "legendFormat": "peak of the training step", "refId": "B"}, {"expr": "finetune_gpu_memory_total_mib", "legendFormat": "total", "refId": "C"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []}, "gridPos": {"h": 6, "w": 12, "x": 0, "y": 27}, "id": 13, "title": "Free Memory (RAM)", "type": "timeseries", "targets": [{"expr": "finetune_ram_free", "legendFormat": "free", "refId": "A"}]},
+    {"datasource": {"type": "prometheus", "uid": "Prometheus"}, "description": "", "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []}, "gridPos": {"h": 6, "w": 12, "x": 12, "y": 27}, "id": 14, "title": "Free Disk Space", "type": "timeseries", "targets": [{"expr": "finetune_disk_free_bytes", "legendFormat": "{{drive}} drive", "refId": "A"}]}
+  ]
+}

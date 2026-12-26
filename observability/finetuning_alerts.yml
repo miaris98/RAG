@@ -1,0 +1,42 @@
+# Alerts for a fine-tuning run. `scripts/finetune.py monitor` reads the logs and serves the values, so it also notices a
+# training process that died. `finetuning_alerts.test.yml` checks the rules with `promtool test rules`.
+groups:
+  - name: finetuning
+    rules:
+      - alert: FinetuneStalled
+        expr: finetune_running == 1 and finetune_seconds_since_last_step{kind=~"grader|reranker"} > 600
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.run }} has not finished a step for 10 minutes"
+          description: "Look at the end of console.log and events.jsonl in the folder of the run."
+      - alert: FinetuneCrashed
+        expr: finetune_crashed == 1
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.run }} stopped without a word"
+          description: "The process ended or the drive was unplugged. Continue with: scripts/finetune.py grader --resume {{ $labels.run }}"
+      - alert: FinetuneFailed
+        expr: finetune_failed == 1
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.run }} ended with an error"
+          description: "events.jsonl in the folder of the run holds the error."
+      - alert: FinetuneBrokenLoss
+        expr: finetune_broken_losses_total > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.run }} has a loss that is not a number"
+          description: "The training stops by itself. A lower learning rate usually helps."
+      - alert: FinetuneGpuSlowedByHeat
+        expr: finetune_running == 1 and finetune_gpu_clock_mhz / finetune_gpu_clock_max_mhz < 0.4 and finetune_gpu_temperature > 80
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The GPU runs at less than 40 % of its speed because it is hot"
+          description: "Turn on the fan cooler, or pause the run with: scripts/finetune.py pause"
+      - alert: FinetuneDiskLow
+        expr: finetune_disk_free_bytes < 10e9
+        labels: {severity: warning}
+        annotations:
+          summary: "Less than 10 GB are free on the {{ $labels.drive }} drive"
+          description: "Delete old checkpoints in the folder of the runs."

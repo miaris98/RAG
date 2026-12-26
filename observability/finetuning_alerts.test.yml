@@ -1,0 +1,54 @@
+# Runs the real rules in the real Prometheus engine, with made-up values:
+#   docker run --rm --entrypoint promtool -v ./observability:/work -w /work prom/prometheus:v2.51.0 test rules finetuning_alerts.test.yml
+rule_files:
+  - finetuning_alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a healthy run gives no alert
+    interval: 1m
+    input_series:
+      - {series: 'finetune_running{run="r", kind="grader"}', values: "1x30"}
+      - {series: 'finetune_crashed{run="r", kind="grader"}', values: "0x30"}
+      - {series: 'finetune_failed{run="r", kind="grader"}', values: "0x30"}
+      - {series: 'finetune_broken_losses_total{run="r", kind="grader"}', values: "0x30"}
+      - {series: 'finetune_seconds_since_last_step{run="r", kind="grader"}', values: "20x30"}
+      - {series: 'finetune_gpu_clock_mhz{run="r", kind="grader"}', values: "1450x30"}
+      - {series: 'finetune_gpu_clock_max_mhz{run="r", kind="grader"}', values: "2100x30"}
+      - {series: 'finetune_gpu_temperature{run="r", kind="grader"}', values: "87x30"}
+      - {series: 'finetune_disk_free_bytes{run="r", kind="grader", drive="data"}', values: "90e9x30"}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: FinetuneStalled, exp_alerts: []}
+      - {eval_time: 20m, alertname: FinetuneCrashed, exp_alerts: []}
+      - {eval_time: 20m, alertname: FinetuneFailed, exp_alerts: []}
+      - {eval_time: 20m, alertname: FinetuneBrokenLoss, exp_alerts: []}
+      - {eval_time: 20m, alertname: FinetuneGpuSlowedByHeat, exp_alerts: []}
+      - {eval_time: 20m, alertname: FinetuneDiskLow, exp_alerts: []}
+
+  - name: everything goes wrong
+    interval: 1m
+    input_series:
+      - {series: 'finetune_running{run="r", kind="grader"}', values: "1x30"}
+      - {series: 'finetune_crashed{run="r", kind="grader"}', values: "0x9 1x20"}
+      - {series: 'finetune_failed{run="r", kind="grader"}', values: "0x9 1x20"}
+      - {series: 'finetune_broken_losses_total{run="r", kind="grader"}', values: "0x9 1x20"}
+      - {series: 'finetune_seconds_since_last_step{run="r", kind="grader"}', values: "0+60x30"}
+      - {series: 'finetune_gpu_clock_mhz{run="r", kind="grader"}', values: "1450x9 210x20"}
+      - {series: 'finetune_gpu_clock_max_mhz{run="r", kind="grader"}', values: "2100x30"}
+      - {series: 'finetune_gpu_temperature{run="r", kind="grader"}', values: "88x30"}
+      - {series: 'finetune_disk_free_bytes{run="r", kind="grader", drive="data"}', values: "9e9x30"}
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 5m
+        exp_samples:
+          - {labels: '{alertname="FinetuneDiskLow"}', value: 1}
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="FinetuneBrokenLoss"}', value: 1}
+          - {labels: '{alertname="FinetuneCrashed"}', value: 1}
+          - {labels: '{alertname="FinetuneDiskLow"}', value: 1}
+          - {labels: '{alertname="FinetuneFailed"}', value: 1}
+          - {labels: '{alertname="FinetuneGpuSlowedByHeat"}', value: 1}
+          - {labels: '{alertname="FinetuneStalled"}', value: 1}
