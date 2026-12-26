@@ -1,0 +1,11 @@
+# Only for training, in a Python 3.12 environment of its own. The app does not need these packages.
+# PyTorch comes from its own index: pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cu132
+transformers==5.27.1
+peft==0.22.0
+trl==1.20.0
+bitsandbytes==0.51.0
+accelerate==1.16.0
+datasets==5.2.0
+huggingface_hub==2.8.0
+nvidia-ml-py==13.620.70
+psutil==7.2.2
