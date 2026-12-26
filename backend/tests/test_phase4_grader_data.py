@@ -162,11 +162,15 @@ def test_the_leak_check_finds_questions_paraphrases_and_passages():
 
 
 def examples_of(count):
+    """Even questions have one part and two labels, odd ones have two parts and three labels."""
     return [
-        {"id": f"{q}-{label}", "question_id": f"q{q}", "label": label, "question": f"Q{q}?", "passages": ["p"]}
+        {
+            "id": f"{q}-{label}", "question_id": f"q{q}", "label": label, "question": f"Q{q}?", "passages": ["p"],
+            "quotes": {"1": [A], "2": [B]} if q % 2 else {"1": [A]},
+        }
         for q in range(count)
         for label in (LABELS if q % 2 else ("sufficient", "insufficient"))
-    ]
+    ]  # fmt: skip
 
 
 def test_neighbouring_passages_are_on_the_same_side_and_pairs_never_mix_sides():
@@ -183,11 +187,75 @@ def test_neighbouring_passages_are_on_the_same_side_and_pairs_never_mix_sides():
     assert all(x["side"] == y["side"] and x["doc"] != y["doc"] for x, y in pairs)
 
 
-def test_the_labels_are_balanced_and_the_choice_can_be_repeated():
-    chosen = balance(examples_of(300), per_label=50, seed=0)
-    assert [sum(e["label"] == label for e in chosen) for label in LABELS] == [50, 50, 50]
-    assert [e["id"] for e in chosen] == [e["id"] for e in balance(examples_of(300), per_label=50, seed=0)]
-    assert [e["id"] for e in chosen] != [e["id"] for e in balance(examples_of(300), per_label=50, seed=1)]
+def test_the_form_of_a_question_does_not_give_the_label_away():
+    """In the first trial, 58 % of the two-part questions were `partial`. The model then called all of them partial."""
+    chosen = balance(examples_of(300), double=40, single=30, seed=0)
+    by_question = {}
+    for example in chosen:
+        by_question.setdefault((example["question_id"], len(example["quotes"])), []).append(example["label"])
+    assert sum(parts == 2 for _, parts in by_question) == 40 and sum(parts == 1 for _, parts in by_question) == 30
+    for (_, parts), labels in by_question.items():
+        assert sorted(labels) == sorted(LABELS if parts == 2 else ("sufficient", "insufficient"))
+
+
+def test_a_question_without_all_its_labels_is_left_out():
+    examples = [e for e in examples_of(10) if e["id"] not in ("1-sufficient", "2-insufficient")]
+    assert not {"q1", "q2"} & {e["question_id"] for e in balance(examples, double=10, single=10)}
+
+
+def test_the_choice_of_questions_can_be_repeated():
+    ids = [[e["id"] for e in balance(examples_of(300), double=40, single=30, seed=seed)] for seed in (0, 0, 1)]
+    assert ids[0] == ids[1] != ids[2]
+
+
+# --- everyday language ---
+
+
+def test_a_rewritten_question_must_use_other_words_than_the_document():
+    """In the first trial, the questions repeated the words of the document, and the model learned to compare words."""
+    quotes = ["Recovering from them often takes weeks or months due to their breadth and complexity."]
+    original = "How long does recovering often take due to breadth and complexity?"
+    assert data.shared_words(original, quotes) > 0.5
+    assert data.check_rewritten("After an attack, when can we work normally again?", original, quotes) is None
+    assert "words" in data.check_rewritten("Do these often take weeks or months owing to breadth?", original, quotes)
+
+
+def test_rewriting_continues_where_it_stopped_and_some_questions_keep_the_words_of_the_document(tmp_path):
+    rows = [written(n, {"1": [A]}, []) | {"question": f"What are the five functions called in case {n}?", "docs": ["d"]} for n in range(40)]
+    asked = []
+
+    def ask(prompt, attempt):
+        asked.append(prompt)
+        number = int(prompt.rsplit("in case ", 1)[1].split("?")[0])
+        if number % 2 and attempt < 2:
+            return "Identify?"
+        return "I\u2019m new here. Which main jobs does the whole thing consist of?" if number % 4 else "Identify?"
+
+    file = tmp_path / "rewritten.jsonl"
+    half = data.rewrite_questions(rows[:20], file, ask, lambda *a, **k: None)
+    done = data.rewrite_questions(rows, file, ask, lambda *a, **k: None)
+    assert len(half) == 20 and len(done) == 40 and len({prompt for prompt in asked}) == 40
+    assert max(asked.count(prompt) for prompt in asked) == data.ATTEMPTS
+    assert sum(row["rejected"] is None for row in done) == 30
+    assert "I'm new" in done[1]["question"]
+    final = data.final_questions(rows, done)
+    changed = [row for row in final if row["id"].endswith("-everyday")]
+    assert len(final) == 40 and 10 <= len(changed) < sum(row["rejected"] is None for row in done)
+    assert all(row["quotes"] == {"1": [A]} and row["source_id"] in {r["id"] for r in rows} for row in final)
+    assert final == data.final_questions(rows, done)
+
+
+def test_a_rewritten_question_must_stay_the_same_question():
+    original = "What does NIST SP 800-63B-4 say about the length of passwords?"
+    quotes = ["Verifiers SHALL require single-factor passwords to be a minimum of 15 characters in length."]
+    assert data.check_rewritten("How long must my login secret be by SP 800-63B-4?", original, quotes) is None
+    assert "publication" in data.check_rewritten("How long must my login secret be by SP 800-63B-3?", original, quotes)
+    assert "publication" in data.check_rewritten("How long must my login secret be at least?", original, quotes)
+    assert data.check_rewritten(original.replace("What does", "So what does"), original, []) == "is almost unchanged"
+    long = "How does the NIST Cybersecurity Framework (CSF) 2.0 describe governance duties?"
+    assert data.check_rewritten("Who is in charge of what, going by the NIST CSF 2.0?", long, quotes) is None
+    assert "number" in data.check_rewritten("Is it true that 15 is the smallest size allowed by SP 800-63B-4?", original, quotes)
+    assert "clear" in data.check_rewritten("Tell me the size.", original, quotes)
 
 
 def test_the_fingerprint_changes_with_the_data():

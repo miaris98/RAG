@@ -25,13 +25,14 @@ The app and the training need different versions of the same libraries, so each 
 
 | Environment | Packages | Commands |
 | :-- | :-- | :-- |
-| App | `backend/requirements.txt` | `sources`, `questions`, `search`, `examples`, `rule`, `prompted`, `results`, `reranker-dev`, `monitor`, `pause` |
+| App | `backend/requirements.txt` | `sources`, `questions`, `rewrite`, `search`, `examples`, `rule`, `prompted`, `results`, `reranker-dev`, `monitor`, `pause` |
 | Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `reranker` |
 
 ## Steps
 
 ```
 python scripts/finetune.py questions               # Ollama must run with the model qwen3:4b
+python scripts/finetune.py rewrite --limit 600     # everyday words; needs the model granite4.1:3b
 python scripts/finetune.py search                  # finds passages; may run while the questions are written
 python scripts/finetune.py examples                # labels the passages, checks for leaks
 python scripts/finetune.py check                   # trains two steps on the longest examples
@@ -54,6 +55,15 @@ The search of the app then finds passages for the question, and the label follow
 - None: `insufficient`.
 
 Two-part questions are the only source of `partial`. If the search missed the passage that a part was written about, the passage is inserted at a random place, and the example is marked with `inserted`. Without this, half of these questions could not be used. The `dev` questions have no inserted passages.
+
+## Two shortcuts that the first trial took
+
+The first trial (2026-12-26) scored well on `partial`, but for the wrong reason. Both causes were in the training data:
+
+1. **Counting parts.** 58% of the two-part training questions were `partial`, and none of the others. The model called all 15 two-part `dev` questions `partial`, whatever the passages said. Now each question is chosen with all its labels: three for a two-part question, two for the others. The question alone no longer says anything about the label.
+2. **Comparing words.** The training questions repeated the words of the documents. The `dev` questions are written the way people talk, and the model missed 22 of 27 one-part questions whose answer was there. Now a second local model says most questions in everyday words. A rewritten question is thrown away if it is almost unchanged, uses the words of the proof, names another publication, or holds a new number. One question in five keeps the words of the document.
+
+## Labels made by a program
 
 **These labels are made by a program from questions that a model wrote. They are not human-labelled.** The tuned models are judged on the `dev` questions, which have verified quotes and are never used for training.
 

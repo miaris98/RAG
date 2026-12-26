@@ -1,6 +1,7 @@
 """Fine-tuning of the evidence grader and the reranker. Models, data and logs go into the folder FINETUNE_HOME.
 
   python scripts/finetune.py questions     # a local model writes training questions (Ollama must run)
+  python scripts/finetune.py rewrite       # says the questions in everyday words (Ollama must run)
   python scripts/finetune.py search        # finds passages for the questions; may run while questions are written
   python scripts/finetune.py examples      # labels the passages and checks for leaks
   python scripts/finetune.py check         # needs the GPU: does the longest example fit, are the tokens right?
@@ -30,7 +31,7 @@ from finetuning.telemetry import Run, home_dir, metrics_text, newest_run  # noqa
 
 MONITOR_PORT = 9109
 SINGLES, PAIRS = 600, 450  # questions with one part and with two; only the second kind can be partly answered
-PER_LABEL = {"train": 300, "validation": 50}
+CHOSEN = {"train": {"double": 170, "single": 115}, "validation": {"double": 30, "single": 30}}  # whole questions, see balance()
 
 
 def log(message: str) -> None:
@@ -113,18 +114,52 @@ def search(args) -> int:
     """Searches for every question that has no saved result yet. May run while questions are still written."""
     home = home_dir()
     version, _ = search_models()
-    while missing := unsearched(home):
+    while missing := unsearched(home, usable_questions(home)):
         save_search(home, missing[:100], version)
     return 0
 
 
-def unsearched(home):
+def usable_questions(home, everyday: bool = True):
+    """The accepted questions about the current choice of passages, in everyday words where that worked."""
+    from finetuning import data
+
+    folder = home / "data"
+    planned = {data.row_key(work) for work in data.read_jsonl(folder / "sources.jsonl")}
+    kept = [row for row in data.read_jsonl(folder / "questions.jsonl") if not row["rejected"] and row["id"] in planned]
+    return data.final_questions(kept, data.read_jsonl(folder / "rewritten.jsonl") if everyday else [])
+
+
+def rewrite(args) -> int:
+    from finetuning import data
+
+    home = home_dir()
+    rows = usable_questions(home, everyday=False)
+    rows = sorted(rows, key=lambda row: -len(row["quotes"]))[: args.limit]  # all two-part questions first, they are rarer
+    url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    inputs = {"questions": data.dataset_hash(rows)}
+    with Run("data", "rewrite", seed=0, config={"writer": data.REWRITER_MODEL, "prompt": data.REWRITE}, inputs=inputs, home=home) as run:
+        run.plan(len(rows))
+        begin = time.perf_counter()
+
+        def step(number, **values):
+            nonlocal begin
+            run.step(number, seconds=round(time.perf_counter() - begin, 2), **values)
+            begin = time.perf_counter()
+
+        done = data.rewrite_questions(rows, home / "data" / "rewritten.jsonl", lambda p, a: data.ask_rewriter(p, a, url), step)
+        run.result = {"questions": len(done), "outcome": dict(Counter(row["rejected"] or "kept" for row in done))}
+        log(str(run.result))
+    return 0
+
+
+def unsearched(home, rows):
     from app.evaluation.experiment import pipeline_hash
     from finetuning import data
 
     code = pipeline_hash()  # results of an older pipeline are not reused
-    done = {row["id"] for row in data.read_jsonl(home / "data" / "retrieved.jsonl") if row["pipeline_hash"] == code}
-    return [row for row in data.read_jsonl(home / "data" / "questions.jsonl") if not row["rejected"] and row["id"] not in done]
+    saved = data.read_jsonl(home / "data" / "retrieved.jsonl")
+    done = {(row["id"], row["question"]) for row in saved if row["pipeline_hash"] == code}
+    return [row for row in rows if (row["id"], row["question"]) not in done]
 
 
 def save_search(home, rows, version) -> None:
@@ -182,27 +217,26 @@ def examples(args) -> int:
 
     home = home_dir()
     folder = home / "data"
-    written = data.read_jsonl(folder / "questions.jsonl")
+    kept = usable_questions(home)
     texts = {data.row_key(work): [passage["text"] for passage in work] for work in data.read_jsonl(folder / "sources.jsonl")}
-    kept = [row for row in written if not row["rejected"] and row["id"] in texts]  # not the rows of an older choice of passages
     version, embeddings = search_models()
     evaluation, quotes = held_out()
-    inputs = {"questions": data.dataset_hash(written)}
-    with Run("data", "examples", seed=0, config={"per_label": PER_LABEL, "too_similar": data.TOO_SIMILAR}, inputs=inputs, home=home) as run:
+    inputs = {"questions": data.dataset_hash(kept)}
+    with Run("data", "examples", seed=0, config={"chosen": CHOSEN, "too_similar": data.TOO_SIMILAR}, inputs=inputs, home=home) as run:
         leaks = data.find_leaks([{**row, "passages": []} for row in kept], evaluation, [], embeddings.embed_documents)
         leaking = {problem.split(":")[0] for problem in leaks}
         run.event("too_close_to_evaluation", problems=leaks)
-        if missing := unsearched(home):
+        if missing := unsearched(home, kept):
             save_search(home, missing, version)
         saved = {row["id"]: row for row in data.read_jsonl(folder / "retrieved.jsonl")}
         found = [
-            {**saved[row["id"]], "sources": dict(zip(sorted(row["quotes"]), texts[row["id"]]))}
+            {**saved[row["id"]], "sources": dict(zip(sorted(row["quotes"]), texts[row["source_id"]]))}
             for row in kept
             if row["id"] not in leaking
         ]
         built = data.build_examples(found, quotes)
         run.event("examples_built", labels=dict(Counter(f"{e['side']} {e['label']}" for e in built)))
-        sets = {side: data.balance([e for e in built if e["side"] == side], count) for side, count in PER_LABEL.items()}
+        sets = {side: data.balance([e for e in built if e["side"] == side], **counts) for side, counts in CHOSEN.items()}
         problems = data.find_leaks(sets["train"] + sets["validation"], evaluation, quotes, embeddings.embed_documents)
         if problems:
             run.event("leaks", problems=problems)
@@ -219,9 +253,11 @@ def examples(args) -> int:
             run.outputs[name] = {
                 "hash": data.dataset_hash(rows),
                 "labels": dict(Counter(row["label"] for row in rows)),
+                "by_parts": dict(Counter(f"{len(row['quotes'])} {row['label']}" for row in rows)),
                 "with_inserted_source": dict(Counter(row["label"] for row in rows if row.get("inserted"))),
             }
-        run.result = {"questions": len(kept), "too_close_to_evaluation": len(leaking), "built": len(built), "leaks": 0}
+        everyday = sum(row["id"] != row["source_id"] for row in kept)
+        run.result = {"questions": len(kept), "in_everyday_words": everyday, "too_close_to_evaluation": len(leaking), "built": len(built), "leaks": 0}
         log(f"{run.result} {run.outputs}")
     return 0
 
@@ -395,6 +431,9 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("sources", help="choose the passages to write about (questions does this first)").set_defaults(run=sources)
     commands.add_parser("questions", help="a local model writes training questions").set_defaults(run=questions)
+    everyday = commands.add_parser("rewrite", help="say the questions in everyday words")
+    everyday.add_argument("--limit", type=int, help="only so many questions; those with two parts come first")
+    everyday.set_defaults(run=rewrite)
     commands.add_parser("search", help="find passages for all questions written so far").set_defaults(run=search)
     commands.add_parser("examples", help="label the passages and check for leaks").set_defaults(run=examples)
     commands.add_parser("check", help="train a few steps on the longest examples").set_defaults(run=check)

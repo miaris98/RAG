@@ -43,6 +43,33 @@ Passage B:
 {second}"""
 
 
+REWRITER_MODEL = "granite4.1:3b"  # in a trial, qwen3:4b copied the questions or talked about the task
+REWRITE = """Security documents use formal language. Employees do not. Turn the formal question into what an employee would \
+really say to a colleague.
+
+Formal: What is the requirement for the disposal of printed visitor records according to NIST SP 800-171 Rev. 3?
+Employee: We still have old paper lists of everyone who came to the front desk. Can I just throw them in the bin, or does \
+SP 800-171 Rev. 3 want something else?
+
+Formal: What are the criteria for accepting a compensating control, and who is responsible for its approval?
+Employee: We can't do one of the things on the checklist. When is it fine to do something else in its place, and who has to \
+sign that off?
+
+Formal: What factors influence the frequency of backup restoration tests?
+Employee: How do we decide how often to check that our saved copies really work?
+
+Formal: What is the definition of 'residual risk' according to the glossary?
+Employee: I keep reading "residual risk" in our reports. What does that actually mean?
+
+Rules: ask for exactly the same information, keep both parts of a two-part question, keep the names and versions of \
+publications, and never answer the question. Say it in other words than the formal question.
+
+Formal: {question}
+Employee:"""
+ATTEMPTS = 3
+PLAIN = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u202f": " "})
+
+
 def _hash(*parts: str) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -133,6 +160,41 @@ def check_written(questions: Sequence[str], quotes: Sequence[Tuple[str, str]]) -
     return None
 
 
+def _long_words(text: str) -> set:
+    return {word for word in re.findall(r"[a-z]+", text.lower()) if len(word) > 3}
+
+
+def shared_words(question: str, quotes: Sequence[str]) -> float:
+    """The share of the question's longer words that also stand in the proof."""
+    words = _long_words(question)
+    return len(words & _long_words(" ".join(quotes))) / len(words) if words else 0.0
+
+
+PUBLICATION = r"\b(?:SP|CSWP|CSF|FIPS|IR)\s*[\d.]+[\w.-]*(?:\s*(?:Rev\.?|Revision)\s*\d+)?"
+
+
+def check_rewritten(question: str, original: str, quotes: Sequence[str]) -> Optional[str]:
+    """Why a question in everyday language cannot replace the original one, or None."""
+    problem = check_written([question], [])
+    if problem:
+        return problem
+    numbers = lambda text: set(re.findall(r"\d+", text))  # noqa: E731
+
+    def named(text: str) -> set:
+        text = re.sub(r"cybersecurity framework|\(|\)", " ", re.sub(r"cybersecurity framework (?=v?\d)", "CSF ", text, flags=re.I), flags=re.I)
+        return {re.sub(r"\W+", "", name.lower().replace("revision", "rev")) for name in re.findall(PUBLICATION, text, re.I)}
+
+    if named(question) != named(original):
+        return "names another publication, or none"
+    if numbers(question) - numbers(original):
+        return "holds a new number, which may be the answer"
+    if shared_words(question, [original]) > 0.7:
+        return "is almost unchanged"
+    if shared_words(question, quotes) > max(0.25, shared_words(original, quotes) * 0.75):
+        return "still uses the words of the document"
+    return None
+
+
 def repair_numbers(question: str, passages: Sequence[str]) -> Optional[str]:
     """Corrects a garbled publication number, such as SP 80.171. None if the passages do not name the publication."""
     text = " ".join(passages)
@@ -205,6 +267,39 @@ def write_questions(
     return rows
 
 
+def rewrite_questions(
+    rows: Sequence[Mapping[str, Any]], file: Path, ask: Callable[[str, int], str], step: Callable[..., Any]
+) -> List[Dict[str, Any]]:
+    """Has each question said in everyday language, with a few attempts. Quotes and sides stay as they are."""
+    result = read_jsonl(file)
+    done = {row["id"] for row in result}
+    for row in rows:
+        if row["id"] in done:
+            continue
+        quotes = [quote for part in row["quotes"].values() for quote in part]
+        for attempt in range(ATTEMPTS):
+            reply = re.sub(r"\s+", " ", ask(REWRITE.format(question=row["question"]), attempt).translate(PLAIN)).strip()
+            problem = check_rewritten(reply, row["question"], quotes)
+            if problem is None:
+                break
+        result.append({"id": row["id"], "question": reply, "original": row["question"], "rejected": problem})
+        with open(file, "a", encoding="utf-8") as out:
+            out.write(json.dumps(result[-1], ensure_ascii=False) + "\n")
+        step(len(result), kept=problem is None, problem=problem, attempts=attempt + 1)
+    return result
+
+
+def final_questions(rows: Sequence[Mapping[str, Any]], rewritten: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """Everyday wording where it worked. One question in five keeps the words of the document, because users do that too."""
+    everyday = {row["id"]: row["question"] for row in rewritten if row["rejected"] is None}
+    result = []
+    for row in rows:
+        change = row["id"] in everyday and int(_hash(row["id"]), 16) % 5 != 0
+        new = {"id": f"{row['id']}-everyday", "question": everyday[row["id"]]} if change else {}
+        result.append({**row, **new, "source_id": row["id"]})
+    return result
+
+
 def _says_the_same(passage: str, quote: str) -> bool:
     """A rough check for the same fact in other words. Such a passage could make an 'insufficient' label wrong."""
     words = {word for word in re.findall(r"[a-z0-9]+", quote.lower()) if len(word) > 3 or word.isdigit()}
@@ -262,12 +357,22 @@ def build_examples(questions: Sequence[Mapping[str, Any]], forbidden: Sequence[s
     return examples
 
 
-def balance(examples: Sequence[Dict[str, Any]], per_label: int, seed: int = 0) -> List[Dict[str, Any]]:
-    """The same number of examples for each label, in random order."""
-    rng = random.Random(seed)
-    by_label = {label: [e for e in examples if e["label"] == label] for label in LABELS}
-    count = min(per_label, *(len(items) for items in by_label.values()))
-    chosen = [example for items in by_label.values() for example in rng.sample(items, count)]
+def balance(examples: Sequence[Dict[str, Any]], double: int, single: int, seed: int = 0) -> List[Dict[str, Any]]:
+    """Whole questions with all their labels: three for a question with two parts, two for the others.
+
+    If the labels were drawn one by one, most two-part questions would be `partial`, and a model could grade by
+    counting the parts, without reading the passages. That happened in the first trial.
+    """
+    by_question: Dict[str, List[Dict[str, Any]]] = {}
+    for example in examples:
+        by_question.setdefault(example["question_id"], []).append(example)
+    rng, chosen = random.Random(seed), []
+    for wanted, count in (({*LABELS}, double), ({"sufficient", "insufficient"}, single)):
+        complete = [
+            items for items in by_question.values()
+            if {item["label"] for item in items} == wanted and (len(items[0]["quotes"]) > 1) == ("partial" in wanted)
+        ]  # fmt: skip
+        chosen += [item for items in rng.sample(complete, min(count, len(complete))) for item in items]
     rng.shuffle(chosen)
     return chosen
 
@@ -321,3 +426,20 @@ def ask_writer(prompt: str, fields: Sequence[str], base_url: str) -> Dict[str, s
     except ValueError:  # cut off at the length limit
         reply = {}
     return {field: str(reply.get(field, "")) for field in fields}
+
+
+def ask_rewriter(prompt: str, attempt: int, base_url: str) -> str:
+    import requests
+
+    response = requests.post(
+        f"{base_url.rstrip('/')}/api/chat",
+        json={
+            "model": REWRITER_MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+            "options": {"temperature": 0.7, "seed": attempt, "num_ctx": 2048, "num_predict": 160},
+        },
+        timeout=180,
+    )
+    response.raise_for_status()
+    return response.json()["message"]["content"]
