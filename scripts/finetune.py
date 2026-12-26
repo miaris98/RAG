@@ -318,7 +318,7 @@ def rule(args) -> int:
 
     home = home_dir()
     sets, hashes = load_sets()
-    with Run("eval", "rule", seed=0, inputs=hashes, home=home) as run:
+    with Run("eval", "rule", seed=0, config={"rule": "two limits for the best score"}, inputs=hashes, home=home) as run:
         limits = grading.fit_rule([row for row in sets["train"] if not row["inserted"]])  # the others have no score
         for name, grade in (
             ("current", lambda row: row["rule"]),

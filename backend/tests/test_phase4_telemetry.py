@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import re
 from pathlib import Path
 
@@ -129,3 +130,20 @@ def test_the_folder_comes_from_one_setting(monkeypatch, tmp_path):
     for path in [*(REPO_ROOT / "backend" / "finetuning").glob("*.py"), REPO_ROOT / "scripts" / "finetune.py"]:
         if path.exists():
             assert not re.search(r"[\"'][A-Za-z]:[\\/]", path.read_text(encoding="utf-8")), f"{path.name} holds a drive path"
+
+
+def test_a_short_run_does_not_hide_a_training_that_is_still_running(tmp_path):
+    """Otherwise the dashboard and the alerts would lose the training as soon as something else starts."""
+    from finetuning.telemetry import newest_run
+
+    for name, started, status in (("old", "1", "finished"), ("training", "2", "running"), ("short", "3", "finished")):
+        folder = tmp_path / "runs" / name
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps({"started": started, "status": status}), encoding="utf-8")
+        (folder / "system.jsonl").write_text("{}\n", encoding="utf-8")
+    assert newest_run(tmp_path).name == "training"
+    os.utime(tmp_path / "runs" / "training" / "system.jsonl", (0, 0))
+    assert newest_run(tmp_path).name == "short", "it was killed long ago"
+    os.utime(tmp_path / "runs" / "training" / "system.jsonl")
+    (tmp_path / "runs" / "training" / "manifest.json").write_text('{"started": "2", "status": "finished"}', encoding="utf-8")
+    assert newest_run(tmp_path).name == "short"

@@ -18,10 +18,11 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_SECONDS = 5
@@ -263,10 +264,15 @@ class Run:
 
 
 def newest_run(home: Path) -> Optional[Path]:
+    """The newest run that is still running, or else the newest one. A run that was killed counts for one more hour."""
+
+    def order(path: Path) -> Tuple[bool, str]:
+        manifest, log = json.loads(path.read_text(encoding="utf-8")), path.parent / "system.jsonl"
+        active = manifest["status"] == "running" and log.exists() and time.time() - log.stat().st_mtime < 3600
+        return active, manifest["started"]
+
     manifests = list((home / "runs").glob("*/manifest.json"))
-    if not manifests:
-        return None
-    return max(manifests, key=lambda path: json.loads(path.read_text(encoding="utf-8"))["started"]).parent
+    return max(manifests, key=order).parent if manifests else None
 
 
 STEP_GAUGES = (
