@@ -1,0 +1,334 @@
+"""Fine-tuning of the evidence grader and the reranker. Models, data and logs go into the folder FINETUNE_HOME.
+
+  python scripts/finetune.py questions     # a local model writes training questions (Ollama must run)
+  python scripts/finetune.py examples      # retrieves passages, labels them, checks for leaks
+  python scripts/finetune.py check         # needs the GPU: does the longest example fit, are the tokens right?
+  python scripts/finetune.py grader trial --seed 0
+  python scripts/finetune.py pause         # saves a checkpoint and stops; continue with: grader --resume RUN
+  python scripts/finetune.py monitor       # serves the state of the newest run for Prometheus
+
+docs/FINE_TUNING.md explains the steps and the two Python environments.
+"""
+
+import argparse
+import os
+import random
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+from finetuning.telemetry import Run, home_dir, metrics_text, newest_run  # noqa: E402
+
+MONITOR_PORT = 9109
+SINGLES, PAIRS = 600, 450  # questions with one part and with two; only the second kind can be partly answered
+PER_LABEL = {"train": 300, "validation": 50}
+
+
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def step_command(*command: str) -> int:
+    return subprocess.run([sys.executable, __file__, *command]).returncode
+
+
+def held_out():
+    """All evaluation questions and the quotes that prove their answers. Training must not see either."""
+    from app.evaluation.dataset import EVALS_DIR, read_question_file
+
+    questions = [q for split in ("dev", "test", "tools") for q in read_question_file(EVALS_DIR / "questions" / f"{split}.jsonl")]
+    return [{"id": q.id, "question": q.question} for q in questions], [e.quote for q in questions for e in q.evidence]
+
+
+def search_models():
+    """The real embedding and reranking models of the pipeline, with its settings."""
+    from app.evaluation.dataset import EVALS_DIR
+    from app.evaluation.experiment import apply_environment, load_version, use_real_models
+
+    version = load_version("baseline")
+    apply_environment(version)
+    use_real_models(EVALS_DIR / ".cache")
+    from app.retrieval.embeddings import ModelRegistry
+
+    return version, ModelRegistry._embeddings
+
+
+def sources(args) -> int:
+    """Chooses the passages to write about. A process of its own, so that the search models free their memory."""
+    from app.evaluation.dataset import chunk_documents, load_corpus
+    from app.evaluation.experiment import parent_passages
+    from finetuning import data
+
+    _, embeddings = search_models()
+    documents = [doc for doc in load_corpus() if not doc.simulated]
+    _, quotes = held_out()
+    free = data.make_sources(parent_passages(chunk_documents(documents)), quotes)
+    pairs = data.choose_pairs(free, embeddings.embed_documents([s["text"] for s in free]), PAIRS)
+    singles = random.Random(0).sample(free, SINGLES)
+    data.write_jsonl(home_dir() / "data" / "sources.jsonl", [*([s] for s in singles), *pairs])
+    log(f"{len(free)} free passages: {len(singles)} for simple questions and {len(pairs)} pairs")
+    return 0
+
+
+def questions(args) -> int:
+    from finetuning import data
+
+    home = home_dir()
+    if step_command("sources"):
+        return 1
+    work = data.read_jsonl(home / "data" / "sources.jsonl")
+    singles, pairs = [w[0] for w in work if len(w) == 1], [tuple(w) for w in work if len(w) == 2]
+    config = {"writer": data.WRITER_MODEL, "sources": len(singles), "pairs": len(pairs)}
+    url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    with Run("data", "questions", seed=0, config=config, home=home) as run:
+        run.plan(len(work))
+        begin = time.perf_counter()
+
+        def step(number, **values):
+            nonlocal begin
+            run.step(number, seconds=round(time.perf_counter() - begin, 2), **values)
+            begin = time.perf_counter()
+            if number % 50 == 0:
+                log(f"{number}/{len(work)} questions")
+
+        rows = data.write_questions(
+            singles, pairs, home / "data" / "questions.jsonl", lambda p, f: data.ask_writer(p, f, url), step
+        )
+        reasons = Counter(row["rejected"] or "kept" for row in rows)
+        run.result = {"questions": len(rows), "outcome": dict(reasons), "hash": data.dataset_hash(rows)}
+        log(str(run.result))
+    return 0
+
+
+def retrieve(rows, version):
+    """The passages that the real pipeline finds for each question, best first."""
+    from app.evaluation.dataset import Evidence, Question, load_corpus
+    from app.evaluation.experiment import run_version
+    from finetuning import data
+
+    asked = []
+    for number, row in enumerate(rows):
+        evidence = [
+            Evidence(doc=doc, quote=quotes[0], part=int(part)) for doc, (part, quotes) in zip(row["docs"], row["quotes"].items())
+        ]
+        asked.append(
+            Question(
+                id=f"t{chr(97 + number // 1000)}-{number % 1000:03d}",
+                type="multi_document" if len(evidence) > 1 else "single_fact",
+                group="training",
+                question=row["question"],
+                expected="answer",
+                reference_answer="See the evidence.",
+                evidence=evidence,
+                drafted_by=data.WRITER_MODEL,
+            )
+        )
+    result = run_version({**version, "query": {"top_k": data.RETRIEVED}}, asked, load_corpus(), answers=False, log=log)
+    from app.evaluation.dataset import contains_quote
+    from app.retrieval.hybrid import retrieval_engine
+
+    pieces = {key: chunk.content for key, chunk in retrieval_engine._chunks_by_id.items()}
+    for row, record in zip(rows, result["records"]):
+        texts = [result["passages"][item["chunk"]]["text"] for item in record["retrieved"]]
+        proof = [quote for part in row["quotes"].values() for quote in part]
+        yield {
+            **row,
+            "passages": list(dict.fromkeys(texts)),
+            "chunks": [pieces[item["chunk"]] for item in record["retrieved"]],  # the reranker reads the small pieces
+            "source_chunks": [text for text in pieces.values() if any(contains_quote(text, quote) for quote in proof)],
+        }
+
+
+def examples(args) -> int:
+    from finetuning import data
+    from finetuning.grader import dev_examples
+    from finetuning.reranker import rerank_rows
+
+    home = home_dir()
+    folder = home / "data"
+    written = data.read_jsonl(folder / "questions.jsonl")
+    kept = [row for row in written if not row["rejected"]]
+    version, embeddings = search_models()
+    evaluation, quotes = held_out()
+    inputs = {"questions": data.dataset_hash(written)}
+    with Run("data", "examples", seed=0, config={"per_label": PER_LABEL, "too_similar": data.TOO_SIMILAR}, inputs=inputs, home=home) as run:
+        leaks = data.find_leaks([{**row, "passages": []} for row in kept], evaluation, [], embeddings.embed_documents)
+        leaking = {problem.split(":")[0] for problem in leaks}
+        run.event("too_close_to_evaluation", problems=leaks)
+        found = list(retrieve([row for row in kept if row["id"] not in leaking], version))
+        built = data.build_examples(found, quotes)
+        run.event("examples_built", labels=dict(Counter(f"{e['side']} {e['label']}" for e in built)))
+        sets = {side: data.balance([e for e in built if e["side"] == side], count) for side, count in PER_LABEL.items()}
+        problems = data.find_leaks(sets["train"] + sets["validation"], evaluation, quotes, embeddings.embed_documents)
+        if problems:
+            run.event("leaks", problems=problems)
+            raise SystemExit(f"{len(problems)} leaks, for example {problems[0]}")
+        sets["dev"] = dev_examples()
+        ranking = rerank_rows(found, quotes)
+        data.write_jsonl(folder / "rerank.jsonl", ranking)
+        run.outputs["rerank"] = {
+            "hash": data.dataset_hash(ranking),
+            "questions": dict(Counter(f"{row['side']} {'found' if row['found'] else 'missed'}" for row in ranking)),
+        }
+        for name, rows in sets.items():
+            data.write_jsonl(folder / f"{name}.jsonl", rows)
+            run.outputs[name] = {"hash": data.dataset_hash(rows), "labels": dict(Counter(row["label"] for row in rows))}
+        run.result = {"questions": len(kept), "too_close_to_evaluation": len(leaking), "built": len(built), "leaks": 0}
+        log(f"{run.result} {run.outputs}")
+    return 0
+
+
+def load_sets():
+    from finetuning import data
+
+    folder = home_dir() / "data"
+    sets = {name: data.read_jsonl(folder / f"{name}.jsonl") for name in ("train", "validation", "dev")}
+    if not all(sets.values()):
+        raise SystemExit("There are no examples yet. Run the commands questions and examples first.")
+    return sets, {name: data.dataset_hash(rows) for name, rows in sets.items()}
+
+
+def check(args) -> int:
+    """Trains a few steps on the longest examples. Only the measurements are kept."""
+    from finetuning import grader
+
+    home = home_dir()
+    grader.set_environment(home)
+    sets, hashes = load_sets()
+    longest = sorted(sets["train"], key=lambda e: sum(map(len, e["passages"])), reverse=True)[:16]
+    config = {**grader.CONFIG, "epochs": 1}
+    with Run("check", "grader", seed=0, config=config, inputs=hashes, home=home) as run:
+        run.plan(2)
+        trainer, tokenizer = grader.make_trainer(config, longest, run.folder, 0, [grader.make_callback(run, lambda _: False)])
+        grader.evaluate(run, trainer.model, tokenizer, "longest", longest[:4], 0)
+        trainer.train()
+        lengths = [len(grader.serving_ids(tokenizer, e)) for rows in sets.values() for e in rows]
+        grader.check_lengths(lengths, config["max_length"])
+        run.result = {"examples": len(lengths), "longest": max(lengths), "median": sorted(lengths)[len(lengths) // 2]}
+        log(str(run.result))
+    return 0
+
+
+def grader_command(args) -> int:
+    from finetuning import grader
+
+    home = home_dir()
+    grader.set_environment(home)
+    sets, hashes = load_sets()
+    changes = {name: value for name, value in (("learning_rate", args.learning_rate), ("epochs", args.epochs)) if value}
+    config = {**grader.CONFIG, **changes}
+    with Run("grader", args.name, seed=args.seed, config=config, inputs=hashes, home=home, resume=args.resume) as run:
+        if args.resume:  # exactly the settings and data of the first part
+            if run.manifest["inputs"] != hashes:
+                raise SystemExit("The data changed since this run started.")
+            config, args.seed = run.manifest["config"], run.manifest["seed"]
+        grader.train(run, config, sets, args.seed)
+        log(str(run.result))
+    return 0
+
+
+def reranker_command(args) -> int:
+    from finetuning import data, grader, reranker
+
+    home = home_dir()
+    grader.set_environment(home)
+    rows = data.read_jsonl(home / "data" / "rerank.jsonl")
+    if not rows:
+        raise SystemExit("There are no examples yet. Run the commands questions and examples first.")
+    inputs = {"rerank": data.dataset_hash(rows)}
+    with Run("reranker", args.name, seed=args.seed, config=reranker.CONFIG, inputs=inputs, home=home) as run:
+        reranker.train(run, reranker.CONFIG, rows, args.seed)
+        log(str(run.result))
+    return 0
+
+
+def reranker_dev(args) -> int:
+    """Runs the real pipeline on the dev questions, with a tuned reranker or with the original one."""
+    home = home_dir()
+    name, folder = "original", home / "data"
+    if args.model:
+        name, folder = args.model, home / "runs" / args.model
+        os.environ["RERANKER_MODEL"] = str(folder / "model")
+    version, _ = search_models()
+    from app.evaluation.dataset import load_corpus, load_questions
+    from app.evaluation.experiment import run_version, save_run
+
+    with Run("eval", "reranker", seed=0, config={"reranker": name}, home=home) as run:
+        result = run_version(version, load_questions("dev"), load_corpus(), answers=False, log=log)
+        save_run(result, folder / "dev_retrieval.json")
+        names = sorted({key for record in result["records"] for key in record["scores"]})
+        values = {key: [r["scores"][key] for r in result["records"] if key in r["scores"]] for key in names}
+        run.result = {key: round(sum(numbers) / len(numbers), 4) for key, numbers in values.items()}
+        run.evaluation("dev", run.result, [{"id": r["id"], **r["scores"]} for r in result["records"]])
+        log(f"{name}: {run.result}")
+    return 0
+
+
+def pause(args) -> int:
+    folder = newest_run(home_dir())
+    (folder / "PAUSE").touch()
+    log(f"{folder.name} stops after the current step. Continue with: grader --resume {folder.name}")
+    return 0
+
+
+def monitor(args) -> int:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    home = home_dir()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            folder = newest_run(home)
+            body = (metrics_text(folder) if folder else "").encode("utf-8")
+            self.send_response(200 if self.path == "/metrics" else 404)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body if self.path == "/metrics" else b"")
+
+        def log_message(self, *_):
+            pass
+
+    log(f"Serving the newest run at http://127.0.0.1:{MONITOR_PORT}/metrics")
+    ThreadingHTTPServer(("127.0.0.1", MONITOR_PORT), Handler).serve_forever()
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("sources", help="choose the passages to write about (questions does this first)").set_defaults(run=sources)
+    commands.add_parser("questions", help="a local model writes training questions").set_defaults(run=questions)
+    commands.add_parser("examples", help="retrieve passages, label them and check for leaks").set_defaults(run=examples)
+    commands.add_parser("check", help="train a few steps on the longest examples").set_defaults(run=check)
+    train = commands.add_parser("grader", help="train the evidence grader with QLoRA")
+    train.add_argument("name", nargs="?", default="trial")
+    train.add_argument("--seed", type=int, default=0)
+    train.add_argument("--learning-rate", type=float)
+    train.add_argument("--epochs", type=int)
+    train.add_argument("--resume", metavar="RUN", help="continue a paused or crashed run")
+    train.set_defaults(run=grader_command)
+    ranker = commands.add_parser("reranker", help="train the reranker with LoRA")
+    ranker.add_argument("name", nargs="?", default="lora")
+    ranker.add_argument("--seed", type=int, default=0)
+    ranker.set_defaults(run=reranker_command)
+    ranking = commands.add_parser("reranker-dev", help="run the pipeline on the dev questions with a tuned reranker")
+    ranking.add_argument("--model", metavar="RUN", help="without it, the original reranker is measured")
+    ranking.set_defaults(run=reranker_dev)
+    commands.add_parser("pause", help="save a checkpoint and stop the newest run").set_defaults(run=pause)
+    commands.add_parser("monitor", help="serve the state of the newest run for Prometheus").set_defaults(run=monitor)
+    args = parser.parse_args()
+    # The search code loops over sets, and their order changes from process to process without a fixed seed.
+    if os.environ.get("PYTHONHASHSEED") != "0":
+        return subprocess.run([sys.executable, *sys.argv], env={**os.environ, "PYTHONHASHSEED": "0"}).returncode
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

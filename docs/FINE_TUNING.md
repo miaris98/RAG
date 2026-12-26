@@ -1,0 +1,82 @@
+# Fine-Tuning: How It Works Here
+
+Two small models are trained on one laptop GPU with 4 GB of memory:
+
+| Model | Job in the pipeline | Method |
+| :-- | :-- | :-- |
+| `ibm-granite/granite-4.0-1b` (Apache-2.0, 1.6B parameters) | Evidence grader for `grade_retrieval_crag`: are the found passages `sufficient`, `partial` or `insufficient`? | QLoRA: the model is loaded in 4 bits, and only small added matrices are trained |
+| `cross-encoder/ms-marco-MiniLM-L-6-v2` (Apache-2.0, 22.7M parameters) | Reranker | LoRA with hard negatives: passages that the search ranks high although they do not contain the answer |
+
+**Neither model is used by the app.** A tuned model has to beat the current rule first. The planned experiments are in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md).
+
+## Where everything is stored
+
+Models, data, checkpoints and logs go into one folder outside the repository. The variable `FINETUNE_HOME` names it, and the commands stop if it is not set. Plan about 10 GB.
+
+| Folder | Content |
+| :-- | :-- |
+| `data/` | Passages, written questions, and the training, validation and dev examples |
+| `runs/<run>/` | One folder per run: settings, logs, checkpoints and the trained adapter |
+| `hf/`, `tmp/` | Downloaded models and temporary files |
+
+## Two Python environments
+
+The app and the training need different versions of the same libraries, so each has its own environment. Both use Python 3.12.
+
+| Environment | Packages | Commands |
+| :-- | :-- | :-- |
+| App | `backend/requirements.txt` | `sources`, `questions`, `examples`, `reranker-dev`, `monitor`, `pause` |
+| Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `reranker` |
+
+## Steps
+
+```
+python scripts/finetune.py questions               # Ollama must run with the model qwen3:4b
+python scripts/finetune.py examples                # retrieves passages, labels them, checks for leaks
+python scripts/finetune.py check                   # trains two steps on the longest examples
+python scripts/finetune.py reranker lora --seed 0
+python scripts/finetune.py reranker-dev            # the original reranker in the real pipeline
+python scripts/finetune.py reranker-dev --model RUN
+python scripts/finetune.py grader trial --seed 0
+python scripts/finetune.py pause                   # saves a checkpoint and stops
+python scripts/finetune.py grader --resume RUN     # continues with the same settings and data
+```
+
+## Where the labels come from
+
+A local model reads one or two passages of the corpus. It writes a question and copies the sentences that answer it. The sentences must appear word for word in the passage, or the question is thrown away.
+
+The search of the app then finds passages for the question, and the label follows from the quotes:
+
+- All parts of the question have their quote in the found passages: `sufficient`.
+- Some parts: `partial`.
+- None: `insufficient`.
+
+**These labels are made by a program from questions that a model wrote. They are not human-labelled.** The tuned models are judged on the `dev` questions, which have verified quotes and are never used for training.
+
+## What keeps the evaluation honest
+
+- **No leaks:** passages that prove an evaluation question are never used for writing. Before training, a check looks for evaluation questions, close paraphrases and proof sentences in the training data, and stops if it finds any.
+- **Same input in training and in use:** training stops if the tokens of an example differ from the tokens that the grader sees later.
+- **Nothing is cut off:** training stops if an example is longer than the limit.
+- **Epoch 0 is the untuned model**, measured with the same code. The best epoch is chosen on the validation examples, not on `dev`.
+- **The held-out `test` questions are used once**, for the models that are left at the end.
+
+## Telemetry
+
+The log files are the source of truth. They are complete even if Prometheus or Grafana do not run.
+
+| File in the run folder | Content |
+| :-- | :-- |
+| `manifest.json` | Settings, seed, hashes of the data, package versions, Git commit, GPU, status and result |
+| `steps.jsonl` | One line per update: loss, gradient size, learning rate, time and peak GPU memory |
+| `system.jsonl` | Every 5 seconds: GPU temperature, clock, load, power and memory, free RAM and disk space |
+| `evaluations.jsonl`, `predictions.jsonl` | Scores after each epoch, and every single prediction |
+| `events.jsonl`, `console.log` | Start, checkpoints, errors, and everything that was printed |
+
+`monitor` serves the state of the newest run at port 9109. Prometheus reads it, the dashboard "RAG Fine-Tuning" in Grafana shows it, and six alerts watch it: stalled, crashed, failed, broken loss, GPU slowed down by heat, and little disk space. If Prometheus runs in Docker, it reaches the monitor through `host.docker.internal`.
+
+## Limits of this setup
+
+- Only one example at a time fits into 4 GB, so 8 examples are collected for each update.
+- The GPU slows itself down at about 88 °C. The time per step then says more about cooling than about the model, so the clock speed is logged next to it.
