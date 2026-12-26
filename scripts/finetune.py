@@ -183,7 +183,8 @@ def examples(args) -> int:
     home = home_dir()
     folder = home / "data"
     written = data.read_jsonl(folder / "questions.jsonl")
-    kept = [row for row in written if not row["rejected"]]
+    texts = {data.row_key(work): [passage["text"] for passage in work] for work in data.read_jsonl(folder / "sources.jsonl")}
+    kept = [row for row in written if not row["rejected"] and row["id"] in texts]  # not the rows of an older choice of passages
     version, embeddings = search_models()
     evaluation, quotes = held_out()
     inputs = {"questions": data.dataset_hash(written)}
@@ -193,7 +194,6 @@ def examples(args) -> int:
         run.event("too_close_to_evaluation", problems=leaks)
         if missing := unsearched(home):
             save_search(home, missing, version)
-        texts = {data.row_key(work): [passage["text"] for passage in work] for work in data.read_jsonl(folder / "sources.jsonl")}
         saved = {row["id"]: row for row in data.read_jsonl(folder / "retrieved.jsonl")}
         found = [
             {**saved[row["id"]], "sources": dict(zip(sorted(row["quotes"]), texts[row["id"]]))}
