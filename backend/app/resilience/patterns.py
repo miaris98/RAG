@@ -156,7 +156,7 @@ def evaluate_degradation_level() -> Dict[str, Any]:
 
     llm_open = llm_circuit_breaker.status()["state"] == "OPEN"
     web_open = web_circuit_breaker.status()["state"] == "OPEN"
-    milvus_up = bool(retrieval_engine._milvus_connected)
+    milvus_up = bool(retrieval_engine.stats()["milvus_connected"])
     bh_snap = bulkhead_registry.snapshot()
     saturated = [k for k, v in bh_snap.items() if v["saturation_ratio"] >= 1.0]
 

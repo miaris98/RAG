@@ -8,7 +8,6 @@
 """
 
 import math
-import socket
 import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -17,6 +16,7 @@ from app.config import settings
 from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
+from app.retrieval.milvus_copy import EVERYTHING, MilvusCopy
 from app.retrieval.postprocessor import context_postprocessor
 from app.retrieval.reranker import CrossEncoderReranker, tokenize_content_words
 from app.retrieval.semantic_ids import compute_semantic_id, compute_shard_id
@@ -88,8 +88,7 @@ class HybridRetrievalEngine:
         self._semantic_clusters: Dict[str, Set[str]] = {}
         self._bm25 = None
         self._reranker = CrossEncoderReranker(relevance_threshold=settings.relevance_threshold)
-        self._milvus_connected: bool = False
-        self._milvus_hydrated: bool = False
+        self._stored = MilvusCopy()
         self._last_funnel: Dict[str, Any] = {}
 
     def get_last_funnel(self) -> Dict[str, Any]:
@@ -111,6 +110,7 @@ class HybridRetrievalEngine:
         if not chunks:
             return 0, 0
 
+        self._load_stored_copy()
         with self._lock:
             new_chunks: List[ChunkRecord] = []
             skipped = 0
@@ -141,17 +141,10 @@ class HybridRetrievalEngine:
                 vectors = blended_vectors
 
             for chk, vec in zip(new_chunks, vectors):
-                chk.entities = entity_graph.add_chunk(chk.chunk_id, chk.parent_content)
-                chk.semantic_id = compute_semantic_id(f"{chk.title} {chk.content}", vec, chk.entities)
-                chk.shard_id = compute_shard_id(chk.tenant_id, chk.doc_id)
-                self._chunks_by_id[chk.chunk_id] = chk
-                self._chunk_order.append(chk.chunk_id)
-                self._dense_vectors[chk.chunk_id] = vec
-                self._shard_index.setdefault(chk.shard_id, set()).add(chk.chunk_id)
-                self._semantic_clusters.setdefault(chk.semantic_id, set()).add(chk.chunk_id)
+                self._register(chk, vec)
 
             self._rebuild_bm25()
-            self._push_to_milvus(new_chunks)
+            self._stored.save(new_chunks, self._dense_vectors)
             return len(new_chunks), skipped
 
     def _rebuild_bm25(self) -> None:
@@ -163,132 +156,25 @@ class HybridRetrievalEngine:
         ]
         self._bm25 = PurePythonBM25Okapi(tokenized_corpus)
 
-    @staticmethod
-    def _is_milvus_reachable(timeout_sec: float = 0.25) -> bool:
-        try:
-            with socket.create_connection((settings.milvus_host, int(settings.milvus_port)), timeout=timeout_sec):
-                return True
-        except OSError:
-            return False
+    def _register(self, chk: ChunkRecord, vec: List[float]) -> None:
+        chk.entities = entity_graph.add_chunk(chk.chunk_id, chk.parent_content)
+        chk.semantic_id = compute_semantic_id(f"{chk.title} {chk.content}", vec, chk.entities)
+        chk.shard_id = compute_shard_id(chk.tenant_id, chk.doc_id)
+        self._chunks_by_id[chk.chunk_id] = chk
+        self._chunk_order.append(chk.chunk_id)
+        self._dense_vectors[chk.chunk_id] = vec
+        self._shard_index.setdefault(chk.shard_id, set()).add(chk.chunk_id)
+        self._semantic_clusters.setdefault(chk.semantic_id, set()).add(chk.chunk_id)
 
-    @staticmethod
-    def _create_milvus_collection(client, collection_name: str, dimension: int) -> None:
-        """Explicit schema: chunk ids are strings ("chk_<sha>"), so the primary key must be VARCHAR.
-
-        The quick-setup form of create_collection makes `id` an INT64 field, which rejects every
-        upsert and leaves the collection empty.
-        """
-        from pymilvus import DataType
-
-        schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
-        schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=256)
-        schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=dimension)
-        for name in ("doc_id", "parent_id", "tenant_id"):
-            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=256)
-        for name in ("title", "source", "section", "access_roles"):
-            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=1024)
-        for name in ("content", "parent_content"):
-            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=65535)
-        index_params = client.prepare_index_params()
-        index_params.add_index(field_name="vector", index_type="AUTOINDEX", metric_type="COSINE")
-        client.create_collection(collection_name=collection_name, schema=schema, index_params=index_params)
-
-    def _push_to_milvus(self, new_chunks: List[ChunkRecord]) -> None:
-        if not self._is_milvus_reachable():
-            self._milvus_connected = False
-            return
-        try:
-            from pymilvus import MilvusClient
-
-            client = MilvusClient(uri=f"http://{settings.milvus_host}:{settings.milvus_port}")
-            if not client.has_collection(settings.milvus_collection):
-                self._create_milvus_collection(
-                    client,
-                    settings.milvus_collection,
-                    len(self._dense_vectors[new_chunks[0].chunk_id]),
-                )
-            rows = [
-                {
-                    "id": c.chunk_id,
-                    "vector": self._dense_vectors[c.chunk_id],
-                    "doc_id": c.doc_id,
-                    "parent_id": c.parent_id,
-                    "title": c.title,
-                    "source": c.source,
-                    "section": c.section,
-                    "tenant_id": c.tenant_id,
-                    "access_roles": ",".join(c.access_roles),
-                    "content": c.content,
-                    "parent_content": c.parent_content,
-                }
-                for c in new_chunks
-            ]
-            client.upsert(collection_name=settings.milvus_collection, data=rows)
-            self._milvus_connected = True
-        except Exception as exc:
-            self._milvus_connected = False
-            print(f"[HybridRetrievalEngine] Milvus sync skipped (using in-memory + BM25 + Graph index): {exc}")
-
-    def _hydrate_from_milvus_if_empty(self) -> None:
-        if self._milvus_hydrated or self._chunk_order:
-            return
-        self._milvus_hydrated = True
-        if not self._is_milvus_reachable():
-            return
-        try:
-            from pymilvus import MilvusClient
-
-            client = MilvusClient(uri=f"http://{settings.milvus_host}:{settings.milvus_port}")
-            if not client.has_collection(settings.milvus_collection):
-                return
-            docs = client.query(
-                collection_name=settings.milvus_collection,
-                filter="",
-                limit=100,
-                output_fields=[
-                    "id", "doc_id", "parent_id", "title", "source",
-                    "section", "tenant_id", "access_roles", "content", "parent_content",
-                ],
-            )
-            if not docs:
-                return
-            embedder = ModelRegistry.get_embeddings()
-            hydrated: List[ChunkRecord] = []
-            for idx, meta in enumerate(docs):
-                cid = meta.get("id") or f"chk_milvus_{idx}"
-                raw_roles = meta.get("access_roles", "public")
-                roles = [r.strip() for r in raw_roles.split(",") if r.strip()] if isinstance(raw_roles, str) else list(raw_roles)
-                content = meta.get("content", "")
-                hydrated.append(
-                    ChunkRecord(
-                        chunk_id=cid,
-                        doc_id=meta.get("doc_id", "doc_milvus"),
-                        parent_id=meta.get("parent_id", f"par_milvus_{idx}"),
-                        title=meta.get("title", "Milvus Persisted Document"),
-                        source=meta.get("source", "milvus_volume"),
-                        section=meta.get("section", "Persisted"),
-                        tenant_id=meta.get("tenant_id", "default"),
-                        access_roles=roles or ["public"],
-                        content=content,
-                        parent_content=meta.get("parent_content", content),
-                        chunk_index=idx,
-                        token_estimate=max(1, len(content.split())),
-                    )
-                )
-            if hydrated:
-                with self._lock:
-                    texts = [c.content for c in hydrated]
-                    vecs = embedder.embed_documents(texts)
-                    for chk, vec in zip(hydrated, vecs):
-                        if chk.chunk_id not in self._chunks_by_id:
-                            chk.entities = entity_graph.add_chunk(chk.chunk_id, chk.parent_content)
-                            self._chunks_by_id[chk.chunk_id] = chk
-                            self._chunk_order.append(chk.chunk_id)
-                            self._dense_vectors[chk.chunk_id] = vec
-                    self._rebuild_bm25()
-                    self._milvus_connected = True
-        except Exception:
-            pass
+    def _load_stored_copy(self) -> None:
+        """Every public method that looks at the documents calls this first, so none of them misses a stored one."""
+        with self._lock:
+            chunks = [chunk for chunk in self._stored.catch_up() if chunk.chunk_id not in self._chunks_by_id]
+            if chunks:
+                vectors = ModelRegistry.get_embeddings().embed_documents([chunk.content for chunk in chunks])
+                for chunk, vector in zip(chunks, vectors):
+                    self._register(chunk, vector)
+                self._rebuild_bm25()
 
     def _authorized_chunk_ids(
         self,
@@ -342,7 +228,7 @@ class HybridRetrievalEngine:
         semantic_id_prefix: Optional[str] = None,
     ) -> List[RetrievedChunk]:
         """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking."""
-        self._hydrate_from_milvus_if_empty()
+        self._load_stored_copy()
 
         with self._lock:
             substage_latencies: Dict[str, float] = {}
@@ -641,6 +527,7 @@ class HybridRetrievalEngine:
 
     def find_doc_ids_by_external_id(self, external_id: str, tenant_id: str = "default") -> List[str]:
         """Finds all active doc_ids matching a CDC external_id within a tenant namespace."""
+        self._load_stored_copy()
         with self._lock:
             return sorted(
                 {
@@ -651,7 +538,16 @@ class HybridRetrievalEngine:
             )
 
     def delete_by_doc_id(self, doc_id: str) -> int:
-        """GDPR Article 17 Surgical Erasure: removes all chunks of doc_id across Dense, BM25, and Entity Graph."""
+        """GDPR Article 17 Surgical Erasure: removes all chunks of doc_id across Dense, BM25, Entity Graph, and Milvus."""
+        return self.erase_document(doc_id)[0]
+
+    def erase_document(self, doc_id: str) -> Tuple[int, str]:
+        """The number of passages, and if the copy in Milvus is erased or still waiting for Milvus."""
+        with self._lock:
+            self._load_stored_copy()
+            return self._remove_from_memory(doc_id), self._stored.erase(doc_id)
+
+    def _remove_from_memory(self, doc_id: str) -> int:
         with self._lock:
             to_remove = {cid for cid, chk in self._chunks_by_id.items() if chk.doc_id == doc_id}
             if not to_remove:
@@ -693,13 +589,14 @@ class HybridRetrievalEngine:
                 "total_chunks": len(self._chunk_order),
                 "total_parent_windows": len(unique_parents),
                 "total_documents": len(unique_docs),
-                "milvus_connected": self._milvus_connected,
+                "milvus_connected": self._stored.connected,
                 "bm25_ready": self._bm25 is not None,
                 "entity_graph": entity_graph.stats(),
             }
 
     def list_documents(self) -> List[Dict[str, object]]:
         """Aggregates indexed chunks by doc_id for the Compliance & Document Inventory API."""
+        self._load_stored_copy()
         with self._lock:
             grouped: Dict[str, Dict[str, object]] = {}
             for cid in self._chunk_order:
@@ -728,6 +625,12 @@ class HybridRetrievalEngine:
                 doc["parent_windows_count"] = len(parent_ids)  # type: ignore[arg-type]
                 documents.append(doc)
             return documents
+
+    def clear_everywhere(self) -> str:
+        """Also clears the copy in Milvus. Tests and evaluations call clear(), which must not touch it."""
+        with self._lock:
+            self.clear()
+            return self._stored.erase(EVERYTHING)
 
     def clear(self) -> None:
         with self._lock:

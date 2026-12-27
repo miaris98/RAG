@@ -92,7 +92,7 @@ docker exec -it ollama ollama pull llama3.1
 ## 5. Security, Zero Trust & GDPR Article 17 Procedures
 
 - **Zero Trust Service Token Issuance & Verification:** Every request that needs rights carries a short-lived HS256 JWT (`ttl_sec <= 300`) in `X-Service-Token`. Make one with `python scripts/mcp_token.py --subject NAME --roles admin --for api`. An operator can also request tokens for other services via `POST /security/token`. Replayed `jti` values are immediately rejected (`401`).
-- **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` with a token that holds a write role of the same tenant (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record.
+- **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` with a token that holds a write role of the same tenant (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record. If `stored_copy` is `waiting for Milvus`, the erasure is noted in `erasures.sqlite` and repeated once a minute while the app is used. The event `gdpr_erasure_finished_in_milvus` shows that it is done.
 - **Audit Tamper Investigation:** If `rag_audit_chain_valid == 0` or `GET /audit-logs` returns `chain_valid: false`, treat as a P0 integrity incident, snapshot `/audit-logs`, and freeze write paths immediately.
 
 ### API Key Handling

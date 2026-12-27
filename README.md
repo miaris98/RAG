@@ -36,8 +36,9 @@ flowchart LR
 
 Found by a code review in December 2026 and not fixed yet. Where another section of this README says otherwise, this list is correct.
 
-- **Dense search does not use Milvus.** It scans vectors held in memory. Milvus only stores a copy, which the first search loads if the in-memory index is empty.
-- **GDPR erasure does not delete from Milvus,** so an erased document that was stored there can return after a restart.
+- **Dense search does not use Milvus.** It scans vectors held in memory. Milvus only stores a copy, which the app loads after a restart.
+- **Erasing has limits.** It covers the search, the caches, the saved agent sessions and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later, and backups and logs of other programs are not covered.
+- **Documents added while Milvus is down are not stored there,** so they are gone after a restart.
 - **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
 - **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
 - **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.

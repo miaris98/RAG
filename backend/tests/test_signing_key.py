@@ -55,7 +55,8 @@ def web_ui():
     return module
 
 
-def test_the_web_ui_signs_for_exactly_the_chosen_roles():
+def test_the_web_ui_signs_for_exactly_the_chosen_roles(monkeypatch):
+    monkeypatch.setattr(zero_trust_auth, "_secret", None)  # another test may have replaced the key
     token = web_ui().signed(["engineering"], "acme")["X-Service-Token"]
     claims = zero_trust_auth.verify_token(token)
     assert (claims["roles"], claims["tenant"], claims["sub"]) == (["engineering"], "acme", "web-ui")

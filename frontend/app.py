@@ -280,6 +280,7 @@ def handle_gdpr_erasure(doc_id: str) -> Tuple[str, str, str, str, str]:
         status_msg = (
             f"**GDPR Article 17 Erasure Complete:** `{res.get('doc_id')}` "
             f"(`chunks_deleted={res.get('chunks_deleted')}`, `cache_evicted={res.get('cache_entries_evicted')}`, "
+            f"`milvus_copy={res.get('stored_copy')}`, "
             f"`audit_hash={str(res.get('audit_event_hash', ''))[:12]}...`)"
         )
     except Exception as exc:

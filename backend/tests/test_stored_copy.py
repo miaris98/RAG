@@ -1,0 +1,234 @@
+"""Milvus holds a copy of the index. An erased document must disappear there too, and must not come back.
+
+The stand-in for Milvus follows the parts of its client that the app uses. docs/BASELINE.md describes the check
+with a real Milvus.
+"""
+
+import json
+
+import pytest
+from api_client import signed_client
+
+import main
+from app.data.erasure import erase_document
+from app.guardrails.audit import audit_logger
+from app.ingestion.pipeline import ingestion_pipeline
+from app.models import CDCEventRequest, DocumentInput
+from app.retrieval import milvus_copy
+from app.retrieval.hybrid import retrieval_engine
+from app.retrieval.milvus_copy import MilvusCopy
+
+
+class FakeMilvus:
+    def __init__(self, fields=milvus_copy.FIELDS):
+        self.up, self.fields, self.rows = True, fields, None
+
+    def has_collection(self, name):
+        return self.rows is not None
+
+    def describe_collection(self, name):
+        return {"fields": [{"name": field} for field in self.fields]}
+
+    def drop_collection(self, name):
+        self.rows = None
+
+    def upsert(self, collection_name, data):
+        for row in data:
+            assert set(row) == set(self.fields), "Milvus refuses unknown and missing fields"
+            self.rows[row["id"]] = dict(row)
+
+    def query(self, collection_name, filter, output_fields, limit, consistency_level):
+        name, value = filter.split(" == ", 1)
+        assert name == "doc_id" and output_fields == ["id"] and consistency_level == "Strong"
+        return [{"id": key} for key, row in self.rows.items() if row["doc_id"] == json.loads(value)][:limit]
+
+    def delete(self, collection_name, ids):
+        """Milvus 2.3 deletes only by primary key, so it takes no filter here."""
+        for key in ids:
+            del self.rows[key]
+
+    def query_iterator(self, collection_name, batch_size, output_fields, **options):
+        assert options["consistency_level"] == "Strong", "otherwise Milvus may still show what was just erased"
+        rows = [{name: row[name] for name in output_fields} for row in self.rows.values()]
+        parts = [rows[start : start + batch_size] for start in range(0, len(rows), batch_size)] + [[]]
+
+        class Parts:
+            def next(self):
+                return parts.pop(0)
+
+            def close(self):
+                pass
+
+        return Parts()
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def milvus(monkeypatch, tmp_path):
+    fake = FakeMilvus()
+    monkeypatch.setattr(MilvusCopy, "_reachable", staticmethod(lambda: fake.up))
+    monkeypatch.setattr(MilvusCopy, "_client", lambda self: fake)
+    monkeypatch.setattr(MilvusCopy, "_create", lambda self, client, dimension: setattr(fake, "rows", {}))
+    monkeypatch.setattr(milvus_copy, "RETRY_S", 0.0)
+    fake.notes = tmp_path / "erasures.sqlite"
+    restart(monkeypatch, fake)
+    yield fake
+    retrieval_engine.clear()
+
+
+def restart(monkeypatch, fake):
+    """The memory is empty. Only Milvus and the notes on the disk are still there."""
+    retrieval_engine.clear()
+    monkeypatch.setattr(retrieval_engine, "_stored", MilvusCopy(str(fake.notes)))
+
+
+def add(content, title="Memo", **options):
+    return ingestion_pipeline.ingest(DocumentInput(content=content, title=title, **options))["doc_id"]
+
+
+def titles():
+    return sorted(doc["title"] for doc in retrieval_engine.list_documents())
+
+
+def test_an_erased_document_does_not_come_back_after_a_restart(milvus, monkeypatch):
+    kept, erased = add("Plants need water.", "Plants"), add("Anna lives in Lisbon.", "Anna")
+    restart(monkeypatch, milvus)
+    assert titles() == ["Anna", "Plants"], "the copy must survive a restart, or this test proves nothing"
+    assert erase_document(erased)["stored_copy"] == "erased"
+    assert {row["doc_id"] for row in milvus.rows.values()} == {kept}
+    restart(monkeypatch, milvus)
+    assert titles() == ["Plants"]
+
+
+def test_a_document_is_erased_before_anybody_searched(milvus, monkeypatch):
+    """The copy was only loaded by the first search. Until then, a document looked as if it did not exist."""
+    erased = add("Anna lives in Lisbon.", "Anna")
+    restart(monkeypatch, milvus)
+    answer = signed_client(main.app).delete(f"/documents/{erased}")
+    assert answer.status_code == 200 and answer.json()["stored_copy"] == "erased"
+    assert milvus.rows == {}
+
+
+def test_a_new_document_does_not_hide_the_stored_ones(milvus, monkeypatch):
+    add("Anna lives in Lisbon.", "Anna")
+    restart(monkeypatch, milvus)
+    add("Plants need water.", "Plants")
+    assert titles() == ["Anna", "Plants"]
+
+
+def test_all_passages_come_back_after_a_restart(milvus, monkeypatch):
+    """Only 100 came back, so the others stayed in Milvus where nobody could see or erase them."""
+    monkeypatch.setattr(milvus_copy, "BATCH", 10)
+    for number in range(25):
+        add(f"Fact number {number} is about topic {number * 7}.", f"Fact {number}")
+    add("The spare key is under the blue flower pot.", "Key")
+    before = retrieval_engine.stats()["total_chunks"]
+    restart(monkeypatch, milvus)
+    assert len(titles()) == 26 and retrieval_engine.stats()["total_chunks"] == before
+    found = retrieval_engine.retrieve(["Where is the spare key?"], top_k=3, user_roles=["public"])
+    assert found[0].title == "Key"
+
+
+def test_an_erasure_while_milvus_is_down_is_done_later(milvus, monkeypatch):
+    erased = add("Anna lives in Lisbon.", "Anna")
+    milvus.up = False
+    assert erase_document(erased)["stored_copy"] == "waiting for Milvus"
+    assert milvus.rows, "Milvus still has it"
+    restart(monkeypatch, milvus)  # the note must survive this
+    milvus.up = True
+    assert titles() == [] and milvus.rows == {}
+    event = audit_logger.get_logs(limit=1)["events"][0]
+    assert event["event_type"] == "gdpr_erasure_finished_in_milvus" and event["doc_ids"] == [erased]
+
+
+def test_an_error_of_milvus_does_not_lose_the_erasure(milvus, monkeypatch):
+    erased = add("Anna lives in Lisbon.", "Anna")
+    monkeypatch.setattr(FakeMilvus, "delete", lambda *args, **options: 1 / 0)
+    assert erase_document(erased)["stored_copy"] == "waiting for Milvus"
+    monkeypatch.undo()
+    monkeypatch.setattr(MilvusCopy, "_reachable", staticmethod(lambda: True))
+    monkeypatch.setattr(MilvusCopy, "_client", lambda self: milvus)
+    monkeypatch.setattr(milvus_copy, "RETRY_S", 0.0)
+    restart(monkeypatch, milvus)
+    assert titles() == [] and milvus.rows == {}
+
+
+def test_a_stuck_erasure_hides_only_its_own_document(milvus, monkeypatch):
+    add("Plants need water.", "Plants")
+    erased = add("Anna lives in Lisbon.", "Anna")
+    monkeypatch.setattr(FakeMilvus, "delete", lambda *args, **options: 1 / 0)
+    erase_document(erased)
+    restart(monkeypatch, milvus)
+    assert titles() == ["Plants"]
+
+
+def test_a_document_may_be_added_again_after_its_erasure(milvus, monkeypatch):
+    first = add("Anna lives in Lisbon.", "Anna")
+    milvus.up = False
+    erase_document(first)
+    milvus.up = True
+    assert add("Anna lives in Lisbon.", "Anna") == first
+    restart(monkeypatch, milvus)
+    assert titles() == ["Anna"]
+
+
+def test_a_document_id_cannot_erase_others(milvus):
+    add("Plants need water.", "Plants")
+    erase_document('x" or doc_id != "')
+    assert len(milvus.rows) == 1
+
+
+def test_a_change_event_finds_the_old_version_after_a_restart(milvus, monkeypatch):
+    page = {"external_id": "page-1", "title": "Page"}
+    ingestion_pipeline.process_cdc_event(CDCEventRequest(**page, content="The old price is 10 euros."))
+    restart(monkeypatch, milvus)
+    ingestion_pipeline.process_cdc_event(CDCEventRequest(**page, content="The new price is 12 euros."))
+    stored = json.dumps([row["content"] for row in milvus.rows.values()])
+    assert "12 euros" in stored and "10 euros" not in stored
+
+
+def test_an_older_collection_without_the_new_field_still_works(milvus, monkeypatch):
+    milvus.fields = [field for field in milvus_copy.FIELDS if field != "metadata"]
+    erased = add("Anna lives in Lisbon.", "Anna")
+    restart(monkeypatch, milvus)
+    assert titles() == ["Anna"]
+    erase_document(erased)
+    assert milvus.rows == {}
+
+
+def test_clearing_the_corpus_also_clears_milvus(milvus, monkeypatch):
+    add("Anna lives in Lisbon.", "Anna")
+    assert signed_client(main.app).delete("/corpus").json()["stored_copy"] == "erased"
+    restart(monkeypatch, milvus)
+    assert titles() == []
+
+
+def test_a_test_or_an_evaluation_never_clears_milvus(milvus):
+    """They call clear() for a clean start. It must not touch what somebody stored."""
+    add("Anna lives in Lisbon.", "Anna")
+    retrieval_engine.clear()
+    assert milvus.rows
+
+
+def test_a_read_only_disk_does_not_stop_the_search(milvus, monkeypatch, tmp_path):
+    monkeypatch.setattr(retrieval_engine, "_stored", MilvusCopy(str(tmp_path / "no such folder" / "x.sqlite")))
+    assert add("Anna lives in Lisbon.", "Anna") and titles() == ["Anna"]
+
+
+def test_the_notes_hold_no_texts(milvus):
+    erased = add("Anna lives in Lisbon.", "Anna")
+    milvus.up = False
+    erase_document(erased)
+    assert b"Lisbon" not in milvus.notes.read_bytes() and erased.encode() in milvus.notes.read_bytes()
+
+
+def test_without_milvus_the_app_does_not_ask_for_it_all_the_time(milvus, monkeypatch):
+    asked = []
+    monkeypatch.setattr(MilvusCopy, "_reachable", staticmethod(lambda: bool(asked.append(1))))
+    monkeypatch.setattr(milvus_copy, "RETRY_S", 60.0)
+    restart(monkeypatch, milvus)
+    for _ in range(5):
+        titles()
+    assert len(asked) == 1

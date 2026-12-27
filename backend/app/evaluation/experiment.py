@@ -43,6 +43,7 @@ ISOLATED_ENV = {
     "ENABLE_GLINER_PII": "false",  # this large model would take hours on the corpus; the regex rules stay on
     "HF_HUB_OFFLINE": "1",
     "AGENT_SESSIONS_DB": ":memory:",
+    "ERASURES_DB": ":memory:",
 }
 # What the fixed pipeline calls its tools. The agent uses the names on the right.
 PIPELINE_TOOLS = {

@@ -61,7 +61,6 @@ def clean_pipeline(monkeypatch):
 
     for name in ("_embeddings", "_embeddings_backend", "_reranker", "_reranker_backend"):
         monkeypatch.setattr(ModelRegistry, name, getattr(ModelRegistry, name))
-    monkeypatch.setattr(type(retrieval_engine), "_is_milvus_reachable", staticmethod(lambda *args: False))
     experiment.use_ci_substitutes()
     yield ModelRegistry
     retrieval_engine.clear()

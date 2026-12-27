@@ -29,7 +29,7 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
 - **How:**
   - **Pre-Filtering First:** `tenant_id`, `access_roles`, Airbnb tenant shard routing, and Spotify 4-level Semantic IDs filter candidates **before** any vector, BM25, or graph scoring. Tenant and roles come from a signed token ([access.py](../backend/app/security/access.py)). A request can ask for fewer roles than its token holds. If it asks for more, it gets a `403`.
   - **Tri-Modal Fusion:** Dense (cosine scan over in-memory vectors) + Sparse (`BM25Okapi`) + 1-hop Entity Knowledge Graph are fused via rank-based RRF, boosted by freshness time-decay and version precedence, then calibrated by a Cross-Encoder and pruned below `RELEVANCE_THRESHOLD=0.25`.
-  - **Milvus Today:** Ingestion tries to write a copy of each chunk to Milvus. The first search loads up to 100 stored chunks if the in-memory index is empty. No query runs a vector search in Milvus.
+  - **Milvus Today:** Ingestion writes a copy of each chunk to Milvus ([milvus_copy.py](../backend/app/retrieval/milvus_copy.py)). After a restart, the app loads all of them on first use. No query runs a vector search in Milvus.
   - **Post-Processing:** MMR removes near-duplicate chunks, and Lost-in-the-Middle reordering places highest-confidence evidence at the start and end of the prompt.
 
 ### C. Explicit Cyclic Orchestration, Subagents & Protocols (`backend/app/agent/`, `backend/app/a2a/`, `backend/mcp_server.py`)
@@ -56,7 +56,7 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **Monitoring:** `quality.py` compares the last 200 questions with a saved reference and exposes drift, refusals, tokens and a judged sample. The slow part runs in the background, so no answer waits for it.
   - **Service Tokens:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) decide what a caller may do in the whole API. Without a token, a caller only reads public documents. Only the operator can ask `/security/token` for tokens, and a test fails if a new endpoint has no decision about its callers. What is missing is a login that gives each person their own token.
   - **Audit Log:** `TamperEvidentAuditLogger` redacts managed secrets first, then PII, from each event summary, and hash-chains events with SHA-256. The log lives in memory.
-  - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It also removes the CQRS entry and every saved agent session that read the document. It does not delete from Milvus, so a document stored there can return after a restart. Only a write role of the same tenant can erase, and the agent also asks a person first.
+  - **GDPR Erasure:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph, semantic cache, CQRS model, every saved agent session that read it, and the copy in Milvus. If Milvus is down, the erasure is noted on disk and done later, so the document cannot return after a restart. Only a write role of the same tenant can erase, and the agent also asks a person first.
 
 ---
 
@@ -95,7 +95,7 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 Say these before the interviewer finds them. They follow the Known Gaps list in the [README](../README.md#known-gaps). None are fixed yet.
 
 - **Dense search does not use Milvus.** It scans every authorized vector in memory ([hybrid.py](../backend/app/retrieval/hybrid.py)).
-- **GDPR erasure is incomplete.** It skips the copy in Milvus ([erasure.py](../backend/app/data/erasure.py)).
+- **Erasing has limits.** It reaches every store of the app and the copy in Milvus, but Milvus removes the bytes from its files only later, and backups are not covered ([erasure.py](../backend/app/data/erasure.py)).
 - **There is no login for people.** The API trusts only signed tokens, but whoever holds the signing key can sign any role. The web UI does that for its user, so it is open to the local computer only.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
 - **No real user has taken part in an A/B test.** The method is checked with simulated traffic. The caller chooses the user key, so a dishonest caller could join twice.
@@ -106,7 +106,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 
 ### Changes for production scale
 
-If asked *"What would you change before deploying this to multi-region production?"*, start with a login (such as OpenID Connect) that issues the tokens, and with complete erasure. Then add these:
+If asked *"What would you change before deploying this to multi-region production?"*, start with a login (such as OpenID Connect) that issues the tokens. Then add these:
 
 1. **Externalize In-Memory State for Multi-Replica HPA:**
    - Currently, the SHA-256 audit ledger, CQRS read model, Service Discovery registry, Feature Flags, Semantic Cache, and JWT `jti` replay cache live in process memory. Scaling `HorizontalPodAutoscaler` beyond 1 replica requires backing these with **Redis** (caches, rate limits, `jti` replay, flags) and **PostgreSQL / immutable object storage** (audit ledger, CQRS projections).

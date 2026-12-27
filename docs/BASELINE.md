@@ -286,3 +286,16 @@ I also ran the whole chain once: the real API with the NIST documents and the re
 - **The report was too sure with few users.** After 2 users in each variant without a refusal, it called that guardrail ok, because equal values give an interval of width 0. Only a run with the real API showed it. A guardrail now needs 30 users in each variant.
 - **My first run of the whole chain was wrong.** The simulated users had a role that cannot read any document, so every answer was a refusal. The new refusal rate showed 100 %, but no alert watches it. That would be the next alert to add.
 - **A cached answer ignores `top_k`.** I found this while adding the variant to the cache key: after a question with `top_k=1`, the same question with `top_k=5` gets the first answer. It is an old bug and is not fixed yet.
+
+## Erasing a document from Milvus
+
+Checked on 2026-12-27 with a real Milvus 2.3.0. Each step ran as a separate program, so the index in memory was really empty at its start.
+
+| Step | Passages after a restart |
+| :-- | --: |
+| 132 stored | 132 (before the fix, only 100 came back) |
+| One document erased, one replaced by a change event | 131, and only the new version |
+| Added again, then erased while Milvus was not reachable | 131, because the erasure was done after the restart |
+| Corpus cleared | 0 |
+
+My first version passed its tests and still failed here: Milvus 2.3 deletes only by primary key, and one failed erasure kept all other documents from loading. The stand-in in the tests is now as strict as the real Milvus.

@@ -22,6 +22,7 @@
 1. All child chunks MUST use deterministic SHA-256 content-addressable IDs (`chk_<hash>`) so re-ingestion is 100% idempotent with zero duplicate vector poisoning.
 2. Chunking MUST preserve Markdown tables, fenced code blocks (never mistaking `#` comments inside code fences for Markdown headers), Python AST / polyglot symbol names, and parent-child context windows.
 3. Change Data Capture (`POST /ingest/cdc`) MUST supersede prior document versions cleanly and evict stale semantic cache entries.
+4. An erased or replaced document MUST NOT come back. Every erasure MUST reach the copy in Milvus (`backend/app/retrieval/milvus_copy.py`), and one that Milvus could not do MUST be noted on disk and repeated.
 
 ## Article IV — Zero Trust, Secret Hygiene & Tamper-Evident Auditing
 1. Internal service-to-service tokens (`backend/app/security/zero_trust.py`) MUST be short-lived (`ttl_sec <= 300s`), signed (HS256), audience-checked, and protected against replay via a one-time `jti` cache.

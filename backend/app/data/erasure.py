@@ -16,7 +16,7 @@ def erase_document(
     doc_id: str, actor_tenant: str = "default", actor_roles: Optional[List[str]] = None, requested_by: str = "api"
 ) -> Dict[str, Any]:
     """Removes a document from every store. Calling it twice does no harm."""
-    chunks = retrieval_engine.delete_by_doc_id(doc_id)
+    chunks, stored_copy = retrieval_engine.erase_document(doc_id)
     cached = semantic_cache.invalidate_by_doc_id(doc_id)
     cqrs_read_model.remove_document(doc_id)
     sessions = agent_sessions.forget_document(doc_id)
@@ -31,6 +31,7 @@ def erase_document(
             "chunks_deleted": chunks,
             "cache_evicted": cached,
             "agent_sessions_deleted": sessions,
+            "stored_copy": stored_copy,
             "requested_by": requested_by,
         },
     )
@@ -38,5 +39,6 @@ def erase_document(
         "chunks_deleted": chunks,
         "cache_evicted": cached,
         "agent_sessions_deleted": sessions,
+        "stored_copy": stored_copy,
         "audit_event_hash": event["event_hash"],
     }

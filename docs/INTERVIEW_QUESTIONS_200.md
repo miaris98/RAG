@@ -128,9 +128,9 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q57. What happens when no chunk is authorized?** The funnel records zero authorized chunks and `retrieve()` returns an empty list. The CRAG gate then labels the result `insufficient_web_fallback`.
 
-- **Q58. How does the index recover after a restart?** On the first retrieval, if the local registry is empty, `_hydrate_from_milvus_if_empty` reads the Milvus collection and rebuilds chunks, BM25, and the entity graph. This needed a fix: the collection was created with number IDs, so Milvus rejected every write and stayed empty. IDs are now text.
+- **Q58. How does the index recover after a restart?** The first call that looks at the documents loads all stored passages from Milvus and rebuilds the vectors, BM25 and the entity graph. Two bugs are fixed: the collection was created with number IDs, so Milvus rejected every write, and only 100 passages came back, so the others stayed in Milvus where nobody could see or erase them.
 
-- **Q59. What does that imply for GDPR erasure?** `delete_by_doc_id` removes chunks from memory, BM25, and the graph, but never deletes them from Milvus. After a restart with Milvus still populated, the erased chunks come back. **[Gap]**
+- **Q59. What does that imply for GDPR erasure?** The copy must be erased as well, or a restart brings the document back, which it did until December 2026. Now the erasure is noted on disk first, done in Milvus, and then crossed out. If Milvus is down, it is repeated later, and until then the document is not loaded.
 
 - **Q60. Why is in-memory cosine search a problem at scale?** It is O(N) per query, with a Python function per candidate. It is fine for a demo corpus but is the reason dense search must move into Milvus, with the authorization filter pushed down, for real scale.
 
@@ -346,7 +346,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q156. What does `DELETE /documents/{doc_id}` erase?** It removes the document from retrieval (dense map, BM25, entity graph), the semantic cache, the CQRS read model, and every saved agent session that read it, then appends a `gdpr_article17_erasure` audit event. The API, the MCP tool, and the agent share one function, `erase_document`.
 
-- **Q157. What does GDPR erasure miss?** It never deletes the vectors from Milvus, so a restart can rehydrate erased chunks. Who may erase is checked: a write role of the same tenant, and the agent and the MCP server also ask for a confirmation. A document of another tenant gives the same `404` as one that does not exist, so the answer reveals nothing. **[Gap]**
+- **Q157. What does GDPR erasure miss?** Milvus hides an erased passage at once but removes the bytes from its files later, and backups are not covered. The rest is: search, caches, saved agent sessions and the copy in Milvus, even if Milvus was down at that moment. Only a write role of the same tenant may erase. A document of another tenant gives the same `404` as one that does not exist, so the answer reveals nothing.
 
 - **Q158. How is the audit trail kept free of PII?** Summaries are passed through `sanitize_text` and `redact_secrets` before they are stored, so the ledger does not hold raw emails or keys.
 
@@ -404,9 +404,9 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q181. What is the most important correctness gap?** The dense path is a Python brute-force scan, not a Milvus search, so the Milvus architecture in the docs is aspirational. Moving dense search into a Milvus query with the authorization filter fixes both scale and accuracy of the docs. **[Gap]**
 
-- **Q182. Where do the docs overstate the dense path?** The architecture doc and README say "Milvus dense search". The code writes to Milvus and reads it only to hydrate an empty registry, while all query-time scoring is local. **[Gap]**
+- **Q182. Where do the docs overstate the dense path?** The architecture doc and README say "Milvus dense search". The code writes to Milvus and reads it only to load the documents after a restart, while all query-time scoring is local. **[Gap]**
 
-- **Q183. What is wrong with the GDPR claim as written?** Milvus keeps the vectors, and the rehydrate path restores them after a restart, so the erasure is not complete. The CQRS read model and saved agent sessions had the same problem, but that is fixed. **[Gap]**
+- **Q183. What is wrong with the GDPR claim as written?** It was wrong: Milvus kept the vectors, and a restart brought the document back. A test with a real Milvus also showed that my first fix did not work there, because Milvus 2.3 deletes only by primary key, which my stand-in had not checked. The lesson is to test an erasure against the real store, after a real restart.
 
 - **Q184. Does the CRAG gate work as documented?** No. The docs say it gates the web fallback, but with web search enabled every query goes to the web. The gate needs to change before the claim can stand. **[Gap]**
 

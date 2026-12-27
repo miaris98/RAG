@@ -200,6 +200,7 @@ async def gdpr_erase_document(doc_id: str, who: Caller = Depends(writer)):
         "chunks_deleted": result["chunks_deleted"],
         "cache_entries_evicted": result["cache_evicted"],
         "agent_sessions_deleted": result["agent_sessions_deleted"],
+        "stored_copy": result["stored_copy"],
         "audit_event_hash": result["audit_event_hash"],
     }
 
@@ -425,10 +426,10 @@ async def get_corpus_stats(who: Caller = Depends(caller)):
 
 @app.delete("/corpus", dependencies=[Depends(operator)])
 async def clear_corpus():
-    """Clears the in-memory hybrid index and semantic cache for clean benchmark resets."""
-    retrieval_engine.clear()
+    """Erases all documents of all tenants, also the copy in Milvus."""
+    stored_copy = retrieval_engine.clear_everywhere()
     semantic_cache.clear()
-    return {"status": "cleared", "corpus": retrieval_engine.stats()}
+    return {"status": "cleared", "stored_copy": stored_copy, "corpus": retrieval_engine.stats()}
 
 
 @app.get("/corpus/shards-and-clusters", dependencies=[Depends(auditor)])

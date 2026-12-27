@@ -51,7 +51,7 @@ Implemented in [`backend/app/retrieval/embeddings.py`](../backend/app/retrieval/
 Implemented in [`backend/app/retrieval/hybrid.py`](../backend/app/retrieval/hybrid.py) and [`docker-compose.yml`](../docker-compose.yml).
 
 - **What:** **Milvus Standalone (`v2.3.0`)** backed by **etcd (`v3.5.0`)**, **MinIO**, and **Attu (`v2.3.0`)** (`rag_documents` collection, `metric_type="COSINE"`, `auto_id=False`).
-- **How it operates in code:** `add_chunks` upserts vectors and RBAC metadata into Milvus when reachable, and `_hydrate_from_milvus_if_empty` reads up to `100` persisted records on cold start; **live `retrieve()` computes `cosine_similarity(q_vec, self._dense_vectors[cid])` in-memory** over `authorized_ids`, falling back cleanly when Milvus is offline (`L2_LOCAL_HYBRID_FALLBACK`).
+- **How it operates in code:** `add_chunks` upserts vectors and RBAC metadata into Milvus when reachable, and `milvus_copy.py` loads all stored records after a restart and repeats erasures that Milvus missed; **live `retrieve()` computes `cosine_similarity(q_vec, self._dense_vectors[cid])` in-memory** over `authorized_ids`, falling back cleanly when Milvus is offline (`L2_LOCAL_HYBRID_FALLBACK`).
 - **Why:** Enables full Docker/Milvus persistence and Attu inspection while allowing zero-infra unit tests and local `.venv` demos to run identically.
 - **Tradeoffs:** In-memory cosine scan + `limit=100` hydration fits local/showcase corpora, whereas horizontal multi-replica scaling or >100k chunks requires pushing ANN vector search and boolean RBAC filter expressions directly into `MilvusClient.search(..., filter=...)` (plus Milvus 2.4+ Sparse/SPLADE vectors for distributed lexical search).
 

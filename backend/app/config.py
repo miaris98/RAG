@@ -55,6 +55,8 @@ class RAGSettings:
     agent_max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "6")))
     agent_max_seconds: float = field(default_factory=lambda: float(os.getenv("AGENT_MAX_SECONDS", "120")))
     agent_max_tokens: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_TOKENS", "20000")))
+    # Erasures that Milvus has not done yet, see milvus_copy.py. It holds ids and no texts.
+    erasures_db: str = field(default_factory=lambda: os.getenv("ERASURES_DB", "erasures.sqlite"))
     agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))
     agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS", "30")))
     # Tells the agent's model what a document search can find. Titles are not listed automatically, because anyone
