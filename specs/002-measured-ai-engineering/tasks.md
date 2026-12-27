@@ -19,7 +19,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Wave 2
 
-- [ ] **N06** Scores the way of the agent and not only its answer: needless, repeated, failed and missing tool calls
+- [x] **N06** Scores the way of the agent and not only its answer: needless, repeated, failed and missing tool calls (`test_agent_path.py`). 39% of the calls for document questions brought new evidence. For 6 of 48 questions, only searching again found any: [report](../../evals/reports/agent-path.md)
 - [ ] **N12** Stores vectors with 8 bits or 1 bit per number and compares the best ones again exactly
 - [ ] **N13** Shortens the vectors and measures the loss
 - [ ] **N14** Learns the weights of the three searches with cross-validation

@@ -1,6 +1,7 @@
 """Analyses a saved run without a language model and writes a Markdown report.
 
   python scripts/analyse.py failures
+  python scripts/analyse.py path
 
 The reports hold only totals, because the owner labels the same answers without knowing their grades.
 """
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+from app.evaluation.agent_path import path_report  # noqa: E402
 from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noqa: E402
 from app.evaluation.experiment import load_run  # noqa: E402
 from app.evaluation.failures import failure_report  # noqa: E402
@@ -45,6 +47,12 @@ def numbers(args) -> int:
     return save("number-check-dev.md", number_report(load_run(RUN_FILE), questions, titles))
 
 
+def path(args) -> int:
+    needed = {question.id: question.tools for question in load_questions("tools")}
+    documents, tools = (load_run(EVALS_DIR / "runs" / split / "agent.json")["records"] for split in ("dev", "tools"))
+    return save("agent-path.md", path_report(documents, tools, needed))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -52,6 +60,7 @@ def main() -> int:
         (failures, "find the stage at which each wrong answer failed"),
         (selective, "measure what holding back uncertain answers would bring"),
         (numbers, "look for numbers in answers that stand in no source"),
+        (path, "grade every tool call of the agent"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
     args = parser.parse_args()
