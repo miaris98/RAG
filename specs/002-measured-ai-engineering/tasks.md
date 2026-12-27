@@ -20,9 +20,9 @@ A task is ticked when its test passes, its number is measured and it is committe
 ## Wave 2
 
 - [x] **N06** Scores the way of the agent and not only its answer: needless, repeated, failed and missing tool calls (`test_agent_path.py`). 39% of the calls for document questions brought new evidence. For 6 of 48 questions, only searching again found any: [report](../../evals/reports/agent-path.md)
-- [ ] **N12** Stores vectors with 8 bits or 1 bit per number and compares the best ones again exactly
-- [ ] **N13** Shortens the vectors and measures the loss
-- [ ] **N14** Learns the weights of the three searches with cross-validation
+- [x] **N12** Stores vectors with 8 bits or 1 bit per number and compares the best ones again exactly (`test_vector_size.py`). 8 bits need a quarter of the memory and find 99.8 % of the 10 best. 1 bit finds 47 %, and 96 % if 20 times as many are compared again: [report](../../evals/reports/vector-size-dev.md)
+- [x] **N13** Shortens the vectors and measures the loss (`test_vector_size.py`). The first 128 numbers find 51 % of the 10 best, and 128 numbers after a rotation (PCA) 86 %. The model was not trained for shorter vectors: [report](../../evals/reports/vector-size-dev.md)
+- [x] **N14** Learns the weights of the three searches with cross-validation (`test_fusion_weights.py`). Evidence recall before the reranker: +0.031 on the questions that it learned from, -0.010 on new ones. The weights stay as they are: [report](../../evals/reports/fusion-weights-dev.md)
 - [x] **N18** Explains why a certain passage was not found: rights, rank in each search, reranker, threshold (`test_explain.py`). `POST /retrieve/explain` names one stage for every passage: found by which search, cut before the reranker, below the threshold and so on. A forbidden passage looks like one that does not exist
 - [ ] **N28** Tests every risk of the OWASP list for agents (ASI01 to ASI10) with real attacks
 - [ ] **N32** Hides marks in prompts and restricted documents, and raises an alarm if one appears in an answer
