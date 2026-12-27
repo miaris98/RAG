@@ -1,0 +1,62 @@
+"""Analyses a saved run without a language model and writes a Markdown report.
+
+  python scripts/analyse.py failures
+
+The reports hold only totals, because the owner labels the same answers without knowing their grades.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noqa: E402
+from app.evaluation.experiment import load_run  # noqa: E402
+from app.evaluation.failures import failure_report  # noqa: E402
+from app.evaluation.number_accuracy import number_report  # noqa: E402
+from app.evaluation.selective import selective_report  # noqa: E402
+
+# Only dev: the test questions are kept for confirming a decision.
+RUN_FILE = EVALS_DIR / "runs" / "dev" / "baseline.json"
+
+
+def save(name: str, text: str) -> int:
+    path = EVALS_DIR / "reports" / name
+    path.write_text(text, encoding="utf-8", newline="\n")
+    print(text)
+    print(f"Saved {path.relative_to(ROOT).as_posix()}")
+    return 0
+
+
+def failures(args) -> int:
+    return save("failure-analysis-dev.md", failure_report(load_run(RUN_FILE)))
+
+
+def selective(args) -> int:
+    return save("selective-answers-dev.md", selective_report(load_run(RUN_FILE)))
+
+
+def numbers(args) -> int:
+    questions = {question.id: question.question for question in load_questions("dev")}
+    titles = {document.id: document.title for document in load_corpus()}
+    return save("number-check-dev.md", number_report(load_run(RUN_FILE), questions, titles))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for function, help_text in (
+        (failures, "find the stage at which each wrong answer failed"),
+        (selective, "measure what holding back uncertain answers would bring"),
+        (numbers, "look for numbers in answers that stand in no source"),
+    ):
+        commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
+    args = parser.parse_args()
+    return args.function(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -412,6 +412,7 @@ RAG/
 │   └── app.py                     # 4-Tab Gradio Observability, Eval & Compliance Audit Studio
 ├── evals/                         # NIST corpus, 137 questions, versions, saved runs and reports
 ├── scripts/evaluate.py            # Compare versions, review questions, label answers, CI gate
+├── scripts/analyse.py             # Why answers fail, when to hold them back, numbers without a source
 ├── scripts/experiment.py          # Plan and read A/B tests, simulations
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md

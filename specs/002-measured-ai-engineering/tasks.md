@@ -6,10 +6,10 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Wave 1
 
-- [ ] **N01** Finds the stage at which each wrong answer failed: search, reranker, prompt, model or refusal
-- [ ] **N02** Draws how many answers are right if the app refuses the uncertain ones (risk and coverage)
-- [ ] **N03** Chooses the refusal threshold with a guarantee on the error rate, or says that the data is too small for one
-- [ ] **N36** Checks that every number, date and id in an answer stands in its passages
+- [x] **N01** Finds the stage at which each wrong answer failed: search, reranker, prompt, model or refusal (`test_failure_analysis.py`). 29 of 65 answers are wrong by the grades of the AI judge, and in 20 of them evidence was missing before the model answered: [report](../../evals/reports/failure-analysis-dev.md)
+- [x] **N02** Draws how many answers are right if the app refuses the uncertain ones (risk and coverage) (`test_selective_answers.py`). All three signals beat a random order, by 0.17 to 0.23: [report](../../evals/reports/selective-answers-dev.md)
+- [x] **N03** Chooses the refusal threshold with a guarantee on the error rate, or says that the data is too small for one (`test_selective_answers.py`). No threshold is safe, not even for 30 % wrong answers. A proof for 10 % needs about 1,600 questions
+- [x] **N36** Checks that every number, date and id in an answer stands in its passages (`test_number_check.py`). No clear use: with a passage in the prompt it flagged 2 of 45 answers. It stays outside the app: [report](../../evals/reports/number-check-dev.md)
 - [ ] **N45** Loads the API with independent arrivals and finds the point where it breaks
 - [ ] **N46** Lets several searches run at the same time
 - [ ] **N30** Attacks the search with poisoned documents and limits their effect
