@@ -2,6 +2,7 @@
 
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -70,6 +71,16 @@ def seed_sample_corpus_on_backend(strategy: str = "parent_child") -> Dict[str, A
 _job_tenants: Dict[str, str] = {}  # only the caller and tenant that started a job may read its result
 
 
+# Under this name, the browser keeps a random key. In an A/B test, the same browser then always sees the same variant.
+# Gradio also needs it to encrypt the value. The value is not secret, and a random name would lose it at a restart.
+USER_KEY_NAME = "rag-studio-user"
+
+
+def keep_or_create_user_key(stored: Optional[str]) -> str:
+    """Says nothing about the person. The API stores only a hash, and only while an A/B test runs."""
+    return stored or secrets.token_hex(16)
+
+
 def submit_job_to_backend(
     query: str,
     retrieval_mode: str = "hybrid_graph_rerank",
@@ -81,6 +92,7 @@ def submit_job_to_backend(
     enable_self_rag: bool = True,
     enable_semantic_cache: bool = True,
     enable_guardrails: bool = True,
+    user_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     payload = {
         "text": query,
@@ -93,6 +105,7 @@ def submit_job_to_backend(
         "enable_self_rag": bool(enable_self_rag),
         "enable_semantic_cache": bool(enable_semantic_cache),
         "enable_guardrails": bool(enable_guardrails),
+        "user_key": user_key or None,
     }
     try:
         response = requests.post(
@@ -635,6 +648,7 @@ def submit_query(
     enable_self_rag: bool,
     enable_cache: bool,
     enable_guardrails: bool,
+    user_key: Optional[str] = None,
 ) -> Tuple[str, Optional[str]]:
     if not query or not query.strip():
         return "Notice: Please enter a query.", None
@@ -650,6 +664,7 @@ def submit_query(
         enable_self_rag=enable_self_rag,
         enable_semantic_cache=enable_cache,
         enable_guardrails=enable_guardrails,
+        user_key=user_key,
     )
     if "error" in response:
         return f"Error: {response['error']}", None
@@ -659,9 +674,10 @@ def submit_query(
     return f"Job Submitted! ID: `{job_id}` (Broker: `{broker}`)\nClick **Check Job Result**.", job_id
 
 
-def check_status(job_id: Optional[str]) -> Tuple[str, str]:
+def check_status(job_id: Optional[str]) -> Tuple[str, str, Optional[str]]:
+    """The last value is the id of the answer, for a rating."""
     if not job_id:
-        return "No active job. Submit a query first.", "_No trace telemetry available yet._"
+        return "No active job. Submit a query first.", "_No trace telemetry available yet._", None
 
     status_response = get_job_result(job_id)
     status = status_response.get("status")
@@ -670,16 +686,16 @@ def check_status(job_id: Optional[str]) -> Tuple[str, str]:
     trace = status_response.get("trace")
 
     if status == "queued":
-        return f"Job `{job_id}` is **QUEUED**.", "_Waiting for worker..._"
+        return f"Job `{job_id}` is **QUEUED**.", "_Waiting for worker..._", None
     elif status == "processing":
-        return f"Job `{job_id}` is **PROCESSING**...", "_Executing LangGraph nodes..._"
+        return f"Job `{job_id}` is **PROCESSING**...", "_Executing LangGraph nodes..._", None
     elif status == "completed":
         trace_md = format_pipeline_trace_markdown(trace, tools)
-        return f"**Grounded Response:**\n\n{result}", trace_md
+        return f"**Grounded Response:**\n\n{result}", trace_md, (trace or {}).get("trace_id")
     elif status == "failed":
-        return f"**Job Failed:** {result}", "_Pipeline execution failed._"
+        return f"**Job Failed:** {result}", "_Pipeline execution failed._", None
     else:
-        return "Unknown job status.", "_No trace available._"
+        return "Unknown job status.", "_No trace available._", None
 
 
 def stream_query_live(
@@ -693,10 +709,14 @@ def stream_query_live(
     enable_self_rag: bool,
     enable_cache: bool,
     enable_guardrails: bool,
-) -> Iterator[Tuple[str, str]]:
-    """Consumes POST /query-stream SSE events and yields live updates to Gradio."""
+    user_key: Optional[str] = None,
+) -> Iterator[Tuple[str, str, Optional[str]]]:
+    """Consumes POST /query-stream SSE events and yields live updates to Gradio.
+
+    The last value is the id of the answer, for a rating. It is None until the answer is complete.
+    """
     if not query or not query.strip():
-        yield "Notice: Please enter a query.", "_Waiting for query..._"
+        yield "Notice: Please enter a query.", "_Waiting for query..._", None
         return
 
     payload = {
@@ -710,6 +730,7 @@ def stream_query_live(
         "enable_self_rag": bool(enable_self_rag),
         "enable_semantic_cache": bool(enable_cache),
         "enable_guardrails": bool(enable_guardrails),
+        "user_key": user_key or None,
     }
 
     progress_lines: List[str] = ["**Live LangGraph SSE Stream Started:**"]
@@ -728,20 +749,22 @@ def stream_query_live(
                 evt = json.loads(raw_line[len("data: ") :])
                 if evt.get("event") == "stage":
                     progress_lines.append(f"- Node `{evt.get('node')}` → `{evt.get('status')}`")
-                    yield "\n".join(progress_lines), "_Streaming LangGraph execution..._"
+                    yield "\n".join(progress_lines), "_Streaming LangGraph execution..._", None
                 elif evt.get("event") == "final":
                     trace_md = format_pipeline_trace_markdown(evt.get("trace"), evt.get("tools", []))
-                    yield f"**Grounded Response (SSE Streamed):**\n\n{evt.get('answer', '')}", trace_md
+                    trace_id = (evt.get("trace") or {}).get("trace_id")
+                    yield f"**Grounded Response (SSE Streamed):**\n\n{evt.get('answer', '')}", trace_md, trace_id
     except Exception as exc:
-        yield f"SSE Stream Error: {exc}", "_Stream interrupted._"
+        yield f"SSE Stream Error: {exc}", "_Stream interrupted._", None
 
 
 def submit_feedback_to_backend(
     rating: str,
     query: str,
     user_roles: Optional[List[str]] = None,
+    trace_id: Optional[str] = None,
 ) -> str:
-    """Sends thumbs-up/down user feedback to POST /feedback."""
+    """Sends thumbs-up/down user feedback to POST /feedback. In an A/B test, the rating counts for the answer `trace_id`."""
     if not query or not query.strip():
         return "Notice: Enter or run a query before submitting feedback."
     try:
@@ -751,6 +774,7 @@ def submit_feedback_to_backend(
             json={
                 "rating": rating,
                 "query": query.strip(),
+                "trace_id": trace_id,
                 "user_roles": user_roles or ["public"],
                 "comment": f"Submitted via Gradio Tab 2 ({rating})",
             },
@@ -775,10 +799,10 @@ def run_multi_agent_supervisor_ui(
     tenant_id: str,
     user_roles: List[str],
     enable_web: bool,
-) -> Tuple[str, str]:
+) -> Tuple[str, str, Optional[str]]:
     """Calls POST /agent/orchestrate and formats multi-agent synthesis + subagent waterfall."""
     if not query or not query.strip():
-        return "Notice: Enter a query first.", "_Waiting for multi-agent execution..._"
+        return "Notice: Enter a query first.", "_Waiting for multi-agent execution..._", None
     try:
         resp = requests.post(
             f"{BACKEND_URL}/agent/orchestrate",
@@ -796,7 +820,7 @@ def run_multi_agent_supervisor_ui(
         resp.raise_for_status()
         d = resp.json()
     except Exception as exc:
-        return f"Multi-Agent Orchestration Error: `{exc}`", "_Failed_"
+        return f"Multi-Agent Orchestration Error: `{exc}`", "_Failed_", None
 
     sub_lines = [
         f"### Specialist Subagents Executed (`trace_id={d.get('trace_id')}` | `{d.get('total_latency_ms')} ms`)",
@@ -815,7 +839,7 @@ def run_multi_agent_supervisor_ui(
             d.get("waterfall_markdown", "_No waterfall_"),
         ]
     )
-    return d.get("final_answer", ""), "\n".join(sub_lines)
+    return d.get("final_answer", ""), "\n".join(sub_lines), d.get("trace_id")
 
 
 def run_structured_taxonomy_query_ui(
@@ -932,6 +956,8 @@ STUDIO_HEADER_HTML = """
 # --- Gradio 4-Tab Studio Layout ---
 
 with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
+    # Not inside a tab: Gradio starts the content of a tab only when somebody opens it.
+    user_key_state = gr.BrowserState(storage_key=USER_KEY_NAME, secret=USER_KEY_NAME)
     gr.HTML(STUDIO_HEADER_HTML)
 
     with gr.Tabs():
@@ -1033,6 +1059,7 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
                         multi_agent_btn = gr.Button("Run Multi-Agent Subagents")
                         submit_btn = gr.Button("Queue via RabbitMQ")
                     job_id_state = gr.State()
+                    answer_id_state = gr.State()
                     submission_out = gr.Markdown(value="_No active job submitted._")
                     check_btn = gr.Button("Check RabbitMQ Job Result")
 
@@ -1169,36 +1196,39 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
         outputs=ingest_out,
     )
 
+    demo.load(keep_or_create_user_key, inputs=user_key_state, outputs=user_key_state)
     stream_btn.click(
         stream_query_live,
         inputs=[
             q_input, retrieval_mode, top_k_slider, query_tenant, query_roles,
             enable_expansion_chk, enable_web_chk, enable_self_rag_chk, enable_cache_chk, enable_guardrails_chk,
+            user_key_state,
         ],
-        outputs=[final_output, trace_output],
+        outputs=[final_output, trace_output, answer_id_state],
     )
     multi_agent_btn.click(
         run_multi_agent_supervisor_ui,
         inputs=[q_input, retrieval_mode, top_k_slider, query_tenant, query_roles, enable_web_chk],
-        outputs=[final_output, trace_output],
+        outputs=[final_output, trace_output, answer_id_state],
     )
     submit_btn.click(
         submit_query,
         inputs=[
             q_input, retrieval_mode, top_k_slider, query_tenant, query_roles,
             enable_expansion_chk, enable_web_chk, enable_self_rag_chk, enable_cache_chk, enable_guardrails_chk,
+            user_key_state,
         ],
         outputs=[submission_out, job_id_state],
     )
-    check_btn.click(check_status, inputs=job_id_state, outputs=[final_output, trace_output])
+    check_btn.click(check_status, inputs=job_id_state, outputs=[final_output, trace_output, answer_id_state])
     fb_up_btn.click(
-        lambda q, r: submit_feedback_to_backend("up", q, r),
-        inputs=[q_input, query_roles],
+        lambda q, r, t: submit_feedback_to_backend("up", q, r, t),
+        inputs=[q_input, query_roles, answer_id_state],
         outputs=fb_status_md,
     )
     fb_down_btn.click(
-        lambda q, r: submit_feedback_to_backend("down", q, r),
-        inputs=[q_input, query_roles],
+        lambda q, r, t: submit_feedback_to_backend("down", q, r, t),
+        inputs=[q_input, query_roles, answer_id_state],
         outputs=fb_status_md,
     )
     structured_btn.click(

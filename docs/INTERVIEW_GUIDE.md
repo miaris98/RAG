@@ -98,7 +98,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **Erasing has limits.** It reaches every store of the app and the copy in Milvus, but Milvus removes the bytes from its files only later, and backups are not covered ([erasure.py](../backend/app/data/erasure.py)).
 - **There is no login for people.** The API trusts only signed tokens, but whoever holds the signing key can sign any role. The web UI does that for its user, so it is open to the local computer only.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
-- **No real user has taken part in an A/B test.** The method is checked with simulated traffic. The caller chooses the user key, so a dishonest caller could join twice.
+- **No real user has taken part in an A/B test.** The method is checked with simulated traffic. In the web UI, one browser is one user, so somebody with two browsers joins twice. A caller of the API can choose any key.
 - **The monitor misses small changes** and needs 400 questions first. Alerts reach a person only if an address is set, and latency has no alert.
 - **The pipeline misses questions that need the documents and the web.** If the documents look good enough, `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py) skips the web.
 - **The CI workflow has not run on GitHub yet.** Its steps were only run locally.

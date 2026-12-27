@@ -47,7 +47,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **The app uses no fine-tuned model.** A grader and a reranker were trained with QLoRA and LoRA, but neither earned its place ([results](docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)).
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
-- **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. The web UI does not send a user key, so only callers of the API can take part. One test can run at a time.
+- **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. In the web UI, one browser counts as one user, so a person with two browsers counts twice. One test can run at a time.
 - **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions.
 - **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself is down, no message comes.
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
@@ -295,7 +295,7 @@ An offline comparison shows if answers are correct. An A/B test shows if users a
    $env:EXPERIMENT = "aa-check"
    ```
 
-3. **Send a `user_key` with each question,** and the user's rating with the `trace_id` of the answer. Use a pseudonym as the key. Only its hash is stored.
+3. **Ask questions and rate the answers.** The web UI does the rest: a random key in the browser keeps each user in one variant, and a rating counts for the answer on the screen. If you call the API yourself, send a `user_key` with each question, and the rating with the `trace_id` of the answer. Use a pseudonym as the key. Only its hash is stored.
 
    ```powershell
    $body = @{ text = "How long must a password be?"; user_key = "user-17" } | ConvertTo-Json

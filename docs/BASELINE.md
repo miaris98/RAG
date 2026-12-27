@@ -359,3 +359,11 @@ Grafana also started with the types `slack`, `discord` and `teams`, and without 
 **The limits come from a simulation.** With 200 answers and no real change, a limit of 15 points raises a false alarm in 0 to 5 % of the runs with 2,000 answers. A rise of 20 points is noticed after about 150 answers, and a rise of 10 points in 70 to 77 % of the runs.
 
 **What did not work:** My tests passed, but the real Grafana refused the first version. It looked for the data source under an id that was not set, and it kept a `$$` that the tests took as correct.
+
+## The web UI takes part in A/B tests
+
+Until 2026-12-27, the web UI sent no user key, so its users could not join a test. Their ratings did not say which answer they meant either, so they would not have counted. Now the browser keeps a random key, and a rating belongs to the answer on the screen.
+
+I opened the real web UI three times in a real browser (Edge) with an empty profile, and restarted the web UI before the third visit. All three questions carried the same key, and all three ratings carried the id of their answer. A small program played the API there. A separate test uses the real API and checks what is stored.
+
+**What did not work:** In my first version the key was part of the page for questions. Gradio starts the content of a tab only when somebody opens it, so the key did not exist in time. My tests passed, and only the real browser showed it.
