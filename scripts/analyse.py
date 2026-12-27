@@ -18,6 +18,8 @@ from app.evaluation.agent_path import path_report  # noqa: E402
 from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noqa: E402
 from app.evaluation.experiment import load_run  # noqa: E402
 from app.evaluation.failures import failure_report  # noqa: E402
+from app.evaluation.few_labels import few_labels_report  # noqa: E402
+from app.evaluation.labelling import read_labels  # noqa: E402
 from app.evaluation.number_accuracy import number_report  # noqa: E402
 from app.evaluation.selective import selective_report  # noqa: E402
 
@@ -53,6 +55,12 @@ def path(args) -> int:
     return save("agent-path.md", path_report(documents, tools, needed))
 
 
+def labels(args) -> int:
+    from evaluate import LABELS_FILE, all_questions, full_runs
+
+    return save("few-labels.md", few_labels_report(full_runs(), all_questions(), read_labels(LABELS_FILE)))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -61,6 +69,7 @@ def main() -> int:
         (selective, "measure what holding back uncertain answers would bring"),
         (numbers, "look for numbers in answers that stand in no source"),
         (path, "grade every tool call of the agent"),
+        (labels, "combine the grades of a person with those of the judge"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
     args = parser.parse_args()

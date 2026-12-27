@@ -32,7 +32,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Wave 3
 
-- [ ] **N04** Combines few human labels with many grades of the judge into one honest interval (prediction-powered inference)
+- [x] **N04** Combines few human labels with many grades of the judge into one honest interval (prediction-powered inference) (`test_few_labels.py`). In simulations with 50 labels, the interval holds in 95 to 99 % of the runs, and that of the judge alone in 7 % if the judge is lenient. The real result waits for the labels of the owner: [report](../../evals/reports/few-labels.md)
 - [ ] **N09** Changes questions without changing their meaning (typos, case, word order) and compares what is found
 - [ ] **N17** Corrects typos with the vocabulary of the documents, and never changes known words or ids
 - [ ] **N19** Answers questions about an earlier state of the documents ("as of" a date)
