@@ -19,7 +19,7 @@ opentelemetry-sdk==1.46.2
 opentelemetry-exporter-otlp-proto-http==1.46.2
 sentence-transformers==5.7.0
 # Not imported directly, but they decide what the embedding and reranking models compute.
-transformers==4.57.6
+transformers==5.27.1
 torch==2.16.0
 numpy==2.5.5
 rank-bm25==0.2.2
@@ -27,7 +27,8 @@ duckduckgo-search==8.1.1
 ddgs==9.16.1
 pypdf==7.4.2
 python-multipart==0.0.37
-gliner==0.2.30
+gliner==0.2.31
 hf_xet==1.8.2
+huggingface_hub==2.8.0
 pytest==9.2.0
 httpx==0.29.0

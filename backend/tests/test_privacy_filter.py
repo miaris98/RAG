@@ -127,7 +127,7 @@ def test_full_anonymization_still_hides_names(label, value):
 @pytest.mark.skipif(not importlib.util.find_spec("gliner"), reason="CI does not install the large model packages")
 def test_the_detector_works_with_the_installed_packages():
     """It failed at the import with the pinned packages, and the app went on without it and without a word."""
-    code = "from app.guardrails.security import _import_detector; print(_import_detector().__name__)"
+    code = "from gliner import GLiNER; print(GLiNER.__name__)"
     folder = Path(security.__file__).resolve().parents[2]
     result = subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=120)
     assert result.stdout.strip() == "GLiNER", result.stderr[-500:]

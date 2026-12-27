@@ -5,7 +5,9 @@ without standing in the list."""
 
 import json
 import re
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -70,9 +72,6 @@ def test_every_model_has_a_fixed_version_a_licence_and_the_hash_of_its_weights()
 
 def test_the_app_loads_exactly_the_listed_versions(monkeypatch):
     """Without a version, the library takes the newest files, so the owner of the model could change the app."""
-    import langchain_huggingface
-    import sentence_transformers
-
     from app.guardrails import security
     from app.retrieval.embeddings import ModelRegistry
 
@@ -84,11 +83,17 @@ def test_the_app_loads_exactly_the_listed_versions(monkeypatch):
             loaded[name] = revision
             return object()
 
-    monkeypatch.setattr(
-        langchain_huggingface, "HuggingFaceEmbeddings", lambda model_name, model_kwargs: loaded.update({model_name: model_kwargs["revision"]})
-    )
-    monkeypatch.setattr(sentence_transformers, "CrossEncoder", lambda name, revision=None: loaded.update({name: revision}) or object())
-    monkeypatch.setattr(security, "_import_detector", lambda: Detector)
+    def embeddings(model_name, model_kwargs):
+        loaded[model_name] = model_kwargs["revision"]
+
+    # Stand-ins for the whole libraries, because CI does not install them
+    libraries = {
+        "langchain_huggingface": {"HuggingFaceEmbeddings": embeddings},
+        "sentence_transformers": {"CrossEncoder": Detector.from_pretrained},
+        "gliner": {"GLiNER": Detector},
+    }
+    for name, content in libraries.items():
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace(**content))
     monkeypatch.setattr(settings, "enable_gliner_pii", True)
     for field in ("_embeddings", "_reranker"):
         monkeypatch.setattr(ModelRegistry, field, None)

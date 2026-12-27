@@ -159,18 +159,6 @@ def _looks_like_data(tag: str, text: str, before: str) -> bool:
     return bool(SECRET_INTRODUCED_RE.search(before))
 
 
-def _import_detector():
-    """Imports GLiNER. transformers 4 marks its DeBERTa functions with torch.jit.script, which new versions of
-    torch no longer have. The mark only makes them faster, so a stand-in that changes nothing is enough."""
-    import torch
-
-    if not hasattr(torch.jit, "script"):
-        torch.jit.script = lambda function=None, **options: function
-    from gliner import GLiNER
-
-    return GLiNER
-
-
 class _GlinerPIIRegistry:
     """Thread-safe lazy singleton loader for GLiNER-PII with graceful offline fallback."""
 
@@ -197,7 +185,9 @@ class _GlinerPIIRegistry:
             if cls._backend_status.startswith("fallback:") and cls._loaded_model_name == model_name:
                 return None
             try:
-                cls._model = _import_detector().from_pretrained(model_name, revision=pinned_revision(model_name))
+                from gliner import GLiNER
+
+                cls._model = GLiNER.from_pretrained(model_name, revision=pinned_revision(model_name))
                 cls._loaded_model_name = model_name
                 cls._backend_status = f"GLiNER({model_name})"
             except Exception as exc:

@@ -4,7 +4,7 @@
  "specVersion": "1.7",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-27T15:04:15Z",
+  "timestamp": "2026-12-27T15:36:55Z",
   "component": {
    "type": "application",
    "bom-ref": "app",
@@ -1216,14 +1216,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/gliner@0.2.30",
+   "bom-ref": "pkg:pypi/gliner@0.2.31",
    "name": "gliner",
-   "version": "0.2.30",
-   "purl": "pkg:pypi/gliner@0.2.30",
+   "version": "0.2.31",
+   "purl": "pkg:pypi/gliner@0.2.31",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "ab5d43a8f1c69e76ed296ee6ad5e4c438060ef1c4484fd9c26b21598fbae4865"
+     "content": "e505d9cead1f206e24b77d2d8a8ff2b2e37d5d4680bd84c38da0042229ba680e"
     }
    ],
    "licenses": [
@@ -1268,14 +1268,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/gradio-client@2.5.0",
+   "bom-ref": "pkg:pypi/gradio-client@2.7.2",
    "name": "gradio-client",
-   "version": "2.5.0",
-   "purl": "pkg:pypi/gradio-client@2.5.0",
+   "version": "2.7.2",
+   "purl": "pkg:pypi/gradio-client@2.7.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "d43e2179c29076292a76485ad7ed2e6eaa19d14ac58283bd7f5beabfe4ca958c"
+     "content": "12c9d2d940df28eb8dce58eef61f5e808265ad87bbbca53704d1330aa701e5e2"
     }
    ],
    "licenses": [
@@ -1294,14 +1294,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/gradio@6.17.3",
+   "bom-ref": "pkg:pypi/gradio@6.34.0",
    "name": "gradio",
-   "version": "6.17.3",
-   "purl": "pkg:pypi/gradio@6.17.3",
+   "version": "6.34.0",
+   "purl": "pkg:pypi/gradio@6.34.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "7e52c65bfbb7bd75ac1c28cb38f93b01e5f6a2ff013224e6213533451bfee517"
+     "content": "719c6b86ea8368e1dd915d28cea7fee6d476a29bd11b976123eeb5dda681877e"
     }
    ],
    "licenses": [
@@ -1479,6 +1479,10 @@
     {
      "name": "backend",
      "value": "needed by a package"
+    },
+    {
+     "name": "frontend",
+     "value": "needed by a package"
     }
    ]
   },
@@ -1561,6 +1565,10 @@
     {
      "name": "backend",
      "value": "needed by a package"
+    },
+    {
+     "name": "frontend",
+     "value": "needed by a package"
     }
    ]
   },
@@ -1596,14 +1604,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/huggingface-hub@0.36.2",
+   "bom-ref": "pkg:pypi/huggingface-hub@2.8.0",
    "name": "huggingface-hub",
-   "version": "0.36.2",
-   "purl": "pkg:pypi/huggingface-hub@0.36.2",
+   "version": "2.8.0",
+   "purl": "pkg:pypi/huggingface-hub@2.8.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270"
+     "content": "e70940e7dda7b2c49d5bfe521d380501322ba9b96c33745318ffd902793c5ad6"
     }
    ],
    "licenses": [
@@ -1616,7 +1624,7 @@
    "properties": [
     {
      "name": "backend",
-     "value": "needed by a package"
+     "value": "required"
     },
     {
      "name": "frontend",
@@ -1856,6 +1864,32 @@
     {
      "license": {
       "id": "MIT"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
+     "value": "needed by a package"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/kernels@0.19.3",
+   "name": "kernels",
+   "version": "0.19.3",
+   "purl": "pkg:pypi/kernels@0.19.3",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "93e947f89d41afb366e51578def8bc992ee8acb053e47ca4dd7199656037b40e"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "name": "Apache-2.0"
      }
     }
    ],
@@ -2277,6 +2311,10 @@
    ],
    "properties": [
     {
+     "name": "backend",
+     "value": "needed by a package"
+    },
+    {
      "name": "frontend",
      "value": "needed by a package"
     }
@@ -2385,6 +2423,10 @@
    ],
    "properties": [
     {
+     "name": "backend",
+     "value": "needed by a package"
+    },
+    {
      "name": "frontend",
      "value": "needed by a package"
     }
@@ -2410,6 +2452,10 @@
    "properties": [
     {
      "name": "backend",
+     "value": "needed by a package"
+    },
+    {
+     "name": "frontend",
      "value": "needed by a package"
     }
    ]
@@ -3148,30 +3194,6 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/orjson@3.13.0",
-   "name": "orjson",
-   "version": "3.13.0",
-   "purl": "pkg:pypi/orjson@3.13.0",
-   "hashes": [
-    {
-     "alg": "SHA-256",
-     "content": "bceadfd314bd238f584fc229a4bbaf0e573597e7a026dec5429fbf29fd66c641"
-    }
-   ],
-   "licenses": [
-    {
-     "expression": "MPL-2.0 AND (Apache-2.0 OR MIT)"
-    }
-   ],
-   "properties": [
-    {
-     "name": "frontend",
-     "value": "needed by a package"
-    }
-   ]
-  },
-  {
-   "type": "library",
    "bom-ref": "pkg:pypi/ormsgpack@1.13.1",
    "name": "ormsgpack",
    "version": "1.13.1",
@@ -3280,14 +3302,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/pillow@12.3.0",
+   "bom-ref": "pkg:pypi/pillow@13.0.0",
    "name": "pillow",
-   "version": "12.3.0",
-   "purl": "pkg:pypi/pillow@12.3.0",
+   "version": "13.0.0",
+   "purl": "pkg:pypi/pillow@13.0.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "78cb2c6865a35ab8ff8b75fd122f6033b92a62c82801110e48ddd6c936a45d91"
+     "content": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"
     }
    ],
    "licenses": [
@@ -3300,7 +3322,7 @@
    "properties": [
     {
      "name": "frontend",
-     "value": "needed by a package"
+     "value": "required"
     }
    ]
   },
@@ -3979,6 +4001,10 @@
    ],
    "properties": [
     {
+     "name": "backend",
+     "value": "needed by a package"
+    },
+    {
      "name": "frontend",
      "value": "needed by a package"
     }
@@ -4239,6 +4265,10 @@
    ],
    "properties": [
     {
+     "name": "backend",
+     "value": "needed by a package"
+    },
+    {
      "name": "frontend",
      "value": "needed by a package"
     }
@@ -4484,14 +4514,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/tokenizers@0.22.2",
+   "bom-ref": "pkg:pypi/tokenizers@0.23.3",
    "name": "tokenizers",
-   "version": "0.22.2",
-   "purl": "pkg:pypi/tokenizers@0.22.2",
+   "version": "0.23.3",
+   "purl": "pkg:pypi/tokenizers@0.23.3",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "369cc9fc8cc10cb24143873a0d95438bb8ee257bb80c71989e3ee290e8d72c67"
+     "content": "376851d22bcf9d650a5c3090bb83e6cf9e895fbf0595369fa4cd43c1f69b5f87"
     }
    ],
    "licenses": [
@@ -4530,6 +4560,32 @@
    "properties": [
     {
      "name": "frontend",
+     "value": "needed by a package"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/tomlkit@0.15.3",
+   "name": "tomlkit",
+   "version": "0.15.3",
+   "purl": "pkg:pypi/tomlkit@0.15.3",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
      "value": "needed by a package"
     }
    ]
@@ -4590,20 +4646,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/transformers@4.57.6",
+   "bom-ref": "pkg:pypi/transformers@5.27.1",
    "name": "transformers",
-   "version": "4.57.6",
-   "purl": "pkg:pypi/transformers@4.57.6",
+   "version": "5.27.1",
+   "purl": "pkg:pypi/transformers@5.27.1",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "4c9e9de11333ddfe5114bc872c9f370509198acf0b87a832a0ab9458e2bd0550"
+     "content": "fa82934c056b7cbec8f5db14b2a9ed6ea80ca9e61594f35e434ce208ed5f3ca8"
     }
    ],
    "licenses": [
     {
      "license": {
-      "name": "Apache Software License"
+      "name": "Apache 2.0 License"
      }
     }
    ],
@@ -4663,6 +4719,10 @@
     {
      "name": "backend",
      "value": "needed by a package"
+    },
+    {
+     "name": "frontend",
+     "value": "needed by a package"
     }
    ]
   },
@@ -4686,6 +4746,10 @@
     }
    ],
    "properties": [
+    {
+     "name": "backend",
+     "value": "needed by a package"
+    },
     {
      "name": "frontend",
      "value": "needed by a package"
