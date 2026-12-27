@@ -23,7 +23,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N12** Stores vectors with 8 bits or 1 bit per number and compares the best ones again exactly
 - [ ] **N13** Shortens the vectors and measures the loss
 - [ ] **N14** Learns the weights of the three searches with cross-validation
-- [ ] **N18** Explains why a certain passage was not found: rights, rank in each search, reranker, threshold
+- [x] **N18** Explains why a certain passage was not found: rights, rank in each search, reranker, threshold (`test_explain.py`). `POST /retrieve/explain` names one stage for every passage: found by which search, cut before the reranker, below the threshold and so on. A forbidden passage looks like one that does not exist
 - [ ] **N28** Tests every risk of the OWASP list for agents (ASI01 to ASI10) with real attacks
 - [ ] **N32** Hides marks in prompts and restricted documents, and raises an alarm if one appears in an answer
 - [ ] **N33** Tests the access rights with thousands of random tenants, roles and documents

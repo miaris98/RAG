@@ -22,6 +22,7 @@ from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
 from app.observability import otel
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
+from app.retrieval.explain import SearchWatch
 from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, of_length_one, stored_roles
 from app.retrieval.poisoning import limit_floods
 from app.retrieval.postprocessor import context_postprocessor
@@ -307,8 +308,12 @@ class HybridRetrievalEngine:
         sparse_weight: float = settings.sparse_weight,
         graph_weight: float = 0.85,
         semantic_id_prefix: Optional[str] = None,
+        watch: Optional[SearchWatch] = None,
     ) -> List[RetrievedChunk]:
-        """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking."""
+        """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking.
+
+        `watch` writes down every step for an explanation. It changes nothing in the result.
+        """
         otel.note(gen_ai__retrieval__top_k=top_k)
         self._funnels.last = {}
         self._load_stored_copy(wait=False)
@@ -319,6 +324,8 @@ class HybridRetrievalEngine:
             authorized, routed_shards, pruned_shards_count = self._authorized_chunk_ids(
                 tenant_id, user_roles, semantic_id_prefix=semantic_id_prefix
             )
+        if watch is not None:
+            watch.authorized = authorized
         substage_latencies["rbac_prefilter_ms"] = round((time.perf_counter() - t_rbac) * 1000.0, 3)
         total_corpus = len(index.order)
         if not total_corpus:
@@ -395,6 +402,8 @@ class HybridRetrievalEngine:
                     )
                 for ranking in rankings:
                     best = self._best(ranking, authorized, settings.retrieval_top_k_dense)
+                    if watch is not None:
+                        watch.saw("dense", ranking, best, settings.retrieval_top_k_dense)
                     for rank_idx, (cid, sim) in enumerate(best, start=1):
                         if cid not in dense_ranks_per_chunk or rank_idx < dense_ranks_per_chunk[cid]:
                             dense_ranks_per_chunk[cid] = rank_idx
@@ -419,6 +428,8 @@ class HybridRetrievalEngine:
                 ]
                 indexed_scores.sort(key=lambda x: x[1], reverse=True)
                 best = self._best(indexed_scores, authorized, settings.retrieval_top_k_sparse)
+                if watch is not None:
+                    watch.saw("bm25", indexed_scores, best, settings.retrieval_top_k_sparse)
                 for rank_idx, (cid, b_score) in enumerate(best, start=1):
                     if cid not in sparse_ranks_per_chunk or rank_idx < sparse_ranks_per_chunk[cid]:
                         sparse_ranks_per_chunk[cid] = rank_idx
@@ -437,6 +448,8 @@ class HybridRetrievalEngine:
                 top_k=SPARE * settings.retrieval_top_k_dense,
             )
             best = self._best(graph_hits, authorized, settings.retrieval_top_k_dense)
+            if watch is not None:
+                watch.saw("graph", graph_hits, best, settings.retrieval_top_k_dense)
             for rank_idx, (cid, g_score) in enumerate(best, start=1):
                 graph_ranks_per_chunk[cid] = rank_idx
                 graph_scores_per_chunk[cid] = g_score
@@ -531,6 +544,9 @@ class HybridRetrievalEngine:
             reverse=True,
         )
 
+        if watch is not None:
+            watch.fused = list(candidates)
+
         # 5. Small-to-Big Parent Deduplication
         if promote_parents:
             deduped_by_parent: Dict[str, RetrievedChunk] = {}
@@ -547,14 +563,21 @@ class HybridRetrievalEngine:
                 reverse=True,
             )
         deduped_candidates_count = len(candidates)
+        if watch is not None:
+            watch.merged, watch.threshold = list(candidates), settings.relevance_threshold
         substage_latencies["rrf_and_parent_promotion_ms"] = round((time.perf_counter() - t_rrf) * 1000.0, 3)
 
         # 6. Stage 2: Cross-Encoder Reranking + Negation Adjustment + MMR Diversity
         t_rerank = time.perf_counter()
         pruned_chunks: List[Dict[str, Any]] = []
         if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
-            pool = limit_floods(candidates, text_of=lambda c: c.content, limit=max(top_k * 3, 12))
-            reranked = self._reranker.rerank(primary_query, pool, top_k=max(top_k * 2, top_k))
+            pool_limit = max(top_k * 3, 12)
+            pool = limit_floods(candidates, text_of=lambda c: c.content, limit=pool_limit)
+            ranked = self._reranker.rerank(primary_query, pool, top_k=len(pool))
+            if watch is not None:
+                watch.pool, watch.pool_limit, watch.threshold = pool, pool_limit, self._reranker.relevance_threshold
+                watch.reranked = [(c.chunk_id, c.calibrated_prob) for c in ranked]
+            reranked = ranked[: top_k * 2]
             reranked = context_postprocessor.apply_negation_adjustment(primary_query, reranked)
             final_chunks = context_postprocessor.select_mmr(reranked, top_k=top_k)
             selected_ids = {c.chunk_id for c in final_chunks}
@@ -639,6 +662,11 @@ class HybridRetrievalEngine:
         """The passages that are no longer there."""
         with self._lock:
             return [chunk_id for chunk_id in chunk_ids if chunk_id not in self._chunks_by_id]
+
+    def is_unchanged(self, chunk: ChunkRecord) -> bool:
+        """False if somebody erased or replaced the passage since a search read it."""
+        with self._lock:
+            return self._chunks_by_id.get(chunk.chunk_id) is chunk
 
     def erase_document(self, doc_id: str) -> Tuple[int, str]:
         """The number of passages, and if the copy in Milvus is erased or still waiting for Milvus."""

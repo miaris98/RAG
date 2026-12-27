@@ -79,6 +79,7 @@ from app.security.access import (
 )
 from app.security.zero_trust import MCP_AUDIENCE
 from app.retrieval.embeddings import ModelRegistry
+from app.retrieval.explain import ExplainRequest, explain_search
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.prefix_cache import prefix_cache
@@ -471,6 +472,27 @@ def debug_retrieve(req: RetrieveDebugRequest, who: Caller = Depends(caller)):
         "retrieval_funnel": retrieval_engine.get_last_funnel(),
         "results": [c.model_dump() for c in chunks],
     }
+
+
+@app.post("/retrieve/explain")
+def explain_retrieve(req: ExplainRequest, who: Caller = Depends(caller)):
+    """Says for a passage, or for each passage of a document, at which stage of the search it dropped out."""
+    req = within_rights(req, who)
+    if not req.query or not req.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty.")
+    explanation = explain_search(
+        retrieval_engine,
+        req.query,
+        req.tenant_id,
+        req.user_roles,
+        passage_id=req.passage_id,
+        document_id=req.document_id,
+        mode=req.retrieval_mode,
+        top_k=req.top_k,
+    )
+    if explanation is None:  # the same answer for a forbidden passage, so that nobody learns what exists
+        raise HTTPException(status_code=404, detail="This passage does not exist.")
+    return explanation
 
 
 @app.post("/query-stream")

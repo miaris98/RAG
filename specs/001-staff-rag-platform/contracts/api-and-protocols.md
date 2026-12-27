@@ -24,7 +24,7 @@ Name, tenant and roles come only from the signed header `X-Service-Token`. A tok
 | Caller | Rights | Endpoints |
 | :--- | :--- | :--- |
 | Anybody | No token needed | `/health`, `/health/resilience`, `/metrics`, `/metrics/prometheus`, `/.well-known/agent.json`, `/agent/subagents`, `/cache/stats`, `/data/boundaries`, `/discovery/services`, `/inventory/*`, `/security/verify`, and `GET` on `/ops/*` |
-| Reader | Documents of the roles in the token, own tenant. Without a token: public documents of the tenant `default` | `/retrieve`, `/query-stream`, `/submit-job`, `/get-job/{job_id}` (own jobs only), `/query-structured`, `/agent/*`, `/a2a`, `POST /feedback`, and the lists `/corpus`, `/documents` and `/cqrs/read-model` (visible documents only) |
+| Reader | Documents of the roles in the token, own tenant. Without a token: public documents of the tenant `default` | `/retrieve`, `/retrieve/explain`, `/query-stream`, `/submit-job`, `/get-job/{job_id}` (own jobs only), `/query-structured`, `/agent/*`, `/a2a`, `POST /feedback`, and the lists `/corpus`, `/documents` and `/cqrs/read-model` (visible documents only) |
 | Writer | A role in `AGENT_WRITE_ROLES`, own tenant | `/ingest*`, `/saga/ingest`, `/cache/prewarm`, `DELETE /documents/{doc_id}` |
 | Auditor | `compliance` or `admin` of the tenant `default` | `/audit-logs`, `/compliance/audit-report`, `/traces*`, `GET /feedback`, `/corpus/shards-and-clusters` |
 | Operator | `admin` of the tenant `default` | `DELETE /corpus`, `/ingest-sample`, `/evaluate`, `POST /ops/*`, `POST /discovery/*`, `/security/token`, and erasing documents of every tenant |
@@ -49,6 +49,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
 | `POST` | `/retrieve` | Executes Pre-Filtered RBAC + Tri-Modal Hybrid Retrieval (with optional `semantic_id_prefix`) without LLM generation. |
+| `POST` | `/retrieve/explain` | Says for a passage (`passage_id`) or each passage of a document (`document_id`) at which stage of the search it dropped out, with its ranks and scores. A forbidden passage gives the same `404` as an unknown one. |
 | `POST` | `/query-stream` | Streams live LangGraph node progression and final cited response via Server-Sent Events (`text/event-stream`). |
 | `POST` | `/submit-job` | Enqueues an asynchronous RAG query job into RabbitMQ (`rag_jobs`) with local thread fallback. |
 | `GET` | `/get-job/{job_id}` | Polls status, grounded answer, tools used, and `PipelineTrace` for a submitted job. |
