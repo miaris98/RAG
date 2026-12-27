@@ -34,6 +34,7 @@ from app.config import settings
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.models import PipelineTrace, QueryInput
+from app.observability import otel
 from app.observability.cost import cost_for_trace
 from app.observability.metrics import llm_circuit_breaker
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
@@ -162,9 +163,12 @@ def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds:
                 options["tools"] = tools
             return ModelRegistry.get_llm().bind(**options).invoke(messages)
 
-    return retry_with_backoff(
-        attempt, max_attempts=2, base_delay_sec=0.01, jitter_ratio=0.1, circuit_breaker=llm_circuit_breaker
-    )
+    with otel.chat():
+        reply = retry_with_backoff(
+            attempt, max_attempts=2, base_delay_sec=0.01, jitter_ratio=0.1, circuit_breaker=llm_circuit_breaker
+        )
+        otel.note_reply(reply)
+        return reply
 
 
 def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
@@ -304,7 +308,8 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                 if state["approvals"].get(call["id"]) is not True:
                     entry.update(status="declined", evidence=True)
                     raise ToolError("The person declined this action. Do not try it again.")
-            result = tool.run(arguments, context.caller, passages)
+            with otel.span("execute_tool", tool.name, gen_ai__tool__name=tool.name, gen_ai__tool__type="function"):
+                result = tool.run(arguments, context.caller, passages)
             text = result.text
             entry.update(status="ok", evidence=result.evidence, result=result.summary or text)
             if result.passages is not None:
@@ -452,6 +457,20 @@ def _open_session(caller: Caller, session_id: str):
 
 
 def _run(graph_input: Any, context: RunContext, session_id: str) -> Dict[str, Any]:
+    with otel.span(
+        "invoke_agent",
+        "tool_agent",
+        gen_ai__agent__name="tool_agent",
+        gen_ai__agent__invocation__root=True,
+        gen_ai__conversation__id=context.thread_id,
+    ):
+        output = _run_graph(graph_input, context, session_id)
+        otel.note(rag__status=output["status"])
+        otel.note_output(output)
+        return output
+
+
+def _run_graph(graph_input: Any, context: RunContext, session_id: str) -> Dict[str, Any]:
     graph = _builder.compile(checkpointer=agent_sessions.saver)
     config = {"configurable": {"thread_id": context.thread_id}, "recursion_limit": 4 * context.limits.steps + 5}
     snapshot = None

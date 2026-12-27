@@ -10,6 +10,7 @@ from app.config import settings
 from app.guardrails.security import guardrails
 from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
+from app.observability import otel
 from app.observability.metrics import llm_circuit_breaker
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
@@ -374,6 +375,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     llm = ModelRegistry.get_llm()
                     uncounted_calls += 1  # until the numbers are here: a call that breaks off may cost money too
                     response = llm.invoke(prompt)
+                    otel.note_reply(response)
                     usage = getattr(response, "usage_metadata", None) or {}
                     if usage.get("input_tokens") and usage.get("output_tokens") is not None:
                         uncounted_calls -= 1
@@ -381,13 +383,14 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     tokens_out += usage.get("output_tokens", 0)
                     return str(response.content).strip()
 
-            draft = retry_with_backoff(
-                _invoke_llm,
-                max_attempts=2,
-                base_delay_sec=0.01,
-                jitter_ratio=0.1,
-                circuit_breaker=llm_circuit_breaker,
-            )
+            with otel.chat():
+                draft = retry_with_backoff(
+                    _invoke_llm,
+                    max_attempts=2,
+                    base_delay_sec=0.01,
+                    jitter_ratio=0.1,
+                    circuit_breaker=llm_circuit_breaker,
+                )
             if not draft:
                 draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
         except Exception as exc:

@@ -19,6 +19,7 @@ import numpy as np
 
 from app.config import settings
 from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
+from app.observability import otel
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
 from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, of_length_one, stored_roles
@@ -293,6 +294,7 @@ class HybridRetrievalEngine:
                 authorized[cid] = chk
         return authorized, routed_shards, pruned_shards_count
 
+    @otel.span("retrieval")
     def retrieve(
         self,
         queries: List[str],
@@ -307,6 +309,7 @@ class HybridRetrievalEngine:
         semantic_id_prefix: Optional[str] = None,
     ) -> List[RetrievedChunk]:
         """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking."""
+        otel.note(gen_ai__retrieval__top_k=top_k)
         self._funnels.last = {}
         self._load_stored_copy(wait=False)
         substage_latencies: Dict[str, float] = {}

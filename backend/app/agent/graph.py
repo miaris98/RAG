@@ -23,7 +23,7 @@ from app.guardrails.audit import audit_logger
 from app.guardrails.output_links import clean_links, hosts_for_the_log, known_addresses
 from app.memory.conversation import conversation_memory
 from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
-from app.observability import cost, quality
+from app.observability import cost, otel, quality
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
 from app.retrieval.hybrid import retrieval_engine
@@ -227,6 +227,13 @@ def _save_in_cache(
 
 def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     """Runs the compiled LangGraph workflow with Labeled-Query Sidecar & Semantic Cache lookup."""
+    with otel.workflow("rag_pipeline"):
+        output = _run_pipeline(query_input)
+        otel.note_output(output)
+        return output
+
+
+def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     t_start = time.perf_counter()
 
     # 0. Vetted Golden Labeled-Query Sidecar (Block / Instacart pattern)
@@ -285,6 +292,11 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
 
 def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
     """Yields Server-Sent Events (SSE) for real-time LangGraph node progression and final output."""
+    with otel.streamed_workflow("rag_pipeline") as running:
+        yield from otel.in_steps(running, _stream_pipeline(query_input))
+
+
+def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
     t_start = time.perf_counter()
 
     visit = enter(query_input)
@@ -305,6 +317,7 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
             trace.update(tokens_in=0, tokens_out=0, cost=0.0)  # this answer cost nothing
             out = {"answer": cached["answer"], "tools": ["semantic_cache"] + cached["tools"], "trace": trace}
             _record_observability_and_audit(query_input, out, visit)
+            otel.note_output(out)
             yield f"data: {json.dumps({'event': 'stage', 'node': 'semantic_cache', 'status': 'hit', 'latency_ms': cache_ms})}\n\n"
             yield f"data: {json.dumps({'event': 'final', **out})}\n\n"
             return
@@ -322,4 +335,5 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
     _save_in_cache(query_input, output, state.get("relevant_chunks") or [], visit)
 
     _record_observability_and_audit(query_input, output, visit)
+    otel.note_output(output)
     yield f"data: {json.dumps({'event': 'final', **output})}\n\n"

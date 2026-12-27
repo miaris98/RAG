@@ -54,7 +54,7 @@ from app.models import (
     StructuredQueryResponse,
     UserFeedbackRequest,
 )
-from app.observability import quality
+from app.observability import otel, quality
 from app.observability.feedback import feedback_store
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
@@ -93,15 +93,17 @@ from mcp_server import McpEndpoint
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Prepares the signing key, and starts the RabbitMQ worker, the MCP server and the quality monitor."""
+    """Prepares the signing key, and starts the RabbitMQ worker, the MCP server, the quality monitor and the export of traces."""
     zero_trust_auth.prepare()
     start_background_worker()
     quality.quality_monitor.enabled = True
+    otel.start()
     try:
         async with mcp_endpoint.running():
             yield
     finally:
         quality.quality_monitor.enabled = False
+        otel.stop()
 
 
 mcp_endpoint = McpEndpoint()
