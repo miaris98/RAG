@@ -36,7 +36,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N09** Changes questions without changing their meaning (typos, case, word order) and compares what is found
 - [ ] **N17** Corrects typos with the vocabulary of the documents, and never changes known words or ids
 - [ ] **N19** Answers questions about an earlier state of the documents ("as of" a date)
-- [ ] **N21** Removes old tool results from the context of the agent and can fetch them again
+- [x] **N21** Removes old tool results from the context of the agent and can fetch them again (`test_agent_context.py`). In a scripted run of ten steps with a limit of 3,000 tokens, the sent messages sum up to 22,000 instead of 36,700 tokens, with the same answer. The saved runs never reach the default limit of 5,000, so it is mainly a protection for long sessions
 - [ ] **N22** Remembers facts about a user across sessions, with source, expiry date and deletion
 - [x] **N23** Notices that the agent goes in circles and stops it (`test_agent_circles.py`). It must answer after two steps in a row that brought nothing new. On the saved runs, this would have saved 9 of 207 calls and lost no evidence. Stopping after one would have lost the first evidence of 4 questions: [report](../../evals/reports/agent-path.md)
 - [ ] **N25** Continues after a crash without doing an action twice

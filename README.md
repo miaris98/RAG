@@ -207,7 +207,7 @@ Invoke-RestMethod http://127.0.0.1:8000/agent/query -Method Post -ContentType "a
 ```
 
 - **Identity:** the caller's name and roles come from a signed `X-Service-Token`. Without one, the caller can only read public documents. No tool has an argument for tenant or roles, so the model cannot change them.
-- **Limits:** a run stops after 6 model calls, 120 seconds or 20,000 tokens. Change this with `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS` and `AGENT_MAX_TOKENS`.
+- **Limits:** a run stops after 6 model calls, 120 seconds or 20,000 tokens. Change this with `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS` and `AGENT_MAX_TOKENS`. If the conversation grows beyond about 5,000 tokens (`AGENT_CONTEXT_TOKENS`), old tool results are left out, and the model can fetch them again. After two steps in a row that brought nothing new, it must answer.
 - **Changes need a person:** only the roles in `AGENT_WRITE_ROLES` (`compliance` and `admin`) are offered tools that add or delete a document. The run then pauses and returns `needs_approval` with the exact action. Nothing happens until the same user calls `POST /agent/approve`.
 - **Nothing confidential goes to the web:** once the agent has read a document that is not public, web search stays closed for the rest of the session.
 - **Sessions:** send the returned `session_id` with the next question to continue. Sessions are saved in `agent_sessions.sqlite`, survive a restart and are deleted after 30 days without use. Erasing a document also deletes every session that read it.

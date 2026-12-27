@@ -55,6 +55,8 @@ class RAGSettings:
     agent_max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "6")))
     agent_max_seconds: float = field(default_factory=lambda: float(os.getenv("AGENT_MAX_SECONDS", "120")))
     agent_max_tokens: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_TOKENS", "20000")))
+    # Above this, old tool results leave the conversation. The tools and the reply need another 1,700 of 8,192 tokens.
+    agent_context_tokens: int = field(default_factory=lambda: int(os.getenv("AGENT_CONTEXT_TOKENS", "5000")))
     # Erasures that Milvus has not done yet, see milvus_copy.py. It holds ids and no texts.
     erasures_db: str = field(default_factory=lambda: os.getenv("ERASURES_DB", "erasures.sqlite"))
     agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))

@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field, replace
-from typing import Annotated, Any, Dict, List, Optional, TypedDict
+from typing import Annotated, Any, Dict, List, Optional, Set, Tuple, TypedDict
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
@@ -26,6 +26,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
+from app.agent.context import read_again_tool, shorten
 from app.agent.graph import _record_observability_and_audit, remove_unknown_links
 from app.agent.nodes import (
     _build_extractive_fallback_answer,
@@ -129,10 +130,16 @@ class AgentState(TypedDict, total=False):
 # --- nodes ---
 
 
-def _prompt(state: AgentState) -> List[AnyMessage]:
-    """The rules, the earlier questions and answers without their passages, and everything of this question."""
-    messages = state["messages"]
-    start = next(i for i, message in enumerate(messages) if message.id == state["question_id"])
+def _this_question(state: AgentState) -> int:
+    return next(i for i, message in enumerate(state["messages"]) if message.id == state["question_id"])
+
+
+def _prompt(state: AgentState) -> Tuple[List[AnyMessage], Set[int]]:
+    """The rules, the earlier questions and answers without their passages, and this question with its tool results.
+
+    If that is too long, the oldest results are left out. Their numbers come second.
+    """
+    messages, start = state["messages"], _this_question(state)
     earlier: List[AnyMessage] = []
     for message in messages[:start]:
         if isinstance(message, HumanMessage) or (isinstance(message, AIMessage) and message.content and not message.tool_calls):
@@ -141,7 +148,11 @@ def _prompt(state: AgentState) -> List[AnyMessage]:
     sent = [SystemMessage(prompt("agent_rules").text), *earlier[-EARLIER_MESSAGES:], *messages[start:]]
     if state["reminded"] and not state["tool_calls"]:
         sent.append(HumanMessage(prompt("agent_reminder").text))
-    return sent
+    return shorten(sent, settings.agent_context_tokens)
+
+
+def _tools(state: AgentState, context: RunContext, gone: Set[int]) -> Dict[str, Tool]:
+    return {**context.tools, **read_again_tool(state["messages"][_this_question(state):], gone)}
 
 
 def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds: float) -> AIMessage:
@@ -182,8 +193,10 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
     # After a deletion the model can only report it: every further step would save the deleted text again.
     circles = state.get("idle_steps", 0) >= MAX_IDLE_STEPS
     last_step = state["erased"] or circles or state["steps"] + 1 >= limits.steps
-    messages = _prompt(state) + ([HumanMessage(prompt("agent_last_step").text)] if last_step else [])
-    tools = [] if last_step else [tool.schema() for tool in runtime.context.tools.values()]
+    messages, gone = _prompt(state)
+    if last_step:
+        messages.append(HumanMessage(prompt("agent_last_step").text))
+    tools = [] if last_step else [tool.schema() for tool in _tools(state, runtime.context, gone).values()]
     try:
         passages, caller = shown(state["passages"]), runtime.context.caller
         reply = _ask_model(canary.mark_messages(messages, passages), tools, remaining)
@@ -284,8 +297,9 @@ def _remember_documents(thread_id: str, passages: List[Dict[str, Any]]) -> None:
 def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     started = now()
     context = runtime.context
-    tools = context.tools
     reply = state["messages"][-1]
+    _, gone = _prompt({**state, "messages": state["messages"][:-1]})  # what the model did not see when it wrote the reply
+    tools = _tools(state, context, gone)
     change = _change(reply, context)
     passages, log, answers = state["passages"], list(state["tool_calls"]), []
     erased, restricted = state["erased"], state.get("read_restricted", False)
@@ -293,13 +307,15 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
 
     for number, call in enumerate(reply.tool_calls):
         entry = {"tool": call["name"], "arguments": call["args"], "status": "error", "evidence": False}
-        same = [e for e in log if (e["tool"], e["arguments"]) == (call["name"], call["args"])]
+        same = [n for n, e in enumerate(log, start=1) if (e["tool"], e["arguments"]) == (call["name"], call["args"])]
         try:
             if call["name"] not in tools:
                 raise ToolError(f"There is no tool '{call['name']}'. You can use: {', '.join(tools)}.")
             if number >= MAX_CALLS_PER_REPLY:
                 raise ToolError(f"Only {MAX_CALLS_PER_REPLY} tool calls at a time.")
-            if same:
+            if same and same[0] in gone:
+                raise ToolError(f"You already made this call. Call read_again with result={same[0]} to see its result.")
+            if same and call["name"] != "read_again":
                 raise ToolError("You already made this call. Use its result above, or try something else.")
             tool = tools[call["name"]]
             arguments = tool.arguments(**call["args"])
