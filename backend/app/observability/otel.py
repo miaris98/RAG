@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
-from typing import Any, Dict, Iterable, Iterator, Optional, TypeVar
+from typing import Any, Dict, Iterable, Iterator, Mapping, Optional, TypeVar
 from urllib.parse import urlsplit
 
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.trace import Span, SpanKind, StatusCode
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from app.config import settings
 from app.prompts import Prompt
@@ -50,17 +52,30 @@ def stop() -> None:
     _tracer, _provider = trace.NoOpTracer(), None
 
 
+def parent_from(carrier: Optional[Mapping[str, Any]]) -> Context:
+    """The step of another program that sent `traceparent`. Without a usable one, a new trace begins."""
+    texts = {name: value for name, value in (carrier or {}).items() if isinstance(value, str)}
+    return TraceContextTextMapPropagator().extract(texts)
+
+
 def _failed(span: Span, error: BaseException) -> None:
     span.set_attribute("error.type", type(error).__name__)
     span.set_status(StatusCode.ERROR)
 
 
 @contextmanager
-def span(operation: str, name: str = "", kind: SpanKind = SpanKind.INTERNAL, **attributes: Any) -> Iterator[Span]:
+def span(
+    operation: str, name: str = "", kind: SpanKind = SpanKind.INTERNAL, parent: Optional[Context] = None, **attributes: Any
+) -> Iterator[Span]:
     """Everything that happens inside belongs to this step. Also usable as a decorator."""
     values = {"gen_ai.operation.name": operation, **_dotted(attributes)}
     with _tracer.start_as_current_span(
-        f"{operation} {name}".strip(), kind=kind, attributes=values, record_exception=False, set_status_on_exception=False
+        f"{operation} {name}".strip(),
+        context=parent,
+        kind=kind,
+        attributes=values,
+        record_exception=False,
+        set_status_on_exception=False,
     ) as current:
         try:
             yield current

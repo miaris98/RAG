@@ -102,6 +102,10 @@ class ZeroTrustTokenAuthority:
             raise ZeroTrustError(f"Set ZERO_TRUST_JWT_SECRET to a random text of at least {MIN_KEY_LENGTH} characters.")
         return self._secret
 
+    def key_for(self, purpose: str) -> bytes:
+        """Another key for each purpose, so that nothing sealed for one can be used for another."""
+        return hmac.new(self._key(), purpose.encode("utf-8"), hashlib.sha256).digest()
+
     def _prune_jti_unlocked(self, now: float) -> None:
         expired = [jti for jti, exp_ts in self._seen_jti.items() if exp_ts < now]
         for jti in expired:

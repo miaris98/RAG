@@ -45,7 +45,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Wave 4
 
-- [ ] **N26** Checks the MCP server against the version 2026-07-28 of the protocol
+- [x] **N26** Checks the MCP server against the version 2026-07-28 of the protocol (`test_mcp_protocol.py`). [A table](../../docs/MCP_PROTOCOL_2026_07_28.md) goes through all 28 changes: 15 done, 13 not needed, none missing. Tests that send plain HTTP show each one that is done. The check found four weak points, all repaired: a pending confirmation was lost with a restart, the server announced messages that it never sends, its version was empty, and traces ended at its door
 - [ ] **N38** Notices that two documents state different values and tells the user
 - [ ] **N47** Gives each request a time budget and skips optional steps if it runs out
 - [ ] **N49** Turns bad ratings into candidates for test questions that a person accepts or rejects

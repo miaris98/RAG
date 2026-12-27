@@ -54,6 +54,9 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
 - **Somebody who may add documents can still mislead the app.** Many copies of one text no longer fill the search result. But one well-written false document, or many reworded ones, still get in ([measured](docs/BASELINE.md#poisoned-documents)).
 - **Two small traces of other tenants are visible.** The keyword search weighs words by how rare they are in all documents, also in those that the caller may not read. And `/retrieve` shows how many passages all tenants have together. Neither shows any text.
+- **Two sources with the same title and text share one document.** If `/ingest/cdc` gets both and one source deletes its page, the text is gone for the other one too.
+- **Earlier versions of documents are only in the memory.** With `DOCUMENT_HISTORY=true`, a question can ask for an earlier date, but after a restart the old versions are gone. Only `/ingest/cdc` makes them, and there is no limit on how many are kept.
+- **Erasing a person has limits too.** The audit log keeps who approved or erased something, and the documents that the person added stay. Questions in the traces and in the answer cache stay as well, because they do not say who asked. Agent sessions that an older version of the app saved do not know their user.
 - **Hidden marks are a tripwire and not a wall.** With `CANARY_MARKS=true`, an answer that copies the instructions or a restricted document is stopped. A summary or half a mark gets through. They are off by default, because their effect on normal answers is not measured.
 - **Questions with "not" follow a rule that is not consistent.** It lowers the score of a passage after the decision whether it is relevant, so a passage just below the threshold can stay in the prompt ([measured](docs/BASELINE.md#measured-ai-engineering-wave-2)).
 - **The containers have no fixed version hash,** and neither do the GitHub actions. The models and the packages that the app names itself are fixed ([list](docs/bill-of-materials.cdx.json)). The packages for fine-tuning are not in the list.
@@ -225,7 +228,7 @@ The model must support tool calls and needs a context of about 8,000 tokens. Sta
 
 ## Connect an MCP Client (Optional)
 
-[MCP](https://modelcontextprotocol.io) lets other AI programs, such as Claude Desktop, Claude Code or an IDE, use the tools of this platform: search the documents, read the live service tables, classify a text, and add or erase a document.
+[MCP](https://modelcontextprotocol.io) lets other AI programs, such as Claude Desktop, Claude Code or an IDE, use the tools of this platform: search the documents, read the live service tables, classify a text, and add or erase a document. The server speaks the [newest version of the protocol](docs/MCP_PROTOCOL_2026_07_28.md) and older ones.
 
 ### The quick way: the client starts the server
 

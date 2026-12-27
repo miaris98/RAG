@@ -19,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
+from app import __version__
 from app.a2a.server import a2a_manager, build_agent_card
 from app.agent import user_memory
 from app.agent.graph import execute_rag_pipeline, stream_rag_pipeline_sse
@@ -120,7 +121,7 @@ app = FastAPI(
         "Production-grade Agentic & Corrective RAG (CRAG / Self-RAG) microservice featuring "
         "Two-Stage Hybrid Retrieval (Milvus Dense + BM25 RRF + Cross-Encoder Reranking) and built-in IR Evaluation."
     ),
-    version="2.0.0",
+    version=__version__,
     lifespan=lifespan,
 )
 app.add_middleware(APIGatewayMiddleware)
