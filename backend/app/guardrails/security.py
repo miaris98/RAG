@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
+from app.supply_chain import pinned_revision
 from app.retrieval.embeddings import ModelGate
 
 
@@ -196,7 +197,7 @@ class _GlinerPIIRegistry:
             if cls._backend_status.startswith("fallback:") and cls._loaded_model_name == model_name:
                 return None
             try:
-                cls._model = _import_detector().from_pretrained(model_name)
+                cls._model = _import_detector().from_pretrained(model_name, revision=pinned_revision(model_name))
                 cls._loaded_model_name = model_name
                 cls._backend_status = f"GLiNER({model_name})"
             except Exception as exc:

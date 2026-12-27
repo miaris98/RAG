@@ -1,0 +1,64 @@
+{
+  "about": "Every model that this repository names, with the exact version. The app loads these versions, not the newest ones. For Ollama the version is the SHA-256 of the manifest, which `ollama list` shows shortened.",
+  "models": {
+    "sentence-transformers/all-MiniLM-L6-v2": {
+      "source": "huggingface",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "licence": "Apache-2.0",
+      "used_for": "Turns passages and questions into vectors",
+      "files": {"model.safetensors": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"}
+    },
+    "cross-encoder/ms-marco-MiniLM-L-6-v2": {
+      "source": "huggingface",
+      "revision": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
+      "licence": "Apache-2.0",
+      "used_for": "Reranks the passages",
+      "files": {"model.safetensors": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae"}
+    },
+    "urchade/gliner_multi_pii-v1": {
+      "source": "huggingface",
+      "revision": "1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d",
+      "licence": "Apache-2.0",
+      "used_for": "Finds names and addresses",
+      "files": {"pytorch_model.bin": "3003753fba99e40645cf088c7367a2c6211fc174897dc64f1f9c147c29d18d2d"},
+      "note": "The weights exist only in the pickle format, which can hold code. The library loads them with weights_only, which refuses code."
+    },
+    "microsoft/mdeberta-v3-base": {
+      "source": "huggingface",
+      "revision": "a0484667b22365f84929a935b5e50a51f71f159d",
+      "licence": "MIT",
+      "used_for": "Splits text into tokens for urchade/gliner_multi_pii-v1, no weights are loaded",
+      "files": {"spm.model": "13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3"},
+      "note": "The GLiNER library downloads this by itself and offers no way to name a version, so the version is recorded but not enforced. `scripts/bill_of_materials.py files` compares the hash."
+    },
+    "ibm-granite/granite-4.0-1b": {
+      "source": "huggingface",
+      "revision": "6a7381ba1f54d684ff508d991aeb7dc580157103",
+      "licence": "Apache-2.0",
+      "used_for": "Base of the fine-tuned evidence grader, only for training",
+      "files": {"model.safetensors": "cc2def9a94efd3a18b21080b053fa64a3f0c329eef357233f0392940179058f4"}
+    },
+    "llama3.1": {
+      "source": "ollama",
+      "revision": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+      "licence": "Llama 3.1 Community License",
+      "used_for": "Writes answers, the default of the app",
+      "files": {"model": "667b0c1932bc6ffc593ed1d03f895bf2dc8dc6df21db3042284a6f4416b06a29"},
+      "note": "Not an open-source licence: it asks for the notice `Built with Llama` and has rules for use."
+    },
+    "granite4.1:3b": {
+      "source": "ollama",
+      "revision": "6fd349357287c7ffc9e38189a93b48ea175d24fc566b38f09cfc564fb7f303eb",
+      "licence": "Apache-2.0",
+      "used_for": "Writes the answers that were measured, and reworded training questions",
+      "files": {"model": "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29"}
+    },
+    "qwen3:4b": {
+      "source": "ollama",
+      "revision": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+      "licence": "Apache-2.0",
+      "used_for": "The AI judge, and the writer of training data",
+      "files": {"model": "3e4cb14174460404e7a233e531675303b2fbf7749c02f91864fe311ab6344e4f"}
+    }
+  }
+}

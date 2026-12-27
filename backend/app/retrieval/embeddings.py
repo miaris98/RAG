@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator, List, Tuple
 
 from app.config import settings
+from app.supply_chain import pinned_revision
 
 
 class ModelGate:
@@ -122,7 +123,9 @@ class ModelRegistry:
                     try:
                         from langchain_huggingface import HuggingFaceEmbeddings
 
-                        cls._embeddings = SharedEmbeddings(HuggingFaceEmbeddings(model_name=settings.embedding_model))
+                        version = {"revision": pinned_revision(settings.embedding_model)}
+                        model = HuggingFaceEmbeddings(model_name=settings.embedding_model, model_kwargs=version)
+                        cls._embeddings = SharedEmbeddings(model)
                         cls._embeddings_backend = f"HuggingFaceEmbeddings({settings.embedding_model})"
                     except Exception as exc:
                         print(f"[ModelRegistry] Falling back to DeterministicFallbackEmbeddings: {exc}")
@@ -139,7 +142,7 @@ class ModelRegistry:
                     try:
                         from sentence_transformers import CrossEncoder
 
-                        cls._reranker = CrossEncoder(settings.reranker_model)
+                        cls._reranker = CrossEncoder(settings.reranker_model, revision=pinned_revision(settings.reranker_model))
                         cls._reranker_backend = f"CrossEncoder({settings.reranker_model})"
                     except Exception as exc:
                         print(f"[ModelRegistry] CrossEncoder fallback activated: {exc}")

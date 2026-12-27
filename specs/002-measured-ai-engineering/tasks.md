@@ -40,7 +40,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N22** Remembers facts about a user across sessions, with source, expiry date and deletion
 - [ ] **N23** Notices that the agent goes in circles and stops it
 - [ ] **N25** Continues after a crash without doing an action twice
-- [ ] **N34** Lists all models, data and packages with version, licence and hash in the CycloneDX format
+- [x] **N34** Lists all models, data and packages with version, licence and hash in the CycloneDX format (`test_bill_of_materials.py`). 8 models with fixed versions, 7 documents, all packages with their packages, and the containers. The app now loads these versions of its models. The first question to the public database found 55 known weaknesses in 4 packages
 - [ ] **N35** Follows where a value comes from, so that text from the web cannot choose the arguments of an action
 
 ## Wave 4
