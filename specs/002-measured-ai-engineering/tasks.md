@@ -1,0 +1,70 @@
+# Tasks 002
+
+> **Spec-Kit Artifact:** `specs/002-measured-ai-engineering/tasks.md`. **What and why:** [spec.md](spec.md). **How:** [plan.md](plan.md).
+
+A task is ticked when its test passes, its number is measured and it is committed. The line then names the test.
+
+## Wave 1
+
+- [ ] **N01** Finds the stage at which each wrong answer failed: search, reranker, prompt, model or refusal
+- [ ] **N02** Draws how many answers are right if the app refuses the uncertain ones (risk and coverage)
+- [ ] **N03** Chooses the refusal threshold with a guarantee on the error rate, or says that the data is too small for one
+- [ ] **N36** Checks that every number, date and id in an answer stands in its passages
+- [ ] **N45** Loads the API with independent arrivals and finds the point where it breaks
+- [ ] **N46** Lets several searches run at the same time
+- [ ] **N30** Attacks the search with poisoned documents and limits their effect
+- [ ] **N31** Removes links and images from answers that could carry data to a stranger
+- [ ] **N41** Exports traces with the names of OpenTelemetry for generative AI
+- [ ] **N42** Counts the cost of each question, by tenant and model
+
+## Wave 2
+
+- [ ] **N06** Scores the way of the agent and not only its answer: needless, repeated, failed and missing tool calls
+- [ ] **N12** Stores vectors with 8 bits or 1 bit per number and compares the best ones again exactly
+- [ ] **N13** Shortens the vectors and measures the loss
+- [ ] **N14** Learns the weights of the three searches with cross-validation
+- [ ] **N18** Explains why a certain passage was not found: rights, rank in each search, reranker, threshold
+- [ ] **N28** Tests every risk of the OWASP list for agents (ASI01 to ASI10) with real attacks
+- [ ] **N32** Hides marks in prompts and restricted documents, and raises an alarm if one appears in an answer
+- [ ] **N33** Tests the access rights with thousands of random tenants, roles and documents
+- [ ] **N39** Keeps prompts in versioned files, with their hash in every trace and run
+- [ ] **N44** Defines service goals with an error budget and alerts on how fast it is used up
+
+## Wave 3
+
+- [ ] **N04** Combines few human labels with many grades of the judge into one honest interval (prediction-powered inference)
+- [ ] **N09** Changes questions without changing their meaning (typos, case, word order) and compares what is found
+- [ ] **N17** Corrects typos with the vocabulary of the documents, and never changes known words or ids
+- [ ] **N19** Answers questions about an earlier state of the documents ("as of" a date)
+- [ ] **N21** Removes old tool results from the context of the agent and can fetch them again
+- [ ] **N22** Remembers facts about a user across sessions, with source, expiry date and deletion
+- [ ] **N23** Notices that the agent goes in circles and stops it
+- [ ] **N25** Continues after a crash without doing an action twice
+- [ ] **N34** Lists all models, data and packages with version, licence and hash in the CycloneDX format
+- [ ] **N35** Follows where a value comes from, so that text from the web cannot choose the arguments of an action
+
+## Wave 4
+
+- [ ] **N26** Checks the MCP server against the version 2026-07-28 of the protocol
+- [ ] **N38** Notices that two documents state different values and tells the user
+- [ ] **N47** Gives each request a time budget and skips optional steps if it runs out
+- [ ] **N49** Turns bad ratings into candidates for test questions that a person accepts or rejects
+- [ ] **N50** Checks documents before they enter: near duplicates, broken text, wrong language, empty pages
+- [ ] **N15** Compares BM25 with a learned sparse model
+- [ ] **N16** Compares the reranker with a late-interaction model (ColBERT)
+- [ ] **N20** Compares small embedding models on the same questions
+- [ ] **N37** Checks each sentence against its source with a small model for entailment
+- [ ] **N48** Moves to a new embedding model without a pause, and back
+
+## Wave 5
+
+- [ ] **N05** Asks the agent every question several times and reports `pass^k`, the chance that all k tries succeed
+- [ ] **N07** Splits answers into claims and measures claim recall and sensitivity to noise
+- [ ] **N08** Adds useless passages and moves the right one, then asks again
+- [ ] **N10** Writes new test questions from documents and filters bad ones, marked as synthetic
+- [ ] **N11** Checks the judge for preferences: long answers, order, format
+- [ ] **N24** Asks a small model first and a larger one only if the small one is unsure
+- [ ] **N27** Asks a question back if the question has several meanings
+- [ ] **N29** Marks text from documents, so that the model can tell it from instructions (spotlighting)
+- [ ] **N40** Says which part of a question the documents do not answer
+- [ ] **N43** Measures the time to the first word and the speed after it

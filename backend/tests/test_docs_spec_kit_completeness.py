@@ -84,3 +84,17 @@ def test_spec_kit_docs_free_of_injection_and_poisoning_signatures():
         content = md_file.read_text(encoding="utf-8")
         for sig in POISONING_SIGNATURES:
             assert not sig.search(content), f"Security signature {sig.pattern} found in {md_file}"
+
+
+def test_the_tasks_of_spec_002_match_the_spec_and_ticked_ones_name_their_test():
+    folder = REPO_ROOT / "specs" / "002-measured-ai-engineering"
+    spec, plan, tasks = ((folder / name).read_text(encoding="utf-8") for name in ("spec.md", "plan.md", "tasks.md"))
+    wanted = re.findall(r"(?m)^\| (N\d\d) \|", spec)
+    assert len(wanted) == len(set(wanted)) == 50
+    assert sorted(re.findall(r"N\d\d", plan.split("## 3. Order")[1])) == wanted
+    lines = re.findall(r"(?m)^- \[([ x])\] \*\*(N\d\d)\*\* (.+)$", tasks)
+    assert sorted(item for _, item, _ in lines) == wanted
+    for done, item, text in lines:
+        tests = re.findall(r"`(test_\w+\.py)`", text)
+        assert not done.strip() or tests, f"{item} is ticked but names no test"
+        assert all((REPO_ROOT / "backend" / "tests" / name).exists() for name in tests), f"{item} names a missing test"
