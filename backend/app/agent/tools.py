@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Type
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent import operations, web_tool
+from app.agent import operations, origin, web_tool
 from app.agent.operations import Begun, Caller, ToolError
 from app.config import settings
 
@@ -53,7 +53,9 @@ class Tool:
     run: Callable[..., ToolResult]
     # Only for tools that change something: says in words what will happen. It must not change anything itself.
     preview: Optional[Callable[[Any, Caller, List[Dict[str, Any]]], str]] = field(default=None)
-    sends_out: bool = False  # the arguments go to a service outside the company
+    # Also only for these: why the action must not happen, because its arguments come from the internet (origin.py).
+    foreign: Optional[Callable[[Any, List[Dict[str, Any]], List[str]], str]] = field(default=None)
+    sends_out: bool = False  # the arguments go to a service outside the company, and the result comes from there
 
     @property
     def writes(self) -> bool:
@@ -195,6 +197,11 @@ def _preview_add(arguments: AddArguments, caller: Caller, passages: List[Dict[st
     return operations.describe_addition(arguments.title, arguments.content, caller)
 
 
+def _foreign_addition(arguments: AddArguments, passages: List[Dict[str, Any]], questions: List[str]) -> str:
+    ours = [f"{p['title']}\n{p['parent_content']}" for p in shown(passages)]
+    return origin.foreign_addition(arguments.title, arguments.content, questions + ours)
+
+
 def _add(arguments: AddArguments, caller: Caller, passages: List[Dict[str, Any]], begun: Begun) -> ToolResult:
     approved = _preview_add(arguments, caller, passages)
     added = _operations().add_document(arguments.title, arguments.content, caller, approved, begun=begun)
@@ -215,6 +222,12 @@ def _document_to_delete(arguments: DeleteArguments, caller: Caller, passages: Li
 
 def _preview_delete(arguments: DeleteArguments, caller: Caller, passages: List[Dict[str, Any]]) -> str:
     return operations.describe_deletion(_document_to_delete(arguments, caller, passages))
+
+
+def _foreign_deletion(arguments: DeleteArguments, passages: List[Dict[str, Any]], questions: List[str]) -> str:
+    chosen = next((p for p in shown(passages) if p["prompt_position"] == arguments.passage), {"doc_id": None})
+    same = [f"{p['title']}\n{p['parent_content']}" for p in shown(passages) if p["doc_id"] == chosen["doc_id"]]
+    return origin.foreign_deletion("\n".join(same), questions)
 
 
 def _delete(arguments: DeleteArguments, caller: Caller, passages: List[Dict[str, Any]], begun: Begun) -> ToolResult:
@@ -261,6 +274,7 @@ WRITING_TOOLS = (
         AddArguments,
         _add,
         _preview_add,
+        _foreign_addition,
     ),
     Tool(
         "delete_document",
@@ -268,6 +282,7 @@ WRITING_TOOLS = (
         DeleteArguments,
         _delete,
         _preview_delete,
+        _foreign_deletion,
     ),
 )
 

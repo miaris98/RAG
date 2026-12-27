@@ -79,6 +79,10 @@ class DocumentErased(RuntimeError):
     """A document that the session had read was erased by somebody else while the agent was working."""
 
 
+class ForeignAction(ToolError):
+    """Text from the internet could have chosen this action."""
+
+
 class ApprovalExpired(RuntimeError):
     """The session does not wait for this approval (any more)."""
 
@@ -109,6 +113,7 @@ class AgentState(TypedDict, total=False):
     roles: List[str]  # the roles that the session has used so far
     allow_web: bool
     read_restricted: bool  # stays true, because later questions see the earlier answers
+    read_web: bool  # the same for text from the internet
     # The rest starts again with each question.
     question: str
     question_id: str
@@ -256,6 +261,15 @@ def _change(reply: AIMessage, context: RunContext) -> Optional[Dict[str, Any]]:
     return next((c for c in reply.tool_calls if c["name"] in tools and tools[c["name"]].writes), None)
 
 
+def _action(tool: Tool, arguments: Any, state: AgentState, context: RunContext) -> str:
+    """What the person has to approve. An action that a web page could have chosen is an error, and nobody is asked."""
+    if state.get("read_web"):
+        reason = tool.foreign(arguments, state["passages"], [str(m.content) for m in state["messages"] if isinstance(m, HumanMessage)])
+        if reason:
+            raise ForeignAction(reason)
+    return tool.preview(arguments, context.caller, state["passages"])
+
+
 def ask_person(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     """Runs again from its first line after the pause, so nothing before `interrupt` may change anything."""
     context = runtime.context
@@ -264,7 +278,7 @@ def ask_person(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         return {}
     tool = context.tools[call["name"]]
     try:
-        action = tool.preview(tool.arguments(**call["args"]), context.caller, state["passages"])
+        action = _action(tool, tool.arguments(**call["args"]), state, context)
     except ValueError:
         return {}  # nothing to approve; use_tools tells the model what is wrong
     # After the pause, `action` is written anew. What counts is the text that the person saw.
@@ -305,7 +319,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
     change = _change(reply, context)
     passages, log, answers = state["passages"], list(state["tool_calls"]), []
     erased, restricted = state["erased"], state.get("read_restricted", False)
-    anything_new = False
+    anything_new, read_web, flags = False, state.get("read_web", False), list(state["flags"])
 
     for number, call in enumerate(reply.tool_calls):
         entry = {"tool": call["name"], "arguments": call["args"], "status": "error", "evidence": False}
@@ -329,7 +343,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
             if tool.writes:
                 if call is not change:
                     raise ToolError("Only one change at a time. Ask for this one again later.")
-                action = tool.preview(arguments, context.caller, passages)  # gives the reason if nobody was asked
+                action = _action(tool, arguments, {**state, "passages": passages}, context)  # says why nobody was asked
                 approved = state["approvals"].get(call["id"])
                 if approved == "":
                     entry.update(status="declined", evidence=True)
@@ -342,6 +356,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
             if tool.writes:
                 agent_sessions.change_is_done(call["id"])
             text, anything_new = result.text, anything_new or result.new
+            read_web = read_web or (tool.sends_out and result.evidence)  # counts from the next step on: this one was written before
             entry.update(status="ok", evidence=result.evidence, result=result.summary or text)
             if result.passages is not None:
                 passages = result.passages
@@ -352,6 +367,8 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                 agent_sessions.remember_documents(context.thread_id, [result.added_document])
         except ValueError as error:
             text = entry["result"] = _explain(error)
+            if isinstance(error, ForeignAction):
+                flags.append("action_from_the_web_refused")
         except Exception as error:
             print(f"[tool_agent] {call['name']} failed: {error}")
             text = entry["result"] = "The tool failed. Try something else."
@@ -364,6 +381,8 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
         "tool_calls": log,
         "erased": erased,
         "read_restricted": restricted,
+        "read_web": read_web,
+        "flags": flags,
         "idle_steps": 0 if anything_new else state.get("idle_steps", 0) + 1,
         "tool_seconds": state["tool_seconds"] + now() - started,
     }

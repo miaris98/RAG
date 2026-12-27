@@ -211,6 +211,7 @@ Invoke-RestMethod http://127.0.0.1:8000/agent/query -Method Post -ContentType "a
 - **Changes need a person:** only the roles in `AGENT_WRITE_ROLES` (`compliance` and `admin`) are offered tools that add or delete a document. The run then pauses and returns `needs_approval` with the exact action. Nothing happens until the same user calls `POST /agent/approve`.
 - **Nothing confidential goes to the web:** once the agent has read a document that is not public, web search stays closed for the rest of the session.
 - **Sessions:** send the returned `session_id` with the next question to continue. Sessions are saved in `agent_sessions.sqlite`, survive a restart and are deleted after 30 days without use. Erasing a document also deletes every session that read it.
+- **Internet:** after the agent has read a web page, it can only store words of yours or of your documents, and only delete a document that you named for deletion. So it cannot save a web page for you. Paste the text into a question instead.
 - **After a crash:** send the same approval again. The agent continues where it stopped, and an approved action never happens twice.
 
 Describe your documents in `AGENT_DOCUMENTS`, for example "HR policies and IT runbooks". The model reads this to decide when to search them.
