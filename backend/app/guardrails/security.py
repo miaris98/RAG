@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
+from app.retrieval.embeddings import ModelGate
 
 
 PLACEHOLDER_SPAN_RE = re.compile(r"\[(?:REDACTED_[A-Z0-9_]+|BLOCKED_INJECTION_ATTEMPT)\]")
@@ -172,6 +173,7 @@ def _import_detector():
 class _GlinerPIIRegistry:
     """Thread-safe lazy singleton loader for GLiNER-PII with graceful offline fallback."""
 
+    gate = ModelGate()
     _lock = threading.Lock()
     _model = None
     _backend_status: str = "uninitialized"
@@ -338,7 +340,8 @@ class SecurityGuardrails:
         while offset < text_len:
             chunk = text[offset : offset + window_size]
             try:
-                preds = ner_model.predict_entities(chunk, label_list, threshold=threshold)
+                with _GlinerPIIRegistry.gate.use():
+                    preds = ner_model.predict_entities(chunk, label_list, threshold=threshold)
             except Exception as exc:
                 print(
                     f"The detector for names and addresses failed at character {offset} of {text_len}, "

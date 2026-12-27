@@ -6,11 +6,69 @@ Fixes two major anti-patterns from the legacy prototype:
 """
 
 import hashlib
+import heapq
+import itertools
 import math
 import threading
-from typing import List, Optional
+import time
+from contextlib import contextmanager
+from typing import Any, Iterator, List, Tuple
 
 from app.config import settings
+
+
+class ModelGate:
+    """One thread at a time uses a model, because its tokenizer does not allow more.
+
+    A question goes before a part of a document. But no part waits more than `patience` seconds longer than a question
+    that came at the same time, so that many questions cannot stop the adding of documents.
+    """
+
+    def __init__(self, patience: float = 5.0):
+        self._patience = patience
+        self._changed = threading.Condition()
+        self._waiting: List[Tuple[float, int]] = []
+        self._numbers = itertools.count()
+        self._busy = False
+
+    @contextmanager
+    def use(self, urgent: bool = True) -> Iterator[None]:
+        with self._changed:
+            place = (time.monotonic() + (0.0 if urgent else self._patience), next(self._numbers))
+            heapq.heappush(self._waiting, place)
+            self._changed.wait_for(lambda: not self._busy and self._waiting[0] == place)
+            heapq.heappop(self._waiting)
+            self._busy = True
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._busy = False
+                self._changed.notify_all()
+
+
+class SharedEmbeddings:
+    """Lets many threads use one embedding model. A document goes through in small parts, so questions wait little."""
+
+    PART = 8
+
+    def __init__(self, model: Any):
+        self._model = model
+        self._gate = ModelGate()
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        vectors: List[List[float]] = [[] for _ in texts]
+        order = sorted(range(len(texts)), key=lambda number: -len(texts[number]))  # similar lengths need less padding
+        for start in range(0, len(order), self.PART):
+            part = order[start : start + self.PART]
+            with self._gate.use(urgent=False):
+                for number, vector in zip(part, self._model.embed_documents([texts[number] for number in part])):
+                    vectors[number] = vector
+        return vectors
+
+    def embed_query(self, text: str) -> List[float]:
+        with self._gate.use():
+            return self._model.embed_query(text)
 
 
 class DeterministicFallbackEmbeddings:
@@ -52,6 +110,7 @@ class ModelRegistry:
     _embeddings_backend: str = "uninitialized"
     _reranker = None
     _reranker_backend: str = "uninitialized"
+    reranker_gate = ModelGate()
     _llm = None
 
     @classmethod
@@ -63,7 +122,7 @@ class ModelRegistry:
                     try:
                         from langchain_huggingface import HuggingFaceEmbeddings
 
-                        cls._embeddings = HuggingFaceEmbeddings(model_name=settings.embedding_model)
+                        cls._embeddings = SharedEmbeddings(HuggingFaceEmbeddings(model_name=settings.embedding_model))
                         cls._embeddings_backend = f"HuggingFaceEmbeddings({settings.embedding_model})"
                     except Exception as exc:
                         print(f"[ModelRegistry] Falling back to DeterministicFallbackEmbeddings: {exc}")

@@ -62,7 +62,8 @@ class CrossEncoderReranker:
 
         if cross_encoder is not None:
             try:
-                raw_scores = cross_encoder.predict(pairs)
+                with ModelRegistry.reranker_gate.use():
+                    raw_scores = cross_encoder.predict(pairs)
                 for chunk, raw_logit in zip(candidates, raw_scores):
                     logit_val = float(raw_logit)
                     # Blend cross-encoder logit probability with lexical anchor bonus for exact identifiers

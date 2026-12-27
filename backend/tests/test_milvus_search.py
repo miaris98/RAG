@@ -33,7 +33,7 @@ def test_milvus_does_the_search(library, monkeypatch):
     def forbidden(*vectors):
         raise AssertionError("the vectors in memory were compared")
 
-    monkeypatch.setattr(hybrid, "cosine_similarity", forbidden)
+    monkeypatch.setattr(retrieval_engine, "_similar_in_memory", forbidden)
     found, where = search()
     assert found[0] == "Key" and where == "milvus" and len(library.searches) == 1
 
@@ -212,7 +212,7 @@ def test_an_erased_document_is_never_found_while_milvus_still_has_it(library):
     library.up = True
     library_delete, FakeMilvus.delete = FakeMilvus.delete, lambda *args, **options: 1 / 0
     try:
-        assert search() == (["Plants"], "memory")
+        assert search() == (["Plants"], "milvus")
     finally:
         FakeMilvus.delete = library_delete
     assert search() == (["Plants"], "milvus")
@@ -238,11 +238,11 @@ def test_a_restart_uses_the_stored_vectors(library, monkeypatch):
     """They were calculated again for every passage, which takes long and lost the late chunking."""
     for number in range(20):
         add(f"Fact number {number} is about topic {number * 7}.", f"Fact {number}")
-    before = dict(retrieval_engine._dense_vectors)
+    before = {key: vector.tolist() for key, vector in retrieval_engine._dense_vectors.items()}
     restart(monkeypatch, library)
     texts = count_embedded(monkeypatch)
     assert len(titles()) == 22 and len(texts) <= milvus_copy.SAMPLE
-    assert retrieval_engine._dense_vectors == before
+    assert {key: vector.tolist() for key, vector in retrieval_engine._dense_vectors.items()} == before
 
 
 def test_vectors_of_another_model_are_replaced(library, monkeypatch):

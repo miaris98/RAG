@@ -1,0 +1,47 @@
+"""The load test sends requests at fixed times, no matter if the API keeps up. These are the parts without a network."""
+
+import pytest
+
+from app.evaluation.load import Reply, arrivals, breaking_point, load_report, summarize
+
+
+def test_requests_arrive_independently_and_the_plan_is_repeatable():
+    times = arrivals(rate=20, seconds=100, seed=1)
+    assert times == arrivals(rate=20, seconds=100, seed=1) != arrivals(rate=20, seconds=100, seed=2)
+    assert times == sorted(times) and 0 < times[0] and times[-1] < 100
+    assert 1800 < len(times) < 2200
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert min(gaps) < 0.005 and max(gaps) > 0.2, "real users do not come at even distances"
+
+
+def test_waiting_counts_from_the_planned_start():
+    """If a slow API delays the sending itself, a clock that starts at the sending would hide the wait."""
+    late = Reply(planned=1.0, sent=5.0, finished=5.5, ok=True)
+    assert late.seconds == 4.5
+
+
+def test_the_summary_counts_only_answers_in_time_as_good():
+    replies = [Reply(0, 0, 1, True)] * 6 + [Reply(0, 0, 3, True)] * 2 + [Reply(0, 0, 0.1, False)] * 2
+    found = summarize(replies, seconds=10, goal=2.0)
+    assert (found["sent"], found["failed"], found["in_time"]) == (10, 2, 0.6)
+    assert found["good_per_second"] == pytest.approx(0.6)
+    assert found["p50"] == 1 and found["p95"] == 3, "failed requests have no useful time"
+
+
+def test_nothing_sent_or_nothing_answered():
+    assert summarize([], seconds=10, goal=2)["in_time"] is None
+    assert summarize([Reply(0, 0, 9, False)], seconds=10, goal=2)["p95"] is None
+
+
+def test_the_breaking_point_is_the_last_rate_before_the_first_miss():
+    table = [{"rate": 1, "in_time": 1.0}, {"rate": 2, "in_time": 0.96}, {"rate": 4, "in_time": 0.5}, {"rate": 8, "in_time": 0.97}]
+    assert breaking_point(table, share=0.95) == 2, "a lucky higher rate does not count"
+    assert breaking_point([{"rate": 1, "in_time": 0.2}], share=0.95) is None
+
+
+def test_the_report_names_both_runs():
+    row = {"rate": 1, "sent": 9, "failed": 0, "in_time": 1.0, "good_per_second": 0.9, "p50": 0.5, "p95": 0.9}
+    adding = {"search_p95": 1.2, "search_max": 2.0, "health_max": 0.1, "seconds": 12.0, "in_time": 1.0}
+    run = {"rates": [row], "adding": adding, "goal": 2.0, "passages": 5160, "cores": 8}
+    text = load_report({"before": run, "after": run})
+    assert "before" in text and "after" in text and "5,160" in text and "without a language model" in text

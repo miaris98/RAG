@@ -1,7 +1,7 @@
 """Milvus does the dense search, with the access rights in the query, and keeps the passages after a restart.
 
 The memory holds the same passages for the keyword search and the entity graph. It also does the dense search
-whenever Milvus cannot: if it is down, or still has to erase something.
+whenever Milvus cannot: if it is down, or still has to erase everything.
 
 An erased document must disappear here too, even if Milvus is down at that moment. So every erasure is first noted
 in a small local file, and crossed out when Milvus has done it. The notes hold ids and no texts.
@@ -59,6 +59,7 @@ class MilvusCopy:
         self.connected = False
         self._notes_path = notes_path or settings.erasures_db
         self._notes: Optional[sqlite3.Connection] = None
+        self._notes_lock = threading.Lock()  # one connection for all threads, so only one may use it at a time
         self._lock = threading.RLock()
         self._connection: Any = None
         self._loaded = False
@@ -168,8 +169,17 @@ class MilvusCopy:
                 self._notes.execute(table)
         return self._notes
 
+    def _note(self, doc_id: str) -> None:
+        with self._notes_lock, self._db() as db:
+            db.execute("INSERT OR REPLACE INTO erasures VALUES (?, ?)", (doc_id, time.time()))
+
+    def _cross_out(self, doc_id: str) -> None:
+        with self._notes_lock, self._db() as db:
+            db.execute("DELETE FROM erasures WHERE doc_id = ?", (doc_id,))
+
     def _open_erasures(self) -> List[str]:
-        return [row[0] for row in self._db().execute("SELECT doc_id FROM erasures ORDER BY since")]
+        with self._notes_lock:
+            return [row[0] for row in self._db().execute("SELECT doc_id FROM erasures ORDER BY since")]
 
     def _finish_erasures(self, client: Any) -> List[str]:
         done, collection = [], settings.milvus_collection
@@ -183,8 +193,7 @@ class MilvusCopy:
                     while found := client.query(collection, consistency_level="Strong", timeout=TIMEOUT_S, **rows):
                         # Milvus 2.3 deletes only by id
                         client.delete(collection, ids=[row["id"] for row in found], timeout=TIMEOUT_S)
-            with self._db() as db:
-                db.execute("DELETE FROM erasures WHERE doc_id = ?", (doc_id,))
+            self._cross_out(doc_id)
             done.append(doc_id)
         return done
 
@@ -200,8 +209,7 @@ class MilvusCopy:
 
     def erase(self, doc_id: str) -> str:
         with self._lock:
-            with self._db() as db:
-                db.execute("INSERT OR REPLACE INTO erasures VALUES (?, ?)", (doc_id, time.time()))
+            self._note(doc_id)
             for key, (chunk, _) in list(self._waiting.items()):
                 if doc_id in (chunk.doc_id, EVERYTHING):
                     del self._waiting[key]
@@ -238,10 +246,11 @@ class MilvusCopy:
                     return found
             return None
 
-        with self._lock:
-            if not (self.connected and self._loaded and self._usable) or self._open_erasures():
-                return None
-            return self._use(ask)
+        # Without the lock: a search must not wait while a long document is stored. A document that is being erased is
+        # not in `allowed` any more, but the erasure of everything also removes the collection.
+        if not (self.connected and self._loaded and self._usable) or EVERYTHING in self._open_erasures():
+            return None
+        return self._use(ask)
 
     @property
     def not_stored(self) -> Set[str]:
@@ -296,11 +305,19 @@ class MilvusCopy:
             file=sys.stderr,
         )
 
+    @property
+    def _settled(self) -> bool:
+        return self._loaded and self.connected and not self._waiting and not self._open_erasures()
+
+    @property
+    def behind(self) -> bool:
+        """True if catch_up() may have something to do now."""
+        return not self._settled and time.monotonic() >= self._next_try
+
     def catch_up(self) -> List[Stored]:
         """After a start, everything that Milvus holds. Later nothing, but it repeats what Milvus missed."""
         with self._lock:
-            settled = self._loaded and self.connected and not self._waiting and not self._open_erasures()
-            return [] if settled else self._use(self._catch_up) or []
+            return [] if self._settled else self._use(self._catch_up) or []
 
     def _catch_up(self, client: Any) -> List[Stored]:
         try:

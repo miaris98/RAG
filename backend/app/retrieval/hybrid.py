@@ -5,18 +5,23 @@
 - Stage 1C: Entity Knowledge Graph 1-Hop Traversal (GraphRAG)
 - Stage 1D: Reciprocal Rank Fusion (RRF, k=60) + Parent-Child Small-to-Big Promotion
 - Stage 2: Cross-Encoder Joint Reranking + Calibrated Relevance Gating
+
+Many threads search at the same time. A search takes a snapshot of the index and needs no lock after that. Changes are
+made one after the other (`_writing`), and the searches only stop while the finished new index is put in place (`_lock`).
 """
 
 import math
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Collection, Dict, List, NamedTuple, Optional, Set, Tuple
+
+import numpy as np
 
 from app.config import settings
 from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
-from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, stored_roles
+from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, of_length_one, stored_roles
 from app.retrieval.postprocessor import context_postprocessor
 from app.retrieval.reranker import CrossEncoderReranker, tokenize_content_words
 from app.retrieval.semantic_ids import compute_semantic_id, compute_shard_id
@@ -76,25 +81,35 @@ def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
+class Index(NamedTuple):
+    """What the searches read. It is replaced and never changed, so nobody has to wait for anybody."""
+
+    order: List[str]
+    bm25: Optional[PurePythonBM25Okapi]
+    rows: Dict[str, int]
+    vectors: np.ndarray  # one row of length 1 for each passage in `order`
+
+
 class HybridRetrievalEngine:
     """Coordinates Pre-Filtered RBAC, Milvus Dense Search, BM25, Entity Graph, RRF, and Cross-Encoder Reranking."""
 
     def __init__(self):
+        self._writing = threading.RLock()  # always taken before _lock
         self._lock = threading.RLock()
         self._chunks_by_id: Dict[str, ChunkRecord] = {}
-        self._chunk_order: List[str] = []
-        self._dense_vectors: Dict[str, List[float]] = {}
         self._shard_index: Dict[str, Set[str]] = {}
         self._semantic_clusters: Dict[str, Set[str]] = {}
-        self._bm25 = None
+        self._dense_vectors: Dict[str, np.ndarray] = {}
+        self._words: Dict[str, List[str]] = {}
+        self._index = self._index_of([])
         self._reranker = CrossEncoderReranker(relevance_threshold=settings.relevance_threshold)
         self._stored = MilvusCopy()
-        self._last_funnel: Dict[str, Any] = {}
+        self._loaded_from: Optional[MilvusCopy] = None
+        self._funnels = threading.local()
 
     def get_last_funnel(self) -> Dict[str, Any]:
-        """Returns the retrieval candidate funnel and substage timing telemetry from the most recent retrieve()."""
-        with self._lock:
-            return dict(self._last_funnel)
+        """The candidates and the times of the last retrieve() in this thread. Other threads may serve other tenants."""
+        return dict(getattr(self._funnels, "last", {}))
 
     def add_chunks(
         self,
@@ -110,16 +125,10 @@ class HybridRetrievalEngine:
         if not chunks:
             return 0, 0
 
-        self._load_stored_copy()
-        with self._lock:
-            new_chunks: List[ChunkRecord] = []
-            skipped = 0
-            for chk in chunks:
-                if chk.chunk_id in self._chunks_by_id:
-                    skipped += 1
-                else:
-                    new_chunks.append(chk)
-
+        with self._writing:
+            self._load_stored_copy()
+            new_chunks = [chk for chk in chunks if chk.chunk_id not in self._chunks_by_id]
+            skipped = len(chunks) - len(new_chunks)
             if not new_chunks:
                 return 0, skipped
 
@@ -140,40 +149,52 @@ class HybridRetrievalEngine:
                     chk.metadata["late_chunking_alpha"] = alpha
                 vectors = blended_vectors
 
-            for chk, vec in zip(new_chunks, vectors):
-                self._register(chk, vec)
-
-            self._rebuild_bm25()
-            self._stored.save(zip(new_chunks, vectors))
+            stored = list(zip(new_chunks, vectors))
+            self._stored.save(stored)  # first, so that no search asks Milvus for a passage that it does not have yet
+            self._take_in(stored)
             return len(new_chunks), skipped
 
-    def _rebuild_bm25(self) -> None:
-        if not self._chunk_order:
-            self._bm25 = None
-            return
-        tokenized_corpus = [
-            tokenize_content_words(self._chunks_by_id[cid].content) for cid in self._chunk_order
-        ]
-        self._bm25 = PurePythonBM25Okapi(tokenized_corpus)
+    def _index_of(self, order: List[str]) -> Index:
+        if not order:
+            return Index([], None, {}, np.empty((0, 0), dtype=np.float32))
+        return Index(
+            order,
+            PurePythonBM25Okapi([self._words[cid] for cid in order]),
+            {cid: row for row, cid in enumerate(order)},
+            np.stack([self._dense_vectors[cid] for cid in order]),
+        )
 
-    def _register(self, chk: ChunkRecord, vec: List[float]) -> None:
-        chk.entities = entity_graph.add_chunk(chk.chunk_id, chk.parent_content)
-        chk.semantic_id = compute_semantic_id(f"{chk.title} {chk.content}", vec, chk.entities)
-        chk.shard_id = compute_shard_id(chk.tenant_id, chk.doc_id)
-        self._chunks_by_id[chk.chunk_id] = chk
-        self._chunk_order.append(chk.chunk_id)
-        self._dense_vectors[chk.chunk_id] = vec
-        self._shard_index.setdefault(chk.shard_id, set()).add(chk.chunk_id)
-        self._semantic_clusters.setdefault(chk.semantic_id, set()).add(chk.chunk_id)
-
-    def _load_stored_copy(self) -> None:
-        """Every public method that looks at the documents calls this first, so none of them misses a stored one."""
+    def _take_in(self, stored: List[Stored]) -> None:
+        """Prepares everything first, because the searches wait for the last step."""
+        for chk, vec in stored:
+            chk.entities = entity_graph.add_chunk(chk.chunk_id, chk.parent_content)
+            chk.semantic_id = compute_semantic_id(f"{chk.title} {chk.content}", vec, chk.entities)
+            chk.shard_id = compute_shard_id(chk.tenant_id, chk.doc_id)
+            self._words[chk.chunk_id] = tokenize_content_words(chk.content)
+            self._dense_vectors[chk.chunk_id] = np.asarray(of_length_one(vec), dtype=np.float32)
+        index = self._index_of(self._index.order + [chk.chunk_id for chk, _ in stored])
         with self._lock:
+            for chk, _ in stored:
+                self._chunks_by_id[chk.chunk_id] = chk
+                self._shard_index.setdefault(chk.shard_id, set()).add(chk.chunk_id)
+                self._semantic_clusters.setdefault(chk.semantic_id, set()).add(chk.chunk_id)
+            self._index = index
+
+    def _load_stored_copy(self, wait: bool = True) -> None:
+        """Every public method that looks at the documents calls this first, so none of them misses a stored one.
+
+        A search does not wait if somebody else is adding a document. Only the first load after a start stops all.
+        """
+        first = self._loaded_from is not self._stored
+        if not (first or self._stored.behind) or not self._writing.acquire(blocking=wait or first):
+            return
+        try:
             stored = [one for one in self._stored.catch_up() if one[0].chunk_id not in self._chunks_by_id]
             if stored:
-                for chunk, vector in self._with_vectors_of_this_model(stored):
-                    self._register(chunk, vector)
-                self._rebuild_bm25()
+                self._take_in(self._with_vectors_of_this_model(stored))
+            self._loaded_from = self._stored
+        finally:
+            self._writing.release()
 
     def _with_vectors_of_this_model(self, stored: List[Stored]) -> List[Stored]:
         """Somebody may have changed the embedding model. A sample shows it, and then all vectors are made again."""
@@ -194,24 +215,34 @@ class HybridRetrievalEngine:
             self._stored.refuse_vectors()
         return renewed
 
+    @staticmethod
+    def _similar_in_memory(index: Index, vector: List[float], ids: Collection[str], limit: int) -> Dict[str, float]:
+        rows = np.sort(np.fromiter((index.rows[cid] for cid in ids), dtype=np.int64, count=len(ids)))
+        # Rounded, because equal passages in different rows can differ in the last digit
+        similar = np.round(index.vectors[rows] @ np.asarray(of_length_one(vector), dtype=np.float32), 6)
+        return {index.order[rows[best]]: float(similar[best]) for best in np.argsort(-similar, kind="stable")[:limit]}
+
     def _dense_rankings(
-        self, vectors: List[List[float]], authorized: Set[str], tenant_id: str, milvus_can_filter: bool
+        self,
+        index: Index,
+        vectors: List[List[float]],
+        authorized: Dict[str, ChunkRecord],
+        tenant_id: str,
+        milvus_can_filter: bool,
     ) -> Tuple[List[List[Tuple[str, float]]], str]:
         """For each vector the most similar passages, and where they were searched."""
-
-        def in_memory(vector: List[float], ids: Set[str]) -> Dict[str, float]:
-            return {cid: cosine_similarity(vector, self._dense_vectors[cid]) for cid in self._chunk_order if cid in ids}
-
         limit, found = settings.retrieval_top_k_dense, None
-        extra = authorized & self._stored.not_stored  # Milvus does not have these
+        extra = authorized.keys() & self._stored.not_stored  # Milvus does not have these
         if milvus_can_filter:
-            roles = {stored_roles(self._chunks_by_id[cid]) for cid in authorized}
-            found = self._stored.search(vectors, tenant_id, roles, authorized - extra, limit)
+            roles = {stored_roles(chk) for chk in authorized.values()}
+            found = self._stored.search(vectors, tenant_id, roles, authorized.keys() - extra, limit)
         where = "memory" if found is None else "milvus"
         if found is None:
-            found = [in_memory(vector, authorized) for vector in vectors]
+            found = [self._similar_in_memory(index, vector, authorized, limit) for vector in vectors]
         elif extra:
-            found = [{**hits, **in_memory(vector, extra)} for vector, hits in zip(vectors, found)]
+            found = [
+                {**hits, **self._similar_in_memory(index, vector, extra, limit)} for vector, hits in zip(vectors, found)
+            ]
         return [sorted(hits.items(), key=lambda hit: hit[1], reverse=True)[:limit] for hits in found], where
 
     def _authorized_chunk_ids(
@@ -219,7 +250,7 @@ class HybridRetrievalEngine:
         tenant_id: str,
         user_roles: Optional[List[str]],
         semantic_id_prefix: Optional[str] = None,
-    ) -> Tuple[Set[str], List[str], int]:
+    ) -> Tuple[Dict[str, ChunkRecord], List[str], int]:
         """Stage 0 Pre-Filter + Airbnb Tenant Shard Routing + Optional Spotify Semantic ID Filter."""
         if user_roles is None:
             caller_roles = {"public", "engineering", "compliance"}
@@ -240,7 +271,7 @@ class HybridRetrievalEngine:
             candidate_cids = {cid for cid, chk in self._chunks_by_id.items() if chk.tenant_id == tenant_id}
 
         prefix_clean = (semantic_id_prefix or "").strip().lower()
-        authorized: Set[str] = set()
+        authorized: Dict[str, ChunkRecord] = {}
         for cid in candidate_cids:
             chk = self._chunks_by_id.get(cid)
             if chk is None or chk.tenant_id != tenant_id:
@@ -249,7 +280,7 @@ class HybridRetrievalEngine:
                 continue
             chunk_roles = {r.strip().lower() for r in chk.access_roles}
             if chunk_roles & caller_roles:
-                authorized.add(cid)
+                authorized[cid] = chk
         return authorized, routed_shards, pruned_shards_count
 
     def retrieve(
@@ -266,303 +297,313 @@ class HybridRetrievalEngine:
         semantic_id_prefix: Optional[str] = None,
     ) -> List[RetrievedChunk]:
         """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking."""
-        self._load_stored_copy()
-
+        self._funnels.last = {}
+        self._load_stored_copy(wait=False)
+        substage_latencies: Dict[str, float] = {}
+        t_rbac = time.perf_counter()
         with self._lock:
-            substage_latencies: Dict[str, float] = {}
-            total_corpus = len(self._chunk_order)
-            if not self._chunk_order:
-                self._last_funnel = {
-                    "total_corpus_chunks": 0,
-                    "rbac_authorized_chunks": 0,
-                    "routed_shards": [],
-                    "pruned_shards_count": 0,
-                    "dense_candidates_count": 0,
-                    "sparse_candidates_count": 0,
-                    "graph_candidates_count": 0,
-                    "rrf_fused_pool_count": 0,
-                    "parent_promoted_count": 0,
-                    "reranked_pool_count": 0,
-                    "crag_relevant_count": 0,
-                    "mmr_selected_count": 0,
-                    "pruned_chunks": [],
-                    "substage_latencies_ms": {},
-                }
-                return []
-
-            t_rbac = time.perf_counter()
-            authorized_ids, routed_shards, pruned_shards_count = self._authorized_chunk_ids(
+            index = self._index
+            authorized, routed_shards, pruned_shards_count = self._authorized_chunk_ids(
                 tenant_id, user_roles, semantic_id_prefix=semantic_id_prefix
             )
-            substage_latencies["rbac_prefilter_ms"] = round((time.perf_counter() - t_rbac) * 1000.0, 3)
-            if not authorized_ids:
-                self._last_funnel = {
-                    "total_corpus_chunks": total_corpus,
-                    "rbac_authorized_chunks": 0,
-                    "routed_shards": routed_shards,
-                    "pruned_shards_count": pruned_shards_count,
-                    "dense_candidates_count": 0,
-                    "sparse_candidates_count": 0,
-                    "graph_candidates_count": 0,
-                    "rrf_fused_pool_count": 0,
-                    "parent_promoted_count": 0,
-                    "reranked_pool_count": 0,
-                    "crag_relevant_count": 0,
-                    "mmr_selected_count": 0,
-                    "pruned_chunks": [],
-                    "substage_latencies_ms": substage_latencies,
-                }
-                return []
+        substage_latencies["rbac_prefilter_ms"] = round((time.perf_counter() - t_rbac) * 1000.0, 3)
+        total_corpus = len(index.order)
+        if not total_corpus:
+            self._funnels.last = {
+                "total_corpus_chunks": 0,
+                "rbac_authorized_chunks": 0,
+                "routed_shards": [],
+                "pruned_shards_count": 0,
+                "dense_candidates_count": 0,
+                "sparse_candidates_count": 0,
+                "graph_candidates_count": 0,
+                "rrf_fused_pool_count": 0,
+                "parent_promoted_count": 0,
+                "reranked_pool_count": 0,
+                "crag_relevant_count": 0,
+                "mmr_selected_count": 0,
+                "pruned_chunks": [],
+                "substage_latencies_ms": {},
+            }
+            return []
 
-            clean_queries = [q.strip() for q in queries if q and q.strip()]
-            if not clean_queries:
-                return []
-            primary_query = clean_queries[0]
+        if not authorized:
+            self._funnels.last = {
+                "total_corpus_chunks": total_corpus,
+                "rbac_authorized_chunks": 0,
+                "routed_shards": routed_shards,
+                "pruned_shards_count": pruned_shards_count,
+                "dense_candidates_count": 0,
+                "sparse_candidates_count": 0,
+                "graph_candidates_count": 0,
+                "rrf_fused_pool_count": 0,
+                "parent_promoted_count": 0,
+                "reranked_pool_count": 0,
+                "crag_relevant_count": 0,
+                "mmr_selected_count": 0,
+                "pruned_chunks": [],
+                "substage_latencies_ms": substage_latencies,
+            }
+            return []
 
-            query_terms_set = set(tokenize_content_words(" ".join(clean_queries)))
-            query_entities_set = set()
-            for q in clean_queries:
-                query_entities_set.update(extract_entities(q))
-                for tok in tokenize_content_words(q):
-                    if "_" in tok or "-" in tok:
-                        query_entities_set.add(tok)
+        clean_queries = [q.strip() for q in queries if q and q.strip()]
+        if not clean_queries:
+            return []
+        primary_query = clean_queries[0]
 
-            # 1. Dense Bi-Encoder Rankings (Pre-Filtered to authorized_ids, guarded by Milvus Bulkhead & Chaos)
-            t_dense = time.perf_counter()
-            dense_ranks_per_chunk: Dict[str, int] = {}
-            dense_scores_per_chunk: Dict[str, float] = {}
-            dense_search_in = None
-            if mode in ("dense", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank"):
-                from app.resilience import bulkhead_registry, chaos_controller
+        query_terms_set = set(tokenize_content_words(" ".join(clean_queries)))
+        query_entities_set = set()
+        for q in clean_queries:
+            query_entities_set.update(extract_entities(q))
+            for tok in tokenize_content_words(q):
+                if "_" in tok or "-" in tok:
+                    query_entities_set.add(tok)
 
-                try:
-                    with bulkhead_registry.get("milvus_vector").slot(timeout_sec=0.2):
-                        chaos_controller.maybe_inject("milvus")
-                        embedder = ModelRegistry.get_embeddings()
-                        rankings, dense_search_in = self._dense_rankings(
-                            [embedder.embed_query(q) for q in clean_queries],
-                            authorized_ids,
-                            tenant_id,
-                            milvus_can_filter=not semantic_id_prefix,  # it does not know the semantic ids
-                        )
-                        for ranking in rankings:
-                            for rank_idx, (cid, sim) in enumerate(ranking, start=1):
-                                if cid not in dense_ranks_per_chunk or rank_idx < dense_ranks_per_chunk[cid]:
-                                    dense_ranks_per_chunk[cid] = rank_idx
-                                if cid not in dense_scores_per_chunk or sim > dense_scores_per_chunk[cid]:
-                                    dense_scores_per_chunk[cid] = sim
-                except Exception as exc:
-                    print(f"[HybridRetrievalEngine] Dense/Milvus tier degraded gracefully: {exc}")
-            substage_latencies["dense_search_ms"] = round((time.perf_counter() - t_dense) * 1000.0, 3)
+        # 1. Dense Bi-Encoder Rankings (Pre-Filtered to the authorized passages, guarded by Milvus Bulkhead & Chaos)
+        t_dense = time.perf_counter()
+        dense_ranks_per_chunk: Dict[str, int] = {}
+        dense_scores_per_chunk: Dict[str, float] = {}
+        dense_search_in = None
+        if mode in ("dense", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank"):
+            from app.resilience import bulkhead_registry, chaos_controller
 
-            # 2. Sparse BM25 Rankings (Pre-Filtered to authorized_ids)
-            t_bm25 = time.perf_counter()
-            sparse_ranks_per_chunk: Dict[str, int] = {}
-            sparse_scores_per_chunk: Dict[str, float] = {}
-            if mode in ("sparse", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank") and self._bm25 is not None:
-                for q in clean_queries:
-                    q_tokens = tokenize_content_words(q)
-                    bm25_scores = self._bm25.get_scores(q_tokens)
-                    indexed_scores = [
-                        (self._chunk_order[i], float(bm25_scores[i]))
-                        for i in range(len(self._chunk_order))
-                        if bm25_scores[i] > 0.0 and self._chunk_order[i] in authorized_ids
-                    ]
-                    indexed_scores.sort(key=lambda x: x[1], reverse=True)
-                    for rank_idx, (cid, b_score) in enumerate(
-                        indexed_scores[: settings.retrieval_top_k_sparse], start=1
-                    ):
-                        if cid not in sparse_ranks_per_chunk or rank_idx < sparse_ranks_per_chunk[cid]:
-                            sparse_ranks_per_chunk[cid] = rank_idx
-                        if cid not in sparse_scores_per_chunk or b_score > sparse_scores_per_chunk[cid]:
-                            sparse_scores_per_chunk[cid] = b_score
-            substage_latencies["bm25_search_ms"] = round((time.perf_counter() - t_bm25) * 1000.0, 3)
-
-            # 3. Entity Knowledge Graph 1-Hop Expansion (for Tri-Modal GraphRAG)
-            t_graph = time.perf_counter()
-            graph_ranks_per_chunk: Dict[str, int] = {}
-            graph_scores_per_chunk: Dict[str, float] = {}
-            if mode == "hybrid_graph_rerank":
-                graph_hits = entity_graph.score_chunks(
-                    queries=clean_queries,
-                    allowed_chunk_ids=authorized_ids,
-                    top_k=settings.retrieval_top_k_dense,
-                )
-                for rank_idx, (cid, g_score) in enumerate(graph_hits, start=1):
-                    graph_ranks_per_chunk[cid] = rank_idx
-                    graph_scores_per_chunk[cid] = g_score
-            substage_latencies["entity_graph_ms"] = round((time.perf_counter() - t_graph) * 1000.0, 3)
-
-            # 4. Reciprocal Rank Fusion (RRF)
-            t_rrf = time.perf_counter()
-            candidate_ids = (
-                set(dense_ranks_per_chunk.keys())
-                | set(sparse_ranks_per_chunk.keys())
-                | set(graph_ranks_per_chunk.keys())
-            )
-            if not candidate_ids and mode == "sparse":
-                candidate_ids = set(list(authorized_ids)[:top_k])
-
-            candidates: List[RetrievedChunk] = []
-            rrf_k = settings.rrf_k
-            now_ts = time.time()
-            for cid in candidate_ids:
-                record = self._chunks_by_id[cid]
-                d_rank = dense_ranks_per_chunk.get(cid)
-                d_score = dense_scores_per_chunk.get(cid)
-                s_rank = sparse_ranks_per_chunk.get(cid)
-                s_score = sparse_scores_per_chunk.get(cid)
-                g_rank = graph_ranks_per_chunk.get(cid)
-                g_score = graph_scores_per_chunk.get(cid)
-
-                d_rrf = (dense_weight / (rrf_k + d_rank)) if (d_rank is not None and mode != "sparse") else 0.0
-                s_rrf = (sparse_weight / (rrf_k + s_rank)) if (s_rank is not None and mode != "dense") else 0.0
-                g_rrf = (graph_weight / (rrf_k + g_rank)) if (g_rank is not None and mode == "hybrid_graph_rerank") else 0.0
-
-                # Reddit/Yelp freshness time-decay + Figma version precedence boost
-                raw_updated_at = record.metadata.get("updated_at")
-                updated_ts = float(raw_updated_at) if isinstance(raw_updated_at, (int, float)) else now_ts
-                age_days = max(0.0, (now_ts - updated_ts) / 86400.0)
-                freshness_boost = round(0.85 + 0.15 * math.exp(-0.004 * min(age_days, 365.0)), 4)
-                version_num = max(1, int(record.metadata.get("version") or 1))
-                version_boost = round(1.0 + 0.04 * min(version_num - 1, 10), 4)
-                rrf_val = (d_rrf + s_rrf + g_rrf) * freshness_boost * version_boost
-
-                initial_prob = 0.0
-                if d_score is not None and s_score is not None:
-                    initial_prob = min(0.95, max(0.0, 0.5 * d_score + 0.5 * min(1.0, s_score / 8.0)))
-                elif d_score is not None:
-                    initial_prob = max(0.0, min(0.95, d_score))
-                elif s_score is not None:
-                    initial_prob = max(0.0, min(0.95, s_score / 8.0))
-
-                chunk_terms = set(tokenize_content_words(record.parent_content))
-                matched_terms = sorted(query_terms_set & chunk_terms)
-                chunk_entities = set(record.entities or extract_entities(record.parent_content))
-                matched_entities = sorted(query_entities_set & chunk_entities)
-
-                candidates.append(
-                    RetrievedChunk(
-                        chunk_id=record.chunk_id,
-                        doc_id=record.doc_id,
-                        parent_id=record.parent_id,
-                        title=record.title,
-                        source=record.source,
-                        section=record.section,
-                        tenant_id=record.tenant_id,
-                        access_roles=list(record.access_roles),
-                        content=record.content,
-                        parent_content=record.parent_content if promote_parents else record.content,
-                        dense_rank=d_rank,
-                        dense_score=round(d_score, 4) if d_score is not None else None,
-                        sparse_rank=s_rank,
-                        sparse_score=round(s_score, 4) if s_score is not None else None,
-                        graph_rank=g_rank,
-                        graph_score=round(g_score, 4) if g_score is not None else None,
-                        rrf_score=round(rrf_val, 6),
-                        calibrated_prob=round(initial_prob, 4),
-                        is_relevant=initial_prob >= settings.relevance_threshold,
-                        matched_terms=matched_terms,
-                        matched_entities=matched_entities,
-                        rrf_breakdown={
-                            "dense": round(d_rrf, 6),
-                            "sparse": round(s_rrf, 6),
-                            "graph": round(g_rrf, 6),
-                        },
-                        freshness_boost=freshness_boost,
-                        version_boost=version_boost,
-                        semantic_id=record.semantic_id,
-                        shard_id=record.shard_id,
+            try:
+                # Not in the slot: the searches wait for each other here, and a slot is lost after 0.2 s
+                embedder = ModelRegistry.get_embeddings()
+                vectors = [embedder.embed_query(q) for q in clean_queries]
+                with bulkhead_registry.get("milvus_vector").slot(timeout_sec=0.2):
+                    chaos_controller.maybe_inject("milvus")
+                    rankings, dense_search_in = self._dense_rankings(
+                        index,
+                        vectors,
+                        authorized,
+                        tenant_id,
+                        milvus_can_filter=not semantic_id_prefix,  # it does not know the semantic ids
                     )
-                )
+                for ranking in rankings:
+                    for rank_idx, (cid, sim) in enumerate(ranking, start=1):
+                        if cid not in dense_ranks_per_chunk or rank_idx < dense_ranks_per_chunk[cid]:
+                            dense_ranks_per_chunk[cid] = rank_idx
+                        if cid not in dense_scores_per_chunk or sim > dense_scores_per_chunk[cid]:
+                            dense_scores_per_chunk[cid] = sim
+            except Exception as exc:
+                print(f"[HybridRetrievalEngine] Dense/Milvus tier degraded gracefully: {exc}")
+        substage_latencies["dense_search_ms"] = round((time.perf_counter() - t_dense) * 1000.0, 3)
 
-            raw_candidates_count = len(candidates)
+        # 2. Sparse BM25 Rankings (Pre-Filtered to the authorized passages)
+        t_bm25 = time.perf_counter()
+        sparse_ranks_per_chunk: Dict[str, int] = {}
+        sparse_scores_per_chunk: Dict[str, float] = {}
+        if mode in ("sparse", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank") and index.bm25 is not None:
+            for q in clean_queries:
+                q_tokens = tokenize_content_words(q)
+                bm25_scores = index.bm25.get_scores(q_tokens)
+                indexed_scores = [
+                    (cid, float(score))
+                    for cid, score in zip(index.order, bm25_scores)
+                    if score > 0.0 and cid in authorized
+                ]
+                indexed_scores.sort(key=lambda x: x[1], reverse=True)
+                for rank_idx, (cid, b_score) in enumerate(
+                    indexed_scores[: settings.retrieval_top_k_sparse], start=1
+                ):
+                    if cid not in sparse_ranks_per_chunk or rank_idx < sparse_ranks_per_chunk[cid]:
+                        sparse_ranks_per_chunk[cid] = rank_idx
+                    if cid not in sparse_scores_per_chunk or b_score > sparse_scores_per_chunk[cid]:
+                        sparse_scores_per_chunk[cid] = b_score
+        substage_latencies["bm25_search_ms"] = round((time.perf_counter() - t_bm25) * 1000.0, 3)
+
+        # 3. Entity Knowledge Graph 1-Hop Expansion (for Tri-Modal GraphRAG)
+        t_graph = time.perf_counter()
+        graph_ranks_per_chunk: Dict[str, int] = {}
+        graph_scores_per_chunk: Dict[str, float] = {}
+        if mode == "hybrid_graph_rerank":
+            graph_hits = entity_graph.score_chunks(
+                queries=clean_queries,
+                allowed_chunk_ids=set(authorized),
+                top_k=settings.retrieval_top_k_dense,
+            )
+            for rank_idx, (cid, g_score) in enumerate(graph_hits, start=1):
+                graph_ranks_per_chunk[cid] = rank_idx
+                graph_scores_per_chunk[cid] = g_score
+        substage_latencies["entity_graph_ms"] = round((time.perf_counter() - t_graph) * 1000.0, 3)
+
+        # 4. Reciprocal Rank Fusion (RRF)
+        t_rrf = time.perf_counter()
+        candidate_ids = (
+            set(dense_ranks_per_chunk.keys())
+            | set(sparse_ranks_per_chunk.keys())
+            | set(graph_ranks_per_chunk.keys())
+        )
+        if not candidate_ids and mode == "sparse":
+            candidate_ids = set(list(authorized)[:top_k])
+
+        candidates: List[RetrievedChunk] = []
+        rrf_k = settings.rrf_k
+        now_ts = time.time()
+        for cid in candidate_ids:
+            record = authorized[cid]
+            d_rank = dense_ranks_per_chunk.get(cid)
+            d_score = dense_scores_per_chunk.get(cid)
+            s_rank = sparse_ranks_per_chunk.get(cid)
+            s_score = sparse_scores_per_chunk.get(cid)
+            g_rank = graph_ranks_per_chunk.get(cid)
+            g_score = graph_scores_per_chunk.get(cid)
+
+            d_rrf = (dense_weight / (rrf_k + d_rank)) if (d_rank is not None and mode != "sparse") else 0.0
+            s_rrf = (sparse_weight / (rrf_k + s_rank)) if (s_rank is not None and mode != "dense") else 0.0
+            g_rrf = (graph_weight / (rrf_k + g_rank)) if (g_rank is not None and mode == "hybrid_graph_rerank") else 0.0
+
+            # Reddit/Yelp freshness time-decay + Figma version precedence boost
+            raw_updated_at = record.metadata.get("updated_at")
+            updated_ts = float(raw_updated_at) if isinstance(raw_updated_at, (int, float)) else now_ts
+            age_days = max(0.0, (now_ts - updated_ts) / 86400.0)
+            freshness_boost = round(0.85 + 0.15 * math.exp(-0.004 * min(age_days, 365.0)), 4)
+            version_num = max(1, int(record.metadata.get("version") or 1))
+            version_boost = round(1.0 + 0.04 * min(version_num - 1, 10), 4)
+            rrf_val = (d_rrf + s_rrf + g_rrf) * freshness_boost * version_boost
+
+            initial_prob = 0.0
+            if d_score is not None and s_score is not None:
+                initial_prob = min(0.95, max(0.0, 0.5 * d_score + 0.5 * min(1.0, s_score / 8.0)))
+            elif d_score is not None:
+                initial_prob = max(0.0, min(0.95, d_score))
+            elif s_score is not None:
+                initial_prob = max(0.0, min(0.95, s_score / 8.0))
+
+            chunk_terms = set(tokenize_content_words(record.parent_content))
+            matched_terms = sorted(query_terms_set & chunk_terms)
+            chunk_entities = set(record.entities or extract_entities(record.parent_content))
+            matched_entities = sorted(query_entities_set & chunk_entities)
+
+            candidates.append(
+                RetrievedChunk(
+                    chunk_id=record.chunk_id,
+                    doc_id=record.doc_id,
+                    parent_id=record.parent_id,
+                    title=record.title,
+                    source=record.source,
+                    section=record.section,
+                    tenant_id=record.tenant_id,
+                    access_roles=list(record.access_roles),
+                    content=record.content,
+                    parent_content=record.parent_content if promote_parents else record.content,
+                    dense_rank=d_rank,
+                    dense_score=round(d_score, 4) if d_score is not None else None,
+                    sparse_rank=s_rank,
+                    sparse_score=round(s_score, 4) if s_score is not None else None,
+                    graph_rank=g_rank,
+                    graph_score=round(g_score, 4) if g_score is not None else None,
+                    rrf_score=round(rrf_val, 6),
+                    calibrated_prob=round(initial_prob, 4),
+                    is_relevant=initial_prob >= settings.relevance_threshold,
+                    matched_terms=matched_terms,
+                    matched_entities=matched_entities,
+                    rrf_breakdown={
+                        "dense": round(d_rrf, 6),
+                        "sparse": round(s_rrf, 6),
+                        "graph": round(g_rrf, 6),
+                    },
+                    freshness_boost=freshness_boost,
+                    version_boost=version_boost,
+                    semantic_id=record.semantic_id,
+                    shard_id=record.shard_id,
+                )
+            )
+
+        raw_candidates_count = len(candidates)
+        candidates.sort(
+            key=lambda c: (c.rrf_score, c.dense_score or 0.0, c.sparse_score or 0.0),
+            reverse=True,
+        )
+
+        # 5. Small-to-Big Parent Deduplication
+        if promote_parents:
+            deduped_by_parent: Dict[str, RetrievedChunk] = {}
+            for cand in candidates:
+                pid = cand.parent_id or cand.chunk_id
+                if pid not in deduped_by_parent:
+                    deduped_by_parent[pid] = cand
+                else:
+                    existing = deduped_by_parent[pid]
+                    existing.rrf_score = round(existing.rrf_score + 0.15 * cand.rrf_score, 6)
+            candidates = list(deduped_by_parent.values())
             candidates.sort(
                 key=lambda c: (c.rrf_score, c.dense_score or 0.0, c.sparse_score or 0.0),
                 reverse=True,
             )
+        deduped_candidates_count = len(candidates)
+        substage_latencies["rrf_and_parent_promotion_ms"] = round((time.perf_counter() - t_rrf) * 1000.0, 3)
 
-            # 5. Small-to-Big Parent Deduplication
-            if promote_parents:
-                deduped_by_parent: Dict[str, RetrievedChunk] = {}
-                for cand in candidates:
-                    pid = cand.parent_id or cand.chunk_id
-                    if pid not in deduped_by_parent:
-                        deduped_by_parent[pid] = cand
-                    else:
-                        existing = deduped_by_parent[pid]
-                        existing.rrf_score = round(existing.rrf_score + 0.15 * cand.rrf_score, 6)
-                candidates = list(deduped_by_parent.values())
-                candidates.sort(
-                    key=lambda c: (c.rrf_score, c.dense_score or 0.0, c.sparse_score or 0.0),
-                    reverse=True,
-                )
-            deduped_candidates_count = len(candidates)
-            substage_latencies["rrf_and_parent_promotion_ms"] = round((time.perf_counter() - t_rrf) * 1000.0, 3)
+        # 6. Stage 2: Cross-Encoder Reranking + Negation Adjustment + MMR Diversity
+        t_rerank = time.perf_counter()
+        pruned_chunks: List[Dict[str, Any]] = []
+        if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
+            pool = candidates[: max(top_k * 3, 12)]
+            reranked = self._reranker.rerank(primary_query, pool, top_k=max(top_k * 2, top_k))
+            reranked = context_postprocessor.apply_negation_adjustment(primary_query, reranked)
+            final_chunks = context_postprocessor.select_mmr(reranked, top_k=top_k)
+            selected_ids = {c.chunk_id for c in final_chunks}
+            for cand in reranked:
+                if not cand.is_relevant:
+                    pruned_chunks.append(
+                        {
+                            "chunk_id": cand.chunk_id,
+                            "title": cand.title,
+                            "calibrated_prob": cand.calibrated_prob,
+                            "reason": "crag_below_threshold",
+                        }
+                    )
+                elif cand.chunk_id not in selected_ids:
+                    pruned_chunks.append(
+                        {
+                            "chunk_id": cand.chunk_id,
+                            "title": cand.title,
+                            "calibrated_prob": cand.calibrated_prob,
+                            "reason": "mmr_diversity_filtered",
+                        }
+                    )
+        else:
+            pool = candidates
+            final_chunks = candidates[:top_k]
+            for cand in final_chunks:
+                if not cand.is_relevant:
+                    pruned_chunks.append(
+                        {
+                            "chunk_id": cand.chunk_id,
+                            "title": cand.title,
+                            "calibrated_prob": cand.calibrated_prob,
+                            "reason": "below_threshold",
+                        }
+                    )
+        substage_latencies["cross_encoder_and_mmr_ms"] = round((time.perf_counter() - t_rerank) * 1000.0, 3)
 
-            # 6. Stage 2: Cross-Encoder Reranking + Negation Adjustment + MMR Diversity
-            t_rerank = time.perf_counter()
-            pruned_chunks: List[Dict[str, Any]] = []
-            if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
-                pool = candidates[: max(top_k * 3, 12)]
-                reranked = self._reranker.rerank(primary_query, pool, top_k=max(top_k * 2, top_k))
-                reranked = context_postprocessor.apply_negation_adjustment(primary_query, reranked)
-                final_chunks = context_postprocessor.select_mmr(reranked, top_k=top_k)
-                selected_ids = {c.chunk_id for c in final_chunks}
-                for cand in reranked:
-                    if not cand.is_relevant:
-                        pruned_chunks.append(
-                            {
-                                "chunk_id": cand.chunk_id,
-                                "title": cand.title,
-                                "calibrated_prob": cand.calibrated_prob,
-                                "reason": "crag_below_threshold",
-                            }
-                        )
-                    elif cand.chunk_id not in selected_ids:
-                        pruned_chunks.append(
-                            {
-                                "chunk_id": cand.chunk_id,
-                                "title": cand.title,
-                                "calibrated_prob": cand.calibrated_prob,
-                                "reason": "mmr_diversity_filtered",
-                            }
-                        )
-            else:
-                pool = candidates
-                final_chunks = candidates[:top_k]
-                for cand in final_chunks:
-                    if not cand.is_relevant:
-                        pruned_chunks.append(
-                            {
-                                "chunk_id": cand.chunk_id,
-                                "title": cand.title,
-                                "calibrated_prob": cand.calibrated_prob,
-                                "reason": "below_threshold",
-                            }
-                        )
-            substage_latencies["cross_encoder_and_mmr_ms"] = round((time.perf_counter() - t_rerank) * 1000.0, 3)
+        # Somebody may have erased a document, or changed its rights, while this search was running
+        with self._lock:
+            gone = {cid for cid in candidate_ids if self._chunks_by_id.get(cid) is not authorized[cid]}
+        final_chunks = [c for c in final_chunks if c.chunk_id not in gone]
+        pruned_chunks = [c for c in pruned_chunks if c["chunk_id"] not in gone]
 
-            self._last_funnel = {
-                "total_corpus_chunks": total_corpus,
-                "rbac_authorized_chunks": len(authorized_ids),
-                "routed_shards": routed_shards,
-                "pruned_shards_count": pruned_shards_count,
-                "semantic_clusters_hit": sorted({c.semantic_id for c in final_chunks if c.semantic_id}),
-                "dense_candidates_count": len(dense_ranks_per_chunk),
-                "dense_search_in": dense_search_in,
-                "sparse_candidates_count": len(sparse_ranks_per_chunk),
-                "graph_candidates_count": len(graph_ranks_per_chunk),
-                "rrf_fused_pool_count": raw_candidates_count,
-                "parent_promoted_count": deduped_candidates_count,
-                "reranked_pool_count": len(pool),
-                "crag_relevant_count": sum(1 for c in final_chunks if c.is_relevant),
-                "mmr_selected_count": len(final_chunks),
-                "pruned_chunks": pruned_chunks[:5],
-                "substage_latencies_ms": substage_latencies,
-            }
+        self._funnels.last = {
+            "total_corpus_chunks": total_corpus,
+            "rbac_authorized_chunks": len(authorized),
+            "routed_shards": routed_shards,
+            "pruned_shards_count": pruned_shards_count,
+            "semantic_clusters_hit": sorted({c.semantic_id for c in final_chunks if c.semantic_id}),
+            "dense_candidates_count": len(dense_ranks_per_chunk),
+            "dense_search_in": dense_search_in,
+            "sparse_candidates_count": len(sparse_ranks_per_chunk),
+            "graph_candidates_count": len(graph_ranks_per_chunk),
+            "rrf_fused_pool_count": raw_candidates_count,
+            "parent_promoted_count": deduped_candidates_count,
+            "reranked_pool_count": len(pool),
+            "crag_relevant_count": sum(1 for c in final_chunks if c.is_relevant),
+            "mmr_selected_count": len(final_chunks),
+            "pruned_chunks": pruned_chunks[:5],
+            "substage_latencies_ms": substage_latencies,
+        }
 
-            return final_chunks
+        return final_chunks
 
     def find_doc_ids_by_external_id(self, external_id: str, tenant_id: str = "default") -> List[str]:
         """Finds all active doc_ids matching a CDC external_id within a tenant namespace."""
@@ -582,31 +623,28 @@ class HybridRetrievalEngine:
 
     def erase_document(self, doc_id: str) -> Tuple[int, str]:
         """The number of passages, and if the copy in Milvus is erased or still waiting for Milvus."""
-        with self._lock:
+        with self._writing:
             self._load_stored_copy()
             return self._remove_from_memory(doc_id), self._stored.erase(doc_id)
 
     def _remove_from_memory(self, doc_id: str) -> int:
-        with self._lock:
-            to_remove = {cid for cid, chk in self._chunks_by_id.items() if chk.doc_id == doc_id}
-            if not to_remove:
+        with self._writing:
+            gone = {cid for cid, chk in self._chunks_by_id.items() if chk.doc_id == doc_id}
+            if not gone:
                 return 0
-            for cid in to_remove:
-                chk_old = self._chunks_by_id.pop(cid, None)
-                self._dense_vectors.pop(cid, None)
-                if chk_old:
-                    if chk_old.shard_id in self._shard_index:
-                        self._shard_index[chk_old.shard_id].discard(cid)
-                        if not self._shard_index[chk_old.shard_id]:
-                            self._shard_index.pop(chk_old.shard_id, None)
-                    if chk_old.semantic_id in self._semantic_clusters:
-                        self._semantic_clusters[chk_old.semantic_id].discard(cid)
-                        if not self._semantic_clusters[chk_old.semantic_id]:
-                            self._semantic_clusters.pop(chk_old.semantic_id, None)
-            self._chunk_order = [cid for cid in self._chunk_order if cid not in to_remove]
-            entity_graph.remove_chunks(to_remove)
-            self._rebuild_bm25()
-            return len(to_remove)
+            index = self._index_of([cid for cid in self._index.order if cid not in gone])
+            with self._lock:
+                for cid in gone:
+                    chk = self._chunks_by_id.pop(cid)
+                    for groups, name in ((self._shard_index, chk.shard_id), (self._semantic_clusters, chk.semantic_id)):
+                        groups[name].discard(cid)
+                        if not groups[name]:
+                            del groups[name]
+                self._index = index
+            for cid in gone:
+                del self._dense_vectors[cid], self._words[cid]
+            entity_graph.remove_chunks(gone)
+            return len(gone)
 
     def get_shards_and_clusters(self) -> Dict[str, Any]:
         """Returns active tenant shard buckets and Spotify-style Semantic ID cluster distributions."""
@@ -625,11 +663,11 @@ class HybridRetrievalEngine:
             unique_docs = {c.doc_id for c in self._chunks_by_id.values()}
             unique_parents = {c.parent_id for c in self._chunks_by_id.values()}
             return {
-                "total_chunks": len(self._chunk_order),
+                "total_chunks": len(self._index.order),
                 "total_parent_windows": len(unique_parents),
                 "total_documents": len(unique_docs),
                 "milvus_connected": self._stored.connected,
-                "bm25_ready": self._bm25 is not None,
+                "bm25_ready": self._index.bm25 is not None,
                 "entity_graph": entity_graph.stats(),
             }
 
@@ -638,7 +676,7 @@ class HybridRetrievalEngine:
         self._load_stored_copy()
         with self._lock:
             grouped: Dict[str, Dict[str, object]] = {}
-            for cid in self._chunk_order:
+            for cid in self._index.order:
                 chk = self._chunks_by_id[cid]
                 if chk.doc_id not in grouped:
                     grouped[chk.doc_id] = {
@@ -667,18 +705,18 @@ class HybridRetrievalEngine:
 
     def clear_everywhere(self) -> str:
         """Also clears the copy in Milvus. Tests and evaluations call clear(), which must not touch it."""
-        with self._lock:
+        with self._writing:
             self.clear()
             return self._stored.erase(EVERYTHING)
 
     def clear(self) -> None:
-        with self._lock:
+        with self._writing, self._lock:
             self._chunks_by_id.clear()
-            self._chunk_order.clear()
-            self._dense_vectors.clear()
             self._shard_index.clear()
             self._semantic_clusters.clear()
-            self._bm25 = None
+            self._dense_vectors.clear()
+            self._words.clear()
+            self._index = self._index_of([])
             self._stored.forget()
             entity_graph.clear()
 
