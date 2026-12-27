@@ -57,6 +57,8 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/cache/prewarm` | Instacart-style offline head-query pre-warming into role-scoped Semantic & Prefix caches. |
 | `GET` | `/cache/stats` | Returns Semantic Query Cache and LinkedIn Shared-Prefix KV Prompt Cache statistics. |
 
+**Earlier dates:** `/retrieve`, `/query-stream` and `/submit-job` accept an optional `as_of`, a date or time in ISO 8601. The answer then comes from the versions of the documents that were valid at that time. A date alone means the end of that day in UTC. Nonsense, a date in the future, or a server without `DOCUMENT_HISTORY=true` gives `422`. Only `/ingest/cdc` makes old versions, because only its `external_id` says which document a text belongs to. They are kept in the memory and are gone after a restart. `retrieval_funnel.history_since` says from when on they are complete. A reader needs the rights for the old and for the current version. `trace.as_of` shows the date of the answer. Such an answer uses neither the web nor the live database, and a conversation does not remember it.
+
 **A/B tests:** `/query-stream` and `/submit-job` accept an optional `user_key`, any text that stays the same for one user. If a test runs (`EXPERIMENT`), it decides the variant, and only its hash is stored. Requests without it get the normal version and do not count. `trace.experiment` shows the variant. `POST /feedback` with the `trace_id` adds the user's rating to the test. The caller is trusted to send its own key.
 
 ### Live SQL OpsBot, Multi-Agent Subagents & Google A2A
