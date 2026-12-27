@@ -13,7 +13,7 @@ made one after the other (`_writing`), and the searches only stop while the fini
 import math
 import threading
 import time
-from typing import Any, Collection, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import numpy as np
 
@@ -631,6 +631,11 @@ class HybridRetrievalEngine:
     def delete_by_doc_id(self, doc_id: str) -> int:
         """GDPR Article 17 Surgical Erasure: removes all chunks of doc_id across Dense, BM25, Entity Graph, and Milvus."""
         return self.erase_document(doc_id)[0]
+
+    def missing(self, chunk_ids: Iterable[str]) -> List[str]:
+        """The passages that are no longer there."""
+        with self._lock:
+            return [chunk_id for chunk_id in chunk_ids if chunk_id not in self._chunks_by_id]
 
     def erase_document(self, doc_id: str) -> Tuple[int, str]:
         """The number of passages, and if the copy in Milvus is erased or still waiting for Milvus."""

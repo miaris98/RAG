@@ -26,6 +26,7 @@ from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
 from app.observability import cost, quality
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
+from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.semantic_cache import semantic_cache
 
@@ -201,6 +202,29 @@ def _record_observability_and_audit(
     )
 
 
+def _save_in_cache(
+    query_input: QueryInput, output: Dict[str, Any], passages: List[Dict[str, Any]], visit: Optional[Visit]
+) -> None:
+    """Keeps the answer for the next person with the same question and the same rights."""
+    if not query_input.enable_semantic_cache or query_input.session_id:
+        return
+    documents = {passage["chunk_id"]: passage.get("doc_id") for passage in passages}
+    semantic_cache.store(
+        query=query_input.text,
+        tenant_id=query_input.tenant_id,
+        user_roles=query_input.user_roles,
+        retrieval_mode=query_input.retrieval_mode,
+        enable_web_search=query_input.enable_web_search,
+        response_payload=output,
+        doc_ids=set(filter(None, documents.values())),
+        variant=visit.cache_scope if visit else "",
+    )
+    # A document that was erased while the model wrote has already been looked for in the cache, before this answer was
+    # there. The check comes after the saving, so that an erasure at this moment finds the answer or is found here.
+    for chunk_id in retrieval_engine.missing(documents):
+        semantic_cache.invalidate_by_doc_id(documents[chunk_id])
+
+
 def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     """Runs the compiled LangGraph workflow with Labeled-Query Sidecar & Semantic Cache lookup."""
     t_start = time.perf_counter()
@@ -253,22 +277,7 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     output = _package_output(query_input, final_state, total_ms)
 
-    if query_input.enable_semantic_cache and not query_input.session_id:
-        contributing_docs = {
-            c.get("doc_id")
-            for c in (final_state.get("relevant_chunks") or [])
-            if c.get("doc_id")
-        }
-        semantic_cache.store(
-            query=query_input.text,
-            tenant_id=query_input.tenant_id,
-            user_roles=query_input.user_roles,
-            retrieval_mode=query_input.retrieval_mode,
-            enable_web_search=query_input.enable_web_search,
-            response_payload=output,
-            doc_ids=contributing_docs,
-            variant=visit.cache_scope if visit else "",
-        )
+    _save_in_cache(query_input, output, final_state.get("relevant_chunks") or [], visit)
 
     _record_observability_and_audit(query_input, output, visit)
     return output
@@ -310,22 +319,7 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     output = _package_output(query_input, state, total_ms)
 
-    if query_input.enable_semantic_cache and not query_input.session_id:
-        contributing_docs = {
-            c.get("doc_id")
-            for c in (state.get("relevant_chunks") or [])
-            if c.get("doc_id")
-        }
-        semantic_cache.store(
-            query=query_input.text,
-            tenant_id=query_input.tenant_id,
-            user_roles=query_input.user_roles,
-            retrieval_mode=query_input.retrieval_mode,
-            enable_web_search=query_input.enable_web_search,
-            response_payload=output,
-            doc_ids=contributing_docs,
-            variant=visit.cache_scope if visit else "",
-        )
+    _save_in_cache(query_input, output, state.get("relevant_chunks") or [], visit)
 
     _record_observability_and_audit(query_input, output, visit)
     yield f"data: {json.dumps({'event': 'final', **output})}\n\n"
