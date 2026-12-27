@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any, Dict, Iterable, List, Optional, Set, TypeVar
 
 from fastapi import Depends, HTTPException
@@ -18,6 +17,7 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
 
 from app.agent.operations import Caller
+from app.agent.sessions import person_key
 from app.config import settings
 from app.security.zero_trust import ZeroTrustError, zero_trust_auth
 
@@ -65,6 +65,10 @@ def _check(who: Caller, roles: Iterable[str], home_only: bool) -> Caller:
     if not set(who.roles) & set(roles) or (home_only and who.tenant_id != HOME_TENANT):
         raise HTTPException(status_code=403, detail="Your token does not allow this.")
     return who
+
+
+async def signed_in(who: Caller = Depends(caller)) -> Caller:
+    return _check(who, who.roles, home_only=False)
 
 
 async def writer(who: Caller = Depends(caller)) -> Caller:
@@ -125,6 +129,6 @@ def within_rights(request: Model, who: Caller) -> Model:
         asked = request.user_roles if "user_roles" in request.model_fields_set else who.roles  # type: ignore[attr-defined]
         changes["user_roles"] = allowed_roles(asked, who)
     if getattr(request, "session_id", None):  # the same id from two callers must not share one memory
-        name = json.dumps([who.tenant_id, who.subject, request.session_id])  # type: ignore[attr-defined]
-        changes["session_id"] = hashlib.sha256(name.encode("utf-8")).hexdigest()
+        name = hashlib.sha256(request.session_id.encode("utf-8")).hexdigest()  # type: ignore[attr-defined]
+        changes["session_id"] = f"{person_key(who.tenant_id, who.subject)}-{name}"
     return request.model_copy(update=changes)

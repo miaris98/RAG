@@ -174,7 +174,15 @@ def forget_document(doc_id: str) -> int:
         return len(jobs)
 
 
-kept_texts.register("jobs", forget_document)
+def forget_person(tenant_id: str, subject: str) -> int:
+    with _JOBS_LOCK:
+        jobs = [job_id for job_id, job in JOBS.items() if job.get("owner") == (tenant_id, subject)]
+        for job_id in jobs:
+            del JOBS[job_id]
+        return len(jobs)
+
+
+kept_texts.register("jobs", forget_document, forget_person)
 
 
 def consume_messages_forever() -> None:

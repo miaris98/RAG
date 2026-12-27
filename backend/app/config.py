@@ -59,6 +59,8 @@ class RAGSettings:
     agent_context_tokens: int = field(default_factory=lambda: int(os.getenv("AGENT_CONTEXT_TOKENS", "5000")))
     # Erasures that Milvus has not done yet, see milvus_copy.py. It holds ids and no texts.
     erasures_db: str = field(default_factory=lambda: os.getenv("ERASURES_DB", "erasures.sqlite"))
+    # Lets the agent keep a few facts about a signed-in user for later sessions, see agent/user_memory.py
+    agent_memory: bool = field(default_factory=lambda: os.getenv("AGENT_MEMORY", "false").lower() == "true")
     agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))
     agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS", "30")))
     # Tells the agent's model what a document search can find. Titles are not listed automatically, because anyone

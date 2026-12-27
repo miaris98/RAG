@@ -41,7 +41,7 @@ class PowerCut:
     def __init__(self, monkeypatch, at):
         self.left, self.on, self.stopped_at = at, False, ""
         for owner, name in (
-            (AgentSessions, "_execute"),
+            (AgentSessions, "execute"),
             (SqliteSaver, "put"),
             (SqliteSaver, "put_writes"),
             (ScriptedModel, "invoke"),

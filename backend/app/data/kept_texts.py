@@ -7,20 +7,30 @@ because most of them import the pipeline, and the erasure cannot import them bac
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Mapping
+from typing import Any, Callable, Dict, Mapping, Optional
 
 from app.retrieval.hybrid import retrieval_engine
 
 _stores: Dict[str, Callable[[str], int]] = {}
+_stores_by_person: Dict[str, Callable[[str, str], int]] = {}
 
 
-def register(name: str, forget_document: Callable[[str], int]) -> None:
+def register(
+    name: str, forget_document: Callable[[str], int], forget_person: Optional[Callable[[str, str], int]] = None
+) -> None:
+    """A store that knows whose text it keeps also registers a function that forgets a person (tenant and name)."""
     _stores[name] = forget_document
+    if forget_person:
+        _stores_by_person[name] = forget_person
 
 
 def forget_document(doc_id: str) -> Dict[str, int]:
     """How many texts each store has deleted."""
     return {name: forget(doc_id) for name, forget in _stores.items()}
+
+
+def forget_person(tenant_id: str, subject: str) -> Dict[str, int]:
+    return {name: forget(tenant_id, subject) for name, forget in _stores_by_person.items()}
 
 
 def documents_behind(trace: Mapping[str, Any]) -> Dict[str, str]:

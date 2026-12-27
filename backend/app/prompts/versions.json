@@ -5,6 +5,12 @@
       "v1": "64ea264e"
     }
   },
+  "agent_memory": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "1e85acb7"
+    }
+  },
   "agent_reminder": {
     "use": "v1",
     "fingerprints": {

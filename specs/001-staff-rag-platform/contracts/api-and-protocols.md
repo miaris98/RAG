@@ -25,7 +25,7 @@ Name, tenant and roles come only from the signed header `X-Service-Token`. A tok
 | :--- | :--- | :--- |
 | Anybody | No token needed | `/health`, `/health/resilience`, `/metrics`, `/metrics/prometheus`, `/.well-known/agent.json`, `/agent/subagents`, `/cache/stats`, `/data/boundaries`, `/discovery/services`, `/inventory/*`, `/security/verify`, and `GET` on `/ops/*` |
 | Reader | Documents of the roles in the token, own tenant. Without a token: public documents of the tenant `default` | `/retrieve`, `/retrieve/explain`, `/query-stream`, `/submit-job`, `/get-job/{job_id}` (own jobs only), `/query-structured`, `/agent/*`, `/a2a`, `POST /feedback`, and the lists `/corpus`, `/documents` and `/cqrs/read-model` (visible documents only) |
-| Writer | A role in `AGENT_WRITE_ROLES`, own tenant | `/ingest*`, `/saga/ingest`, `/cache/prewarm`, `DELETE /documents/{doc_id}` |
+| Writer | A role in `AGENT_WRITE_ROLES`, own tenant | `/ingest*`, `/saga/ingest`, `/cache/prewarm`, `DELETE /documents/{doc_id}`, `DELETE /people/{subject}` (with any token: for yourself) |
 | Auditor | `compliance` or `admin` of the tenant `default` | `/audit-logs`, `/compliance/audit-report`, `/traces*`, `GET /feedback`, `/corpus/shards-and-clusters` |
 | Operator | `admin` of the tenant `default` | `DELETE /corpus`, `/ingest-sample`, `/evaluate`, `POST /ops/*`, `POST /discovery/*`, `/security/token`, and erasing documents of every tenant |
 
@@ -44,6 +44,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `GET` | `/corpus/shards-and-clusters` | Inspects Airbnb tenant partition shard topology and Spotify `sem.*` Semantic ID clusters. |
 | `GET` | `/documents` | Lists per-document inventory, tenant/RBAC role lineage, and chunk counts. |
 | `DELETE` | `/documents/{doc_id}` | GDPR Article 17 surgical erasure across all indices, caches, CQRS projections and the copy in Milvus + immutable audit event. `stored_copy` is `erased`, or `waiting for Milvus` if it is down. |
+| `DELETE` | `/people/{subject}` | GDPR Article 17 for a person of the same tenant: remembered facts, agent sessions, conversations and jobs. Returns how many of each. The audit log and the documents that the person added stay. |
 
 ### Query, Retrieval, Caching & Structured Output
 | Method | Path | Purpose |
@@ -68,6 +69,8 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/agent/orchestrate` | Dispatches parallel Specialist Subagents under `SupervisorOrchestrator` with RBAC isolation & span waterfall. |
 | `POST` | `/agent/query` | The tool-calling agent answers `{text, session_id?, enable_web_search?}`. Name and roles come only from a signed `X-Service-Token`; without one the caller is an anonymous `public` reader. Extra fields such as `user_roles` return `422`. The result has `status: "done"` with the answer, or `"needs_approval"` with the exact action. A session of another user, or of a role that the caller lost, returns `404`. If somebody erases a document that the run has read, it returns `409`. |
 | `POST` | `/agent/approve` | A person's decision `{session_id, approval_id, approved}` on that action, with a new token of the same user. The action runs with the roles that the session had when it was shown. The same decision can be sent again if no answer came: it continues after a crash or returns the same result, and the action never happens twice. After a deletion, this second answer has no `trace`. Any other decision on an approval that is no longer waiting returns `409`. |
+| `GET` | `/agent/memory` | The facts that the agent keeps about the caller for later sessions: `{facts: [{kind, value, source, said_at, expires_at}]}`. Only with `AGENT_MEMORY=true` are there new ones. |
+| `DELETE` | `/agent/memory` | Forgets these facts and returns `{deleted}`. |
 | `GET` | `/.well-known/agent.json` | Google A2A Agent Card discovery manifest advertising skills, streaming support, and DelegatedRBAC auth. |
 | `POST` | `/a2a` | Google A2A JSON-RPC 2.0 (`tasks/send`, `tasks/get`, `tasks/cancel`) & SSE (`tasks/sendSubscribe`); the subject of the signed `X-Service-Token` is the name of the peer. It enforces anti-confused-deputy ceilings, and a task belongs to the peer that sent it. |
 

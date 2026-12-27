@@ -27,6 +27,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
+from app.agent import user_memory
 from app.agent.context import read_again_tool, shorten
 from app.agent.graph import _record_observability_and_audit, remove_unknown_links
 from app.agent.nodes import (
@@ -35,7 +36,7 @@ from app.agent.nodes import (
     own_words,
     verify_faithfulness_self_rag,
 )
-from app.agent.sessions import Change, agent_sessions
+from app.agent.sessions import Change, agent_sessions, person_key
 from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
 from app.config import settings
 from app.data.erasure import erase_document
@@ -117,6 +118,7 @@ class AgentState(TypedDict, total=False):
     # The rest starts again with each question.
     question: str
     question_id: str
+    known_facts: List[Dict[str, Any]]  # about the user, from earlier sessions
     passages: List[Dict[str, Any]]
     tool_calls: List[Dict[str, Any]]
     approvals: Dict[str, str]  # the text that a person approved, by the id of the call
@@ -152,14 +154,21 @@ def _prompt(state: AgentState) -> Tuple[List[AnyMessage], Set[int]]:
         if isinstance(message, HumanMessage) or (isinstance(message, AIMessage) and message.content and not message.tool_calls):
             # [Doc 1] of an earlier answer is not [Doc 1] of this one.
             earlier.append(type(message)(content=re.sub(r"\s*\[Doc[^\]]*\]", "", str(message.content))))
-    sent = [SystemMessage(prompt("agent_rules").text), *earlier[-EARLIER_MESSAGES:], *messages[start:]]
+    rules = prompt("agent_rules").text
+    if state.get("known_facts"):
+        rules += "\n\n" + prompt("agent_memory").fill(facts=user_memory.as_text(state["known_facts"]))
+    sent = [SystemMessage(rules), *earlier[-EARLIER_MESSAGES:], *messages[start:]]
     if state["reminded"] and not state["tool_calls"]:
         sent.append(HumanMessage(prompt("agent_reminder").text))
     return shorten(sent, settings.agent_context_tokens)
 
 
 def _tools(state: AgentState, context: RunContext, gone: Set[int]) -> Dict[str, Tool]:
-    return {**context.tools, **read_again_tool(state["messages"][_this_question(state):], gone)}
+    return {
+        **context.tools,
+        **user_memory.remember_tool(agent_sessions, context.caller, state["question"], context.thread_id),
+        **read_again_tool(state["messages"][_this_question(state):], gone),
+    }
 
 
 def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds: float) -> AIMessage:
@@ -417,6 +426,8 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
         text = STOPPED[stop_reason]
     elif not any(entry["evidence"] for entry in state["tool_calls"]):
         text, stop_reason = NO_EVIDENCE, "no_evidence"
+        if remembered := [e["result"] for e in state["tool_calls"] if (e["tool"], e["status"]) == ("remember", "ok")]:
+            text, stop_reason = " ".join(remembered), "answered"  # there was no other question, or nothing backs its answer
     if state["erased"] and not text:
         text = str(last.content) if isinstance(last, ToolMessage) else "The document was deleted."
     checked = _keep_real_citations(text, len(shown(passages)))
@@ -437,10 +448,12 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     bibliography, quote_flags = remove_unknown_links(_format_citations_bibliography(citations), *sources)
     flags += link_flags + quote_flags
     tools_used = list(dict.fromkeys(entry["tool"] for entry in state["tool_calls"] if entry["status"] == "ok"))
+    known = state.get("known_facts") or []
+    used = ("agent_rules", "agent_reminder", "agent_last_step", *(["agent_memory"] if known else []))
     trace = PipelineTrace(
         original_query=state["question"],
         query_route="tool_agent",
-        prompts={**in_use("agent_rules", "agent_reminder", "agent_last_step"), "tools": _tools_id(runtime.context.tools)},
+        prompts={**in_use(*used), "tools": _tools_id(runtime.context.tools)},
         tenant_id=runtime.context.caller.tenant_id,
         user_roles=list(runtime.context.caller.roles),
         guardrail_flags=flags,
@@ -476,6 +489,7 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
                 "tokens_out": state["tokens_out"],
                 "stop_reason": stop_reason or "answered",
                 "tool_calls": state["tool_calls"],
+                "known_facts": {fact["kind"]: fact["value"] for fact in known},
             },
         },
     }
@@ -543,7 +557,7 @@ def _run_graph(graph_input: Any, context: RunContext, session_id: str) -> Dict[s
         if erased:
             agent_sessions.delete(context.thread_id)
     if erased and not snapshot.values["erased"]:
-        raise DocumentErased("A document that the agent had read was erased in the meantime. Please ask again.")
+        raise DocumentErased("This session was erased in the meantime, with a document that it had read or with its user. Please ask again.")
     if snapshot.interrupts:
         return {"status": "needs_approval", "session_id": session_id, "approval": snapshot.interrupts[0].value}
 
@@ -569,7 +583,7 @@ def run_agent(
     else:
         _open_session(caller, session_id)
     context = RunContext(caller, limits or Limits(), allow_web, thread_id_of(caller, session_id))
-    agent_sessions.touch(context.thread_id)
+    agent_sessions.touch(context.thread_id, person_key(caller.tenant_id, caller.subject))
     clean, flags = guardrails.sanitize_text(question.strip())
     message = HumanMessage(clean, id=uuid.uuid4().hex)
     return _run(
@@ -579,6 +593,7 @@ def run_agent(
             "allow_web": allow_web,
             "question": clean,
             "question_id": message.id,
+            "known_facts": user_memory.for_a_run(agent_sessions, caller),
             "passages": [],
             "tool_calls": [],
             "approvals": {},

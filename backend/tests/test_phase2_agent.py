@@ -552,7 +552,7 @@ def test_a_document_that_is_erased_during_the_search_leaves_nothing_behind(model
 def test_leftovers_of_a_crash_are_deleted_at_the_next_start(model, documents, sessions, monkeypatch):
     model(reply("", call("search_documents", query="wiki backups")), reply("35 days [Doc 1]."))
     run_agent("How long are backups of the wiki kept?", READER)
-    sessions._execute("DELETE FROM sessions")  # the server stopped between two steps of a deletion
+    sessions.execute("DELETE FROM sessions")  # the server stopped between two steps of a deletion
     sessions.close()
     restarted = AgentSessions(sessions._path)
     assert b"35 days" not in saved_text(restarted)
@@ -587,7 +587,7 @@ def test_erasing_a_document_deletes_the_sessions_that_read_it(model, documents, 
 def test_old_sessions_are_deleted(model, sessions, monkeypatch):
     model(*[reply("", call("query_inventory", sql="SELECT 1 FROM service_inventory")), reply("One.")] * 2)
     old = tool_agent.thread_id_of(READER, run_agent("Is there a service?", READER)["session_id"])
-    sessions._execute("UPDATE sessions SET used_at = 0")
+    sessions.execute("UPDATE sessions SET used_at = 0")
     run_agent("Is there another service?", READER)
     assert not sessions.exists(old)
 

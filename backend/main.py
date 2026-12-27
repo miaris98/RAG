@@ -12,6 +12,7 @@ there one slow request stops everybody else.
 """
 
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 import time
 from typing import Optional
 from fastapi.concurrency import run_in_threadpool
@@ -19,15 +20,17 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from app.a2a.server import a2a_manager, build_agent_card
+from app.agent import user_memory
 from app.agent.graph import execute_rag_pipeline, stream_rag_pipeline_sse
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import supervisor_orchestrator
 from app.agent.tool_agent import ApprovalExpired, DocumentErased, SessionNotFound, answer_approval, run_agent
 from app.agent.operations import Caller
+from app.agent.sessions import agent_sessions
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
-from app.data.erasure import erase_document
+from app.data.erasure import erase_document, erase_person
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.experiments.assignment import record_outcome
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
@@ -75,6 +78,7 @@ from app.security.access import (
     may_see,
     operator,
     own_tenant,
+    signed_in,
     within_rights,
     writer,
 )
@@ -652,6 +656,26 @@ def decide_on_agent_action(req: AgentApprovalRequest, who: Caller = Depends(call
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ApprovalExpired, DocumentErased) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/agent/memory")
+def show_what_the_agent_remembers(who: Caller = Depends(caller)):
+    """The facts that the agent keeps about the caller, each with its source and the day on which it ends."""
+    return {"facts": [asdict(fact) for fact in user_memory.facts(agent_sessions, who)]}
+
+
+@app.delete("/agent/memory")
+def forget_what_the_agent_remembers(who: Caller = Depends(caller)):
+    return {"deleted": user_memory.forget(agent_sessions, who.tenant_id, who.subject)}
+
+
+@app.delete("/people/{subject}")
+def gdpr_erase_person(subject: str, who: Caller = Depends(signed_in)):
+    """GDPR Article 17 for a person: their remembered facts, agent sessions and jobs. For themselves, or by a writer."""
+    if subject != who.subject and not who.may_write:
+        raise HTTPException(status_code=403, detail="Your token does not allow this.")
+    by = "the person" if subject == who.subject else who.subject
+    return {"status": "erased", **erase_person(who.tenant_id, subject, requested_by=by)}
 
 
 @app.get("/.well-known/agent.json")

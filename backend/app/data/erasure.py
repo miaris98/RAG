@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from app.agent.sessions import agent_sessions
+from app.agent.sessions import agent_sessions, person_key
 from app.data import kept_texts
 from app.data.cqrs import cqrs_read_model
 from app.guardrails.audit import audit_logger
@@ -26,6 +26,30 @@ def remove_everywhere(doc_id: str) -> Dict[str, Any]:
         "kept_texts_deleted": kept_texts.forget_document(doc_id),
         "stored_copy": stored_copy,
     }
+
+
+def erase_person(tenant_id: str, subject: str, requested_by: str = "the person") -> Dict[str, Any]:
+    """Removes what the app keeps under the name of a person: remembered facts, agent sessions, conversations and jobs.
+
+    The audit log keeps who approved or erased something, because it has to prove that. The documents that a person
+    added stay as well, with the name as their source. They belong to the company, and `erase_document` removes them.
+    Questions in the traces and in the answer cache stay, because nothing there says who asked.
+    """
+    from app.agent import user_memory
+
+    removed = {
+        "facts_deleted": user_memory.forget(agent_sessions, tenant_id, subject),
+        "agent_sessions_deleted": agent_sessions.forget_person(person_key(tenant_id, subject)),
+        "kept_texts_deleted": kept_texts.forget_person(tenant_id, subject),
+    }
+    metrics_collector.record_gdpr_erasure()
+    audit_logger.log_event(
+        event_type="gdpr_article17_person_erased",
+        actor_tenant=tenant_id,
+        summary=f"Erased a person: {removed['facts_deleted']} facts, {removed['agent_sessions_deleted']} agent sessions",
+        metadata={**removed, "requested_by": requested_by},
+    )
+    return removed
 
 
 def erase_document(

@@ -5,6 +5,7 @@ import threading
 from collections import defaultdict, deque
 from typing import Deque, Dict, Iterable, List, Set
 
+from app.agent.sessions import person_key
 from app.data import kept_texts
 from app.retrieval.entity_graph import extract_entities
 
@@ -53,11 +54,18 @@ class ConversationMemoryStore:
     def forget_document(self, doc_id: str) -> int:
         """Deletes every conversation that used this document: also its names are part of the next questions."""
         with self._lock:
-            sessions = [name for name, documents in self._session_documents.items() if doc_id in documents]
-            for store in (self._sessions, self._session_entities, self._session_documents):
-                for name in sessions:
-                    store.pop(name, None)
-            return len(sessions)
+            return self._forget([name for name, documents in self._session_documents.items() if doc_id in documents])
+
+    def forget_person(self, tenant_id: str, subject: str) -> int:
+        """The API puts the key of the person in front of each session id, see `within_rights`."""
+        with self._lock:
+            return self._forget([name for name in self._sessions if name.startswith(person_key(tenant_id, subject))])
+
+    def _forget(self, sessions: List[str]) -> int:
+        for store in (self._sessions, self._session_entities, self._session_documents):
+            for name in sessions:
+                store.pop(name, None)
+        return len(sessions)
 
     def get_history(self, session_id: str) -> List[Dict[str, str]]:
         with self._lock:
@@ -71,4 +79,4 @@ class ConversationMemoryStore:
 
 
 conversation_memory = ConversationMemoryStore()
-kept_texts.register("conversations", conversation_memory.forget_document)
+kept_texts.register("conversations", conversation_memory.forget_document, conversation_memory.forget_person)
