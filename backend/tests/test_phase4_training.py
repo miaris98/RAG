@@ -62,3 +62,13 @@ def test_an_example_that_is_too_long_stops_the_training():
     check_lengths([10, 2048], 2048)
     with pytest.raises(SystemExit, match="2 examples"):
         check_lengths([10, 2049, 3000], 2048)
+
+
+def test_the_second_view_holds_only_the_passages_that_reach_the_prompt():
+    """The pipeline drops passages below its threshold. The label then says if the remaining ones hold the answer."""
+    from finetuning.grader import passages_in_use
+
+    row = {"id": "a", "passages": ["one", "two"], "label": "sufficient", "passages_in_use": ["two"], "label_in_use": "partial"}
+    [seen] = passages_in_use([row])
+    assert (seen["passages"], seen["label"], seen["id"]) == (["two"], "partial", "a")
+    assert row["passages"] == ["one", "two"], "the first view stays as it is"

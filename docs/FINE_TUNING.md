@@ -26,7 +26,7 @@ The app and the training need different versions of the same libraries, so each 
 | Environment | Packages | Commands |
 | :-- | :-- | :-- |
 | App | `backend/requirements.txt` | `sources`, `questions`, `rewrite`, `search`, `examples`, `rule`, `prompted`, `results`, `reranker-dev`, `monitor`, `pause` |
-| Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `reranker` |
+| Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `grader-dev`, `reranker` |
 
 ## Steps
 
@@ -42,6 +42,10 @@ python scripts/finetune.py reranker-dev --model RUN
 python scripts/finetune.py grader trial --seed 0
 python scripts/finetune.py pause                   # saves a checkpoint and stops
 python scripts/finetune.py grader --resume RUN     # continues with the same settings and data
+python scripts/finetune.py grader-dev --model RUN  # loads a trained grader again and repeats its grades
+python scripts/finetune.py rule                    # the current rule, and the same rule with fitted limits
+python scripts/finetune.py prompted qwen3:4b       # a larger model that is only prompted
+python scripts/finetune.py results                 # compares all of them
 ```
 
 ## Where the labels come from
@@ -56,12 +60,13 @@ The search of the app then finds passages for the question, and the label follow
 
 Two-part questions are the only source of `partial`. If the search missed the passage that a part was written about, the passage is inserted at a random place, and the example is marked with `inserted`. Where the missing part is left out, an unrelated passage of the same document is inserted instead, so an inserted passage says nothing about the label. Without the inserted sources, half of these questions could not be used. The `dev` questions have no inserted passages.
 
-## Two shortcuts that the first trial took
+## Three shortcuts in the first training data
 
-The first trial (2026-12-26) scored well on `partial`, but for the wrong reason. Both causes were in the training data:
+The first trial (2026-12-26) scored well on `partial`, but for the wrong reason. The causes were in the training data:
 
 1. **Counting parts.** 58% of the two-part training questions were `partial`, and none of the others. The model called all 15 two-part `dev` questions `partial`, whatever the passages said. Now each question is chosen with all its labels: three for a two-part question, two for the others. The question alone no longer says anything about the label.
 2. **Comparing words.** The training questions repeated the words of the documents. The `dev` questions are written the way people talk, and the model missed 22 of 27 one-part questions whose answer was there. Now a second local model says most questions in everyday words. A rewritten question is thrown away if it is almost unchanged, uses the words of the proof, names another publication, or holds a new number. One question in five keeps the words of the document.
+3. **Spotting the inserted passage.** Only examples with evidence had an inserted passage. Now examples without evidence get one too, from the same document but without the answer.
 
 ## Labels made by a program
 

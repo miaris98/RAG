@@ -126,9 +126,13 @@ def interval(systems: Sequence[Sequence[Mapping[str, Any]]], statistic, seed: in
     return [round(values[int(0.025 * RESAMPLES)], 4), round(values[int(0.975 * RESAMPLES) - 1], 4)]
 
 
-def compare(first: Sequence[Mapping[str, Any]], second: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
-    """Macro-F1 of `second` minus `first` on the same questions."""
-    if [row["id"] for row in first] != [row["id"] for row in second]:
+def compare(first: Sequence[Mapping[str, Any]], *others: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
+    """Macro-F1 of the second grader minus the first, on the same questions. Several others count with their mean."""
+    if any([row["id"] for row in first] != [row["id"] for row in rows] for rows in others):
         raise ValueError("both graders must have graded the same questions in the same order")
-    low, high = interval([first, second], lambda systems: macro_f1(systems[1]) - macro_f1(systems[0]))
-    return {"difference": round(macro_f1(second) - macro_f1(first), 4), "low": low, "high": high}
+
+    def difference(systems):
+        return sum(macro_f1(rows) for rows in systems[1:]) / len(others) - macro_f1(systems[0])
+
+    low, high = interval([first, *others], difference)
+    return {"difference": round(difference([first, *others]), 4), "low": low, "high": high}

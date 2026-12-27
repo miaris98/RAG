@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence
 
@@ -34,11 +35,11 @@ def dev_grades(home: Path, dev_hash: str) -> Dict[str, List[Dict[str, Any]]]:
     return dict(sorted(found.items(), key=lambda item: (order.index(item[0].split()[0]), item[0])))
 
 
-def table(grades: Mapping[str, Sequence[Dict[str, Any]]], *opponents: str) -> List[Dict[str, Any]]:
+def table(grades: Mapping[str, Sequence[Dict[str, Any]]], *against: str) -> List[Dict[str, Any]]:
     result = []
     for name, rows in grades.items():
         row = {"grader": name, **scores(rows), "interval": interval([rows], lambda systems: macro_f1(systems[0]))}
-        for opponent in opponents:
+        for opponent in against:
             if opponent in grades and opponent != name:
                 row[f"minus_{opponent}"] = compare(grades[opponent], rows)
         times = sorted(item["ms"] for item in rows if "ms" in item)
@@ -48,10 +49,41 @@ def table(grades: Mapping[str, Sequence[Dict[str, Any]]], *opponents: str) -> Li
     return result
 
 
+def seed_means(grades: Mapping[str, Sequence[Dict[str, Any]]], *against: str) -> List[Dict[str, Any]]:
+    """The mean over all seeds of a training. The best seed alone would only show who was lucky on these questions."""
+    trainings: Dict[str, List[Sequence[Dict[str, Any]]]] = defaultdict(list)
+    for name, rows in grades.items():
+        if name.startswith("tuned "):
+            trainings[name.rsplit(", seed ", 1)[0]].append(rows)
+    result = []
+    for name, runs in trainings.items():
+        if len(runs) < 2:
+            continue
+        values = [scores(rows)["macro_f1"] for rows in runs]
+        row = {
+            "grader": name,
+            "seeds": len(runs),
+            "macro_f1": round(sum(map(macro_f1, runs)) / len(runs), 4),
+            "accuracy": round(sum(scores(rows)["accuracy"] for rows in runs) / len(runs), 4),
+            "lowest": min(values),
+            "highest": max(values),
+        }
+        for opponent in against:
+            if opponent in grades:
+                row[f"minus_{opponent}"] = compare(grades[opponent], *runs)
+        result.append(row)
+    return result
+
+
+def opponents(grades: Mapping[str, Any]) -> List[str]:
+    """Everything that costs no training of a language model: both rules, the untuned model and the prompted models."""
+    return [name for name in grades if not name.startswith("tuned ")]
+
+
 def public_record(home: Path, dev_hash: str) -> Dict[str, Any]:
-    """What goes into the repository: each finished training, every grade on the dev questions and the table."""
+    """What goes into the repository: each finished training and evaluation, every grade on the dev questions and the table."""
     folders = sorted((home / "runs").glob("*/manifest.json"))
-    runs = [summary(file.parent) for file in folders if json.loads(file.read_text(encoding="utf-8"))["kind"] in ("grader", "reranker")]
+    runs = [summary(file.parent) for file in folders if json.loads(file.read_text(encoding="utf-8"))["kind"] in ("grader", "reranker", "eval")]
     grades = dev_grades(home, dev_hash)
     return {
         "runs": sorted(
@@ -59,5 +91,6 @@ def public_record(home: Path, dev_hash: str) -> Dict[str, Any]:
         ),
         "labels": {row["id"]: row["label"] for row in next(iter(grades.values()), [])},
         "grades": {name: {row["id"]: row["predicted"] for row in rows} for name, rows in grades.items()},
-        "table": table(grades, "current rule", "untuned"),
+        "table": table(grades, *opponents(grades)),
+        "means": seed_means(grades, *opponents(grades)),
     }

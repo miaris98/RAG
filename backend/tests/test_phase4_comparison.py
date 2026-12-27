@@ -134,7 +134,7 @@ def test_the_public_record_holds_every_run_and_every_grade_but_no_paths(tmp_path
     save_run(tmp_path, "lora", "reranker", 0, "x", {}, validation_mrr=[0.8, 0.7])
     record = public_record(tmp_path, "h")
     assert [(run["kind"], run["name"], run["seed"]) for run in record["runs"]] == [
-        ("grader", "trial", 0), ("grader", "trial", 1), ("reranker", "lora", 0),
+        ("eval", "rule", 0), ("grader", "trial", 0), ("grader", "trial", 1), ("reranker", "lora", 0),
     ]  # fmt: skip
     assert record["grades"]["tuned trial, seed 1"] == {row["id"]: row["predicted"] for row in right}
     assert record["labels"] == {row["id"]: row["label"] for row in right}
@@ -151,3 +151,20 @@ def test_the_strongest_fit_of_the_rule_stays_the_opponent(tmp_path):
     save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): right}, started="1")
     save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): wrong}, started="2")
     assert [row["predicted"] for row in dev_grades(tmp_path, "h")["fitted rule"]] == [row["predicted"] for row in right]
+
+
+def test_the_runs_are_judged_by_their_mean_and_not_by_the_best_one(tmp_path):
+    """One lucky seed must not decide. All runs of a training count, and the opponent stays the same."""
+    from finetuning.results import public_record
+
+    right, wrong = graded(["sufficient", "partial", "insufficient"] * 4), graded(["sufficient"] * 12)
+    for seed, tuned in enumerate((right, wrong, wrong)):
+        save_run(tmp_path, "trial", "grader", seed, "h", {("dev", 0): wrong, ("dev", 1): tuned}, {"best_epoch": 1})
+    save_run(tmp_path, "once", "grader", 0, "h", {("dev", 0): wrong, ("dev", 1): right}, {"best_epoch": 1})
+    save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): wrong})
+    [mean] = public_record(tmp_path, "h")["means"]
+    low = 0.5 / 3  # F1 of `sufficient` is 0.5, the other two labels are never right
+    assert mean["grader"] == "tuned trial" and mean["seeds"] == 3, "a single run has no mean"
+    assert mean["macro_f1"] == pytest.approx((1 + 2 * low) / 3, abs=1e-4)
+    assert (mean["lowest"], mean["highest"]) == (round(low, 4), 1.0)
+    assert mean["minus_fitted rule"]["difference"] == pytest.approx((1 - low) / 3, abs=1e-4)

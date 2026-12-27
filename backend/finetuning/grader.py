@@ -119,6 +119,11 @@ def evaluation_examples(saved: Dict[str, Any], questions) -> List[Dict[str, Any]
     return rows
 
 
+def passages_in_use(examples: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The same questions with only the passages above the relevance threshold, as the pipeline would show them to a grader."""
+    return [{**example, "passages": example["passages_in_use"], "label": example["label_in_use"]} for example in examples]
+
+
 # --- from here on, a GPU is needed ---
 
 
@@ -182,11 +187,33 @@ def evaluate(run: Run, model, tokenizer, name: str, examples: Sequence[Dict[str,
     return {"epoch": epoch, **metrics, "rows": rows}
 
 
+def quantization():
+    import torch
+    from transformers import BitsAndBytesConfig
+
+    return BitsAndBytesConfig(
+        load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.bfloat16
+    )
+
+
+def load(config: Dict[str, Any], adapter: Path):
+    """The saved grader as the app would load it, without the trainer."""
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(config["model"], revision=config["revision"])
+    model = AutoModelForCausalLM.from_pretrained(
+        config["model"], revision=config["revision"], quantization_config=quantization(), dtype=torch.bfloat16, device_map={"": 0}
+    )
+    return PeftModel.from_pretrained(model, str(adapter)).eval(), tokenizer
+
+
 def make_trainer(config: Dict[str, Any], train: Sequence[Dict[str, Any]], folder: Path, seed: int, callbacks=()):
     import torch
     from datasets import Dataset
     from peft import LoraConfig
-    from transformers import AutoTokenizer, BitsAndBytesConfig
+    from transformers import AutoTokenizer
     from trl import SFTConfig, SFTTrainer
 
     torch.cuda.set_per_process_memory_fraction(0.97)  # an error is better than the slow shared memory of Windows
@@ -208,12 +235,7 @@ def make_trainer(config: Dict[str, Any], train: Sequence[Dict[str, Any]], folder
         train_dataset=data,
         processing_class=tokenizer,
         callbacks=list(callbacks),
-        quantization_config=BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
-        ),
+        quantization_config=quantization(),
         peft_config=LoraConfig(
             r=config["rank"],
             lora_alpha=config["alpha"],

@@ -317,6 +317,40 @@ def grader_command(args) -> int:
     return 0
 
 
+def grader_dev(args) -> int:
+    """Loads a saved grader again and grades the dev questions. The grades must be the ones from the training run."""
+    from finetuning import grader, grading
+    from finetuning.telemetry import read_lines
+
+    home = home_dir()
+    grader.set_environment(home)
+    import torch
+
+    sets, hashes = load_sets()
+    folder = home / "runs" / args.model
+    trained = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    best = trained["outputs"]["best_epoch"]
+    with Run("eval", "grader-saved", seed=0, config={**trained["config"], "run": args.model}, inputs=hashes, home=home) as run:
+        model, tokenizer = grader.load(trained["config"], folder / trained["outputs"]["adapter"])
+        loaded = torch.cuda.memory_allocated()
+        first = grader.evaluate(run, model, tokenizer, "dev", sets["dev"], best)
+        remaining = grader.passages_in_use(sets["dev"])
+        in_use = grader.evaluate(run, model, tokenizer, "dev, passages in use", remaining, best)
+        rule_rows = [{**row, "predicted": row["rule"]} for row in remaining]
+        before = {row["id"]: row["predicted"] for row in read_lines(folder / "predictions.jsonl") if (row["set"], row["epoch"]) == ("dev", best)}
+        found = {"dev": first, "in_use": in_use, "in_use_rule": grading.scores(rule_rows)}
+        run.result = {
+            "same_grades_as_in_training": sum(before[row["id"]] == row["predicted"] for row in first["rows"]),
+            "questions": len(before),
+            "gpu_mib_loaded": round(loaded / 2**20),
+            "gpu_mib_peak": round(torch.cuda.max_memory_reserved() / 2**20),
+            **{name: {key: value for key, value in result.items() if key != "rows"} for name, result in found.items()},
+            "in_use_minus_rule": grading.compare(rule_rows, in_use["rows"]),
+        }
+        log(str(run.result))
+    return 0
+
+
 def reranker_command(args) -> int:
     from finetuning import data, grader, reranker
 
@@ -391,15 +425,18 @@ def prompted_command(args) -> int:
 
 
 def results(args) -> int:
-    from finetuning.results import dev_grades, public_record, table
+    from finetuning.results import dev_grades, opponents, public_record, seed_means, table
 
     _, hashes = load_sets()
-    rows = table(dev_grades(home_dir(), hashes["dev"]), "fitted rule", "untuned")
-    for row in rows:
+    grades = dev_grades(home_dir(), hashes["dev"])
+    against = opponents(grades)
+    for row in table(grades, *against):
         log(f"{row['grader']}: macro-F1 {row['macro_f1']} {row['interval']}, accuracy {row['accuracy']}, F1 {row['f1']}")
-        for name in ("minus_fitted rule", "minus_untuned"):
-            if name in row:
-                log(f"    {name.replace('_', ' ')}: {row[name]['difference']:+} ({row[name]['low']:+} to {row[name]['high']:+})")
+    for row in seed_means(grades, *against):
+        log(f"\nMean of {row['seeds']} seeds, {row['grader']}: macro-F1 {row['macro_f1']} ({row['lowest']} to {row['highest']})")
+        for name in against:
+            minus = row[f"minus_{name}"]
+            log(f"    minus {name}: {minus['difference']:+} ({minus['low']:+} to {minus['high']:+})")
     if args.save:
         file = ROOT / "evals" / "finetuning" / "results.json"
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -463,6 +500,9 @@ def main() -> int:
     ranking.add_argument("--model", metavar="RUN", help="without it, the original reranker is measured")
     ranking.set_defaults(run=reranker_dev)
     commands.add_parser("rule", help="fit the limits of the current rule, as an opponent for the tuned grader").set_defaults(run=rule)
+    saved = commands.add_parser("grader-dev", help="load a trained grader again and grade the dev questions")
+    saved.add_argument("--model", required=True, metavar="RUN", help="name of a folder in runs/")
+    saved.set_defaults(run=grader_dev)
     larger = commands.add_parser("prompted", help="grade the dev questions with a larger model that is only prompted")
     larger.add_argument("model", help="a model on the Ollama server, for example qwen3:4b")
     larger.set_defaults(run=prompted_command)
