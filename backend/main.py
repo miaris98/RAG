@@ -53,6 +53,7 @@ from app.models import (
     StructuredQueryRequest,
     StructuredQueryResponse,
     UserFeedbackRequest,
+    at_least_one_reader,
 )
 from app.observability import otel, quality
 from app.observability.feedback import feedback_store
@@ -183,6 +184,8 @@ def ingest_document(doc: DocumentInput, who: Caller = Depends(writer)):
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
     try:
         return ingestion_pipeline.ingest(doc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
 
@@ -353,7 +356,7 @@ def ingest_pdf_document(
     tenant_id = own_tenant(tenant_id or who.tenant_id, who)
     try:
         pdf_bytes = file.file.read()
-        roles = [r.strip().lower() for r in access_roles.split(",") if r.strip()] or ["public"]
+        roles = at_least_one_reader(access_roles.split(","))
         return ingestion_pipeline.ingest_pdf(
             pdf_bytes=pdf_bytes,
             filename=file.filename or "uploaded.pdf",

@@ -45,7 +45,6 @@ class EntityKnowledgeGraph:
         self._lock = threading.RLock()
         self._entity_to_chunks: Dict[str, Set[str]] = defaultdict(set)
         self._chunk_to_entities: Dict[str, Set[str]] = defaultdict(set)
-        self._entity_neighbors: Dict[str, Set[str]] = defaultdict(set)
 
     def add_chunk(self, chunk_id: str, text: str) -> List[str]:
         """Extracts entities from chunk text and registers 1-hop co-occurrence edges."""
@@ -54,11 +53,14 @@ class EntityKnowledgeGraph:
             for ent in ents:
                 self._entity_to_chunks[ent].add(chunk_id)
                 self._chunk_to_entities[chunk_id].add(ent)
-            for i, e1 in enumerate(ents):
-                for e2 in ents[i + 1 :]:
-                    self._entity_neighbors[e1].add(e2)
-                    self._entity_neighbors[e2].add(e1)
         return ents
+
+    def _neighbors(self, entity: str, allowed: Optional[Set[str]]) -> Set[str]:
+        """Names that stand together with this one in a passage that the caller may read. They are looked up each time:
+        a stored link would outlive an erased passage, and would show what a forbidden one says."""
+        chunks = self._entity_to_chunks.get(entity, set())
+        chunks = chunks if allowed is None else chunks & allowed
+        return {other for cid in chunks for other in self._chunk_to_entities[cid]} - {entity}
 
     def score_chunks(
         self,
@@ -89,7 +91,7 @@ class EntityKnowledgeGraph:
                     chunk_scores[cid] += 1.0
 
                 # 1-hop entity -> neighbor entity -> chunk hits
-                for neighbor in self._entity_neighbors.get(q_ent, ()):
+                for neighbor in self._neighbors(q_ent, allowed_chunk_ids):
                     for cid in self._entity_to_chunks.get(neighbor, ()):
                         if allowed_chunk_ids is not None and cid not in allowed_chunk_ids:
                             continue
@@ -122,7 +124,6 @@ class EntityKnowledgeGraph:
         with self._lock:
             self._entity_to_chunks.clear()
             self._chunk_to_entities.clear()
-            self._entity_neighbors.clear()
 
 
 entity_graph = EntityKnowledgeGraph()

@@ -6,6 +6,7 @@ import json
 import threading
 import time
 import uuid
+from collections import Counter
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from app.agent.graph import execute_rag_pipeline
@@ -13,6 +14,7 @@ from app.agent.operations import Caller
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import DEFAULT_TAXONOMY_LABELS, supervisor_orchestrator
+from app.data import kept_texts
 from app.guardrails.audit import audit_logger
 from app.models import OrchestrateRequest, QueryInput, StructuredQueryRequest
 
@@ -152,8 +154,10 @@ class A2ATaskManager:
                     "metadata": dict(metadata),
                 }
                 if len(self._tasks) >= self._max_tasks:
-                    oldest_key = next(iter(self._tasks))
-                    self._tasks.pop(oldest_key, None)
+                    # The peer with the most tasks loses its oldest one, so nobody can push out the tasks of others
+                    peers = {key: (t["metadata"]["tenant_id"], t["metadata"]["peer_agent_id"]) for key, t in self._tasks.items()}
+                    greedy = Counter(peers.values()).most_common(1)[0][0]
+                    del self._tasks[next(key for key, peer in peers.items() if peer == greedy)]
                 self._tasks[task_id] = task
             else:
                 existing["status"] = status_obj
@@ -225,10 +229,21 @@ class A2ATaskManager:
         }
 
     def _task_of(self, task_id: str, who: Caller) -> Optional[Dict[str, Any]]:
-        """Only the peer that sent a task may see it. Call it with the lock held."""
+        """Only the peer that sent a task may see it, with the roles that it had then. Call it with the lock held."""
         task = self._tasks.get(task_id)
         owner = task and (task["metadata"]["peer_agent_id"], task["metadata"]["tenant_id"])
-        return task if owner == (_peer(who), who.tenant_id) else None
+        if owner != (_peer(who), who.tenant_id) or not set(task["metadata"]["effective_roles"]) <= set(who.roles):
+            return None
+        return task
+
+    def forget_document(self, doc_id: str) -> int:
+        """Deletes the tasks whose answers used this document."""
+        with self._lock:
+            parts = {key: [p.get("data") or {} for a in task["artifacts"] for p in a["parts"]] for key, task in self._tasks.items()}
+            gone = [key for key, data in parts.items() if any(doc_id in kept_texts.documents_behind(d).values() for d in data)]
+            for key in gone:
+                del self._tasks[key]
+            return len(gone)
 
     def run_task(self, params: Dict[str, Any], who: Caller) -> Dict[str, Any]:
         task_id = str(params.get("id") or f"a2a_{uuid.uuid4().hex[:12]}")
@@ -286,6 +301,7 @@ class A2ATaskManager:
                     }
                 )
             final_task = self._create_or_update_task(task_id, "completed", user_text, task_meta, artifacts=artifacts)
+            kept_texts.check(kept_texts.documents_behind(data_payload))
             audit_logger.log_event(
                 event_type="a2a_task_completed",
                 actor_tenant=tenant_id,
@@ -391,3 +407,4 @@ class A2ATaskManager:
 
 
 a2a_manager = A2ATaskManager()
+kept_texts.register("a2a_tasks", a2a_manager.forget_document)

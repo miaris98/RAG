@@ -1,11 +1,22 @@
 """Pydantic data contracts for ingestion, RBAC, hybrid/graph retrieval, agent traces, and evaluation."""
 
-from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from typing import Annotated, Any, Dict, List, Literal, Optional, Sequence
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 
 
 ChunkingStrategy = Literal["parent_child", "contextual_recursive", "fixed"]
 RetrievalMode = Literal["dense", "sparse", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank"]
+
+
+def at_least_one_reader(roles: Sequence[str]) -> List[str]:
+    """An empty list could mean "nobody" or "everybody", so it is refused."""
+    readers = [role.strip().lower() for role in roles if role and role.strip()]
+    if not readers:
+        raise ValueError("Name at least one role that may read the document. 'public' means everybody.")
+    return readers
+
+
+Readers = Annotated[List[str], AfterValidator(at_least_one_reader)]
 
 
 class DocumentInput(BaseModel):
@@ -19,7 +30,7 @@ class DocumentInput(BaseModel):
         description="Chunking strategy: 'parent_child' (Small-to-Big), 'contextual_recursive', or 'fixed'.",
     )
     tenant_id: str = Field(default="default", description="Multi-tenant isolation namespace.")
-    access_roles: List[str] = Field(
+    access_roles: Readers = Field(
         default_factory=lambda: ["public"],
         description="Roles authorized to retrieve chunks from this document.",
     )
@@ -63,7 +74,7 @@ class CDCEventRequest(BaseModel):
     source: str = Field(default="cdc_webhook")
     chunking_strategy: ChunkingStrategy = Field(default="parent_child")
     tenant_id: str = Field(default="default")
-    access_roles: List[str] = Field(default_factory=lambda: ["public"])
+    access_roles: Readers = Field(default_factory=lambda: ["public"])
     version: int = Field(default=1, ge=1)
     updated_at: Optional[float] = Field(default=None)
     enable_contextual_enrichment: bool = Field(default=False)

@@ -18,6 +18,7 @@ from app.agent.nodes import (
 )
 from app.agent.state import RAGGraphState
 from app.config import settings
+from app.data import kept_texts
 from app.experiments.assignment import Visit, enter, record
 from app.guardrails import canary
 from app.guardrails.audit import audit_logger
@@ -186,12 +187,14 @@ def _record_observability_and_audit(
     )
     cost.cost_counter.record(query_input.tenant_id, trace)
     if query_input.session_id:
-        conversation_memory.record_turn(query_input.session_id, query_input.text, output["answer"])
+        behind = set(kept_texts.documents_behind(trace).values())
+        conversation_memory.record_turn(query_input.session_id, query_input.text, output["answer"], behind)
 
     doc_ids = sorted({c["doc_id"] for c in trace.get("retrieved_chunks", []) if c.get("doc_id")})
     chunk_ids = [c["chunk_id"] for c in trace.get("retrieved_chunks", []) if c.get("chunk_id")]
     trace_id = trace_collector.record_trace(query_input, output)
     trace["trace_id"] = trace_id
+    kept_texts.check(kept_texts.documents_behind(trace))
     record(visit, output)
     quality.quality_monitor.observe(query_input.text, output)
     audit_logger.log_event(

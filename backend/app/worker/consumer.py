@@ -13,6 +13,7 @@ except ImportError:
 
 from app.agent.graph import execute_rag_pipeline
 from app.config import settings
+from app.data import kept_texts
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import DocumentInput, QueryInput
 
@@ -48,6 +49,7 @@ def process_rag_job(query_payload: Dict[str, Any], job_id: str) -> None:
                     "completed_at": time.time(),
                 }
             )
+        kept_texts.check(kept_texts.documents_behind(output["trace"]))
         print(f"[Worker] Job {job_id} Completed. Tools: {output['tools']}")
     except Exception as exc:
         with _JOBS_LOCK:
@@ -161,6 +163,18 @@ def get_job_state(job_id: str, owner: Any = None) -> Optional[Dict[str, Any]]:
         if job is None or job.get("owner") != owner:
             return None
         return {key: value for key, value in job.items() if key != "owner"}
+
+
+def forget_document(doc_id: str) -> int:
+    """Deletes the answers that used this document. Their owners see why the answer is gone."""
+    with _JOBS_LOCK:
+        jobs = [job for job in JOBS.values() if doc_id in kept_texts.documents_behind(job.get("trace") or {}).values()]
+        for job in jobs:
+            job.update(status="failed", result="A document behind this answer was erased, so the answer is gone.", trace=None)
+        return len(jobs)
+
+
+kept_texts.register("jobs", forget_document)
 
 
 def consume_messages_forever() -> None:

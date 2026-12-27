@@ -58,7 +58,7 @@ except ImportError:
             return chunks
 
 from app.config import settings
-from app.models import ChunkRecord, ChunkingStrategy
+from app.models import ChunkRecord, ChunkingStrategy, at_least_one_reader
 from app.observability.metrics import CircuitBreaker
 from app.prompts import prompt
 
@@ -290,7 +290,7 @@ class ChunkingEngine:
             return []
 
         doc_id = f"doc_{compute_content_hash(f'{tenant_id}:{title}', cleaned)[:16]}"
-        roles = [r.strip().lower() for r in (access_roles or ["public"]) if r and r.strip()] or ["public"]
+        roles = at_least_one_reader(["public"] if access_roles is None else access_roles)
         base_meta = dict(extra_metadata or {})
 
         if strategy == "parent_child":

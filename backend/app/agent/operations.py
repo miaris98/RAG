@@ -6,6 +6,7 @@ Every function gets the caller from the server. mcp_client.py offers the same fu
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
@@ -66,8 +67,21 @@ def _readers(caller: Caller) -> List[str]:
     return sorted(set(caller.roles) - {"public"}) or ["public"]
 
 
+def _visible(text: str, keep: str = "") -> str:
+    """Line breaks, invisible letters and signs that turn the direction of writing, as codes such as \\u202e.
+
+    A title with line breaks could otherwise imitate the rest of the question, and hide the real text far below.
+    """
+    return "".join(
+        letter if letter in keep or unicodedata.category(letter)[0] != "C" and letter not in "\u2028\u2029"
+        else f"\\u{ord(letter):04x}"
+        for letter in text
+    )  # fmt: skip
+
+
 def describe_addition(title: str, content: str, caller: Caller) -> str:
-    return f"Add the document '{title}', readable for: {', '.join(_readers(caller))}. Text:\n{content}"
+    text = _visible(content.replace("\r\n", "\n"), keep="\n\t")
+    return f"Add the document '{_visible(title)}', readable for: {', '.join(_readers(caller))}. Text:\n{text}"
 
 
 def find_document(doc_id: str, caller: Caller) -> Dict[str, Any]:
@@ -83,7 +97,8 @@ def find_document(doc_id: str, caller: Caller) -> Dict[str, Any]:
 
 
 def describe_deletion(document: Dict[str, Any]) -> str:
-    return f"Delete the whole document '{document['title']}' ({document['source']}). This cannot be undone."
+    title, source = _visible(document["title"]), _visible(document["source"])
+    return f"Delete the whole document '{title}' ({source}). This cannot be undone."
 
 
 def _check(caller: Caller, approved_text: str, action: str) -> None:

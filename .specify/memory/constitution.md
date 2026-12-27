@@ -33,7 +33,9 @@
 6. The web UI has no login and signs with any role that its user picks. It and all ports of the Compose stack MUST therefore be open to the local computer only.
 
 ## Article V — GDPR Article 17 Right to Be Forgotten
-1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, CQRS Read Projections, and saved agent sessions that read it, and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.
+1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, CQRS Read Projections, saved agent sessions that read or wrote it, and every other kept answer that used it (conversations, traces, job results, tasks of peer agents), and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.
+2. Every way to erase or replace a document MUST use `remove_everywhere` (`backend/app/data/erasure.py`). A store that keeps text made from documents MUST register in `backend/app/data/kept_texts.py`. `test_erasure_everywhere.py` searches the memory and the files of the process, so a forgotten store fails the tests.
+3. The audit log MUST NOT hold the text of a document, because nothing can be erased from it. Titles stay there.
 
 ## Article VI — Resilient Microservices & Graceful Degradation
 1. External/downstream calls (`ollama_llm`, `web_search`, `milvus_vector`, `sql_opsbot`) MUST be isolated behind per-dependency `BulkheadPool` compartments, bounded `retry_with_backoff` with jitter, and `CircuitBreaker` state machines.

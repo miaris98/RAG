@@ -30,6 +30,7 @@ class AgentSessions:
         with self._lock:
             if self._saver is None:
                 connection = sqlite3.connect(self._path, check_same_thread=False)
+                connection.execute("PRAGMA secure_delete = ON")  # overwrites deleted text in the file
                 # None allows only the safe built-in types. The default would also load any other Python class
                 # that somebody writes into the file.
                 saver = SqliteSaver(connection, serde=JsonPlusSerializer(allowed_msgpack_modules=None))
@@ -68,6 +69,8 @@ class AgentSessions:
         self._execute("DELETE FROM sessions WHERE thread_id = ?", thread_id)  # first, so that a crash leaves no session
         self.saver.delete_thread(thread_id)
         self._execute("DELETE FROM session_documents WHERE thread_id = ?", thread_id)
+        # The deleted text is also in the file with the newest changes, until SQLite empties it.
+        self._execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def forget_document(self, doc_id: str) -> int:
         """Deletes every session that read this document."""

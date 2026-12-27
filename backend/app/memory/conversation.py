@@ -3,8 +3,9 @@
 import re
 import threading
 from collections import defaultdict, deque
-from typing import Deque, Dict, List
+from typing import Deque, Dict, Iterable, List, Set
 
+from app.data import kept_texts
 from app.retrieval.entity_graph import extract_entities
 
 
@@ -18,6 +19,7 @@ class ConversationMemoryStore:
         self._lock = threading.RLock()
         self._sessions: Dict[str, Deque[Dict[str, str]]] = defaultdict(lambda: deque(maxlen=max_turns))
         self._session_entities: Dict[str, List[str]] = defaultdict(list)
+        self._session_documents: Dict[str, Set[str]] = defaultdict(set)
 
     def resolve_query(self, session_id: str, query: str) -> str:
         """Resolves pronouns in follow-up queries using the most recent salient entities in the session."""
@@ -32,10 +34,11 @@ class ConversationMemoryStore:
                 return f"{query} (context: {anchor_entities})"
             return query
 
-    def record_turn(self, session_id: str, query: str, answer: str) -> None:
+    def record_turn(self, session_id: str, query: str, answer: str, doc_ids: Iterable[str] = ()) -> None:
         if not session_id:
             return
         with self._lock:
+            self._session_documents[session_id].update(doc_ids)
             self._sessions[session_id].append({"query": query, "answer": answer[:400]})
             # Prioritize entities explicitly mentioned in the user's query as most salient
             query_ents = extract_entities(query)
@@ -47,6 +50,15 @@ class ConversationMemoryStore:
                 existing.append(ent)
             self._session_entities[session_id] = existing[-10:]
 
+    def forget_document(self, doc_id: str) -> int:
+        """Deletes every conversation that used this document: also its names are part of the next questions."""
+        with self._lock:
+            sessions = [name for name, documents in self._session_documents.items() if doc_id in documents]
+            for store in (self._sessions, self._session_entities, self._session_documents):
+                for name in sessions:
+                    store.pop(name, None)
+            return len(sessions)
+
     def get_history(self, session_id: str) -> List[Dict[str, str]]:
         with self._lock:
             return list(self._sessions.get(session_id, []))
@@ -55,6 +67,8 @@ class ConversationMemoryStore:
         with self._lock:
             self._sessions.clear()
             self._session_entities.clear()
+            self._session_documents.clear()
 
 
 conversation_memory = ConversationMemoryStore()
+kept_texts.register("conversations", conversation_memory.forget_document)

@@ -3,8 +3,8 @@
 import time
 from typing import Dict, List
 
-from app.agent.sessions import agent_sessions
 from app.data.cqrs import cqrs_read_model
+from app.data.erasure import remove_everywhere
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.ingestion.chunking import ChunkingEngine
@@ -219,10 +219,9 @@ class IngestionPipeline:
         deleted_chunks = 0
         invalidated_cache = 0
         for old_id in superseded_doc_ids:
-            deleted_chunks += retrieval_engine.delete_by_doc_id(old_id)
-            invalidated_cache += semantic_cache.invalidate_by_doc_id(old_id)
-            cqrs_read_model.remove_document(old_id)
-            agent_sessions.forget_document(old_id)
+            removed = remove_everywhere(old_id)
+            deleted_chunks += removed["chunks_deleted"]
+            invalidated_cache += removed["cache_evicted"]
 
         if event.action == "delete":
             audit_logger.log_event(

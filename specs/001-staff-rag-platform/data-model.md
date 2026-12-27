@@ -62,9 +62,9 @@ erDiagram
 
 ## 3. Saga Pattern & CQRS Read Model (`backend/app/data/`)
 
-### Ingestion & GDPR Erasure Sagas (`saga.py`)
+### Ingestion Saga and Erasure (`saga.py`, `erasure.py`)
 1. **`execute_ingestion_saga` (`POST /saga/ingest`):** Coordinates ordered local transactions (`guardrail_sanitize` -> `index_vector_bm25_graph` -> `update_cqrs_projection` -> `append_audit_event`). If any step fails (or `inject_failure_step` is triggered for testing), `SagaOrchestrator` executes every completed step's compensating rollback in **strict reverse order** (removing partial vectors/chunks, reverting CQRS projection, logging `saga_compensated`).
-2. **`execute_gdpr_erasure_saga`:** Coordinates multi-store surgical erasure across Dense, BM25, Entity Graph, Semantic Cache, and CQRS Read Model with full step-by-step compensation logs.
+2. **`remove_everywhere` (`erasure.py`):** Removes a document from the search, the entity graph, all caches, the CQRS read model, the copy in Milvus, and every kept answer that used it (`kept_texts.py`). This is no saga: an erasure is never taken back. If Milvus is down, the erasure is noted on disk and repeated later.
 
 ### CQRS Materialized Read Projection (`cqrs.py`, `GET /cqrs/read-model`)
 - **Write Side (Commands):** `/ingest`, `/ingest/cdc`, `/ingest/pdf`, `/saga/ingest`, and `DELETE /documents/{doc_id}` mutate retrieval indices and call `cqrs_read_model.project_document_upserted(...)` or `remove_document(...)`.

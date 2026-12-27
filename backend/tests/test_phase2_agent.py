@@ -559,8 +559,7 @@ def test_leftovers_of_a_crash_are_deleted_at_the_next_start(model, documents, se
     restarted.close()
 
 
-def test_a_document_replaced_by_its_source_system_leaves_the_sessions_too(model, sessions, monkeypatch):
-    monkeypatch.setattr("app.ingestion.pipeline.agent_sessions", sessions)
+def test_a_document_replaced_by_its_source_system_leaves_the_sessions_too(model, sessions):
     retrieval_engine.clear()
     event = {"external_id": "page-1", "title": "Wiki page", "source": "wiki"}
     ingestion_pipeline.process_cdc_event(CDCEventRequest(action="upsert", content="Backups of the wiki are kept for 35 days.", **event))

@@ -36,6 +36,7 @@ class ToolResult:
     passages: Optional[List[Dict[str, Any]]] = None  # the new list of passages, if it changed
     summary: str = ""  # a shorter text for logs, if `text` holds whole passages
     erased_document: str = ""
+    added_document: str = ""
 
 
 class Arguments(BaseModel):
@@ -190,8 +191,8 @@ def _preview_add(arguments: AddArguments, caller: Caller, passages: List[Dict[st
 
 def _add(arguments: AddArguments, caller: Caller, passages: List[Dict[str, Any]]) -> ToolResult:
     approved = _preview_add(arguments, caller, passages)
-    _operations().add_document(arguments.title, arguments.content, caller, approved)
-    return ToolResult(f"The document '{arguments.title}' was added.")
+    added = _operations().add_document(arguments.title, arguments.content, caller, approved)
+    return ToolResult(f"The document '{arguments.title}' was added.", added_document=added["doc_id"])
 
 
 class DeleteArguments(Arguments):

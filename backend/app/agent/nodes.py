@@ -268,6 +268,11 @@ def _build_structured_citations(query: str, relevant_chunks: List[Dict[str, Any]
     return citations
 
 
+def own_words(reply: str) -> str:
+    """The reply of the model without a list of sources that it wrote itself. The app adds the real one."""
+    return re.split(r"(?im)^\W*verified inline citations", reply)[0].rstrip()
+
+
 def _format_citations_bibliography(citations: List[Dict[str, Any]]) -> str:
     """Formats the verified inline citations bibliography block appended to grounded answers."""
     if not citations:
@@ -384,7 +389,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                         uncounted_calls -= 1
                     tokens_in += usage.get("input_tokens", 0)
                     tokens_out += usage.get("output_tokens", 0)
-                    return str(response.content).strip()
+                    return own_words(str(response.content)).strip()
 
             with otel.chat(prompt("pipeline_answer")):
                 draft = retry_with_backoff(
@@ -463,7 +468,7 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
         citation_bonus = 0.25 if citation_count > 0 else 0.0
         faithfulness = round(min(1.0, 0.75 * min(1.0, support_ratio * 1.35) + citation_bonus), 4)
 
-    if structured_citations and "### Verified Inline Citations & Evidence Quotes" not in final_answer:
+    if structured_citations:
         final_answer = final_answer + _format_citations_bibliography(structured_citations)
 
     tools = list(state.get("tools_used") or [])

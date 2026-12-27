@@ -1,0 +1,37 @@
+"""Stores that keep answers for a while: traces, conversations, results of jobs and tasks of other agents.
+
+An answer can quote a document, so an erasure must reach these stores too (constitution, Article V). Each one keeps the
+ids of the documents behind an answer and registers a function here that forgets a document. They register themselves,
+because most of them import the pipeline, and the erasure cannot import them back.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Dict, Mapping
+
+from app.retrieval.hybrid import retrieval_engine
+
+_stores: Dict[str, Callable[[str], int]] = {}
+
+
+def register(name: str, forget_document: Callable[[str], int]) -> None:
+    _stores[name] = forget_document
+
+
+def forget_document(doc_id: str) -> Dict[str, int]:
+    """How many texts each store has deleted."""
+    return {name: forget(doc_id) for name, forget in _stores.items()}
+
+
+def documents_behind(trace: Mapping[str, Any]) -> Dict[str, str]:
+    """The passages that an answer is made from, each with its document."""
+    rows = [row for key in ("retrieved_chunks", "citations") for row in trace.get(key) or []]
+    return {row["chunk_id"]: row["doc_id"] for row in rows if row.get("chunk_id") and row.get("doc_id")}
+
+
+def check(documents: Mapping[str, str]) -> None:
+    """Call this after keeping a text. A document that was erased while the model wrote has already been looked for in
+    the stores, before this text was there. The check comes after the keeping, so that an erasure at this moment either
+    finds the text or is found here."""
+    for doc_id in {documents[chunk_id] for chunk_id in retrieval_engine.missing(documents)}:
+        forget_document(doc_id)

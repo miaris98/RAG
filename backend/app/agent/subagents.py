@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from app.agent.nodes import _build_structured_citations, _format_citations_bibliography
 from app.agent.sql_tool import LIVE_SQL_TRIGGER_RE, sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
+from app.data import kept_texts
 from app.evaluation.judge import rag_judge
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
@@ -271,7 +272,9 @@ class SupervisorOrchestrator:
             citation_count=len(citations_raw),
             guardrail_flags=guardrail_flags,
             total_latency_ms=total_ms,
+            doc_ids=sorted({c["doc_id"] for c in retrieval_data.get("relevant_chunks") or []}),
         )
+        kept_texts.check({c["chunk_id"]: c["doc_id"] for c in retrieval_data.get("relevant_chunks") or []})
 
         audit_entry = audit_logger.log_event(
             event_type="supervisor_multi_agent_orchestration",

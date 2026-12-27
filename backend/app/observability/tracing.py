@@ -11,10 +11,11 @@ import threading
 import time
 import uuid
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional, Sequence
 
 import requests
 
+from app.data import kept_texts
 from app.guardrails.security import guardrails
 from app.models import QueryInput
 
@@ -276,7 +277,7 @@ class TraceCollector:
             "citation_count": int(trace_data.get("citation_count", 0)),
             "guardrail_flags": list(trace_data.get("guardrail_flags") or []),
             "retrieved_chunk_ids": [c.get("chunk_id") for c in retrieved_chunks if c.get("chunk_id")],
-            "retrieved_doc_ids": sorted({c.get("doc_id") for c in retrieved_chunks if c.get("doc_id")}),
+            "retrieved_doc_ids": sorted(set(kept_texts.documents_behind(trace_data).values())),
             "retrieval_funnel": funnel,
             "citations": trace_data.get("citations") or [],
             "total_latency_ms": total_ms,
@@ -309,6 +310,7 @@ class TraceCollector:
         citation_count: int,
         guardrail_flags: List[str],
         total_latency_ms: float,
+        doc_ids: Sequence[str] = (),
     ) -> tuple[str, str]:
         """Records a hierarchical Supervisor + Specialist Subagents distributed trace."""
         trace_id = f"tr_{uuid.uuid4().hex[:16]}"
@@ -366,7 +368,7 @@ class TraceCollector:
             "citation_count": int(citation_count),
             "guardrail_flags": list(guardrail_flags),
             "retrieved_chunk_ids": [],
-            "retrieved_doc_ids": [],
+            "retrieved_doc_ids": sorted(doc_ids),
             "retrieval_funnel": {},
             "citations": [],
             "total_latency_ms": round(total_latency_ms, 2),
@@ -384,6 +386,14 @@ class TraceCollector:
             self._by_id[trace_id] = record
 
         return trace_id, waterfall_md
+
+    def forget_document(self, doc_id: str) -> int:
+        """Takes the texts out of every trace that used the document. Its numbers and times stay for the monitoring."""
+        with self._lock:
+            traces = [trace for trace in self._traces if doc_id in trace["retrieved_doc_ids"]]
+            for trace in traces:
+                trace.update(query="", answer_preview="", citations=[], retrieval_funnel={}, text_erased=True)
+            return len(traces)
 
     def list_traces(self, limit: int = 50) -> Dict[str, Any]:
         with self._lock:
@@ -415,3 +425,4 @@ class TraceCollector:
 
 
 trace_collector = TraceCollector()
+kept_texts.register("traces", trace_collector.forget_document)

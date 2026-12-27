@@ -27,7 +27,12 @@ from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
 from app.agent.graph import _record_observability_and_audit, remove_unknown_links
-from app.agent.nodes import _build_extractive_fallback_answer, _format_citations_bibliography, verify_faithfulness_self_rag
+from app.agent.nodes import (
+    _build_extractive_fallback_answer,
+    _format_citations_bibliography,
+    own_words,
+    verify_faithfulness_self_rag,
+)
 from app.agent.sessions import agent_sessions
 from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
 from app.config import settings
@@ -103,7 +108,7 @@ class AgentState(TypedDict, total=False):
     question_id: str
     passages: List[Dict[str, Any]]
     tool_calls: List[Dict[str, Any]]
-    approvals: Dict[str, bool]
+    approvals: Dict[str, str]  # the text that a person approved, by the id of the call
     reminded: bool
     steps: int
     tokens_in: int
@@ -206,10 +211,10 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         return {**update, "messages": [AIMessage(content=reply.content)], "stop_reason": reason}
     if not (reply.tool_calls or reply.invalid_tool_calls or state["tool_calls"] or state["reminded"]):
         return {**update, "reminded": True}
-    calls = [{**c, "id": c.get("id") or f"call_{uuid.uuid4().hex[:8]}"} for c in reply.tool_calls]
+    # The model also sends ids. An approval belongs to an id, so a repeated one could use an old approval again.
+    calls = [{**c, "id": f"call_{uuid.uuid4().hex}"} for c in reply.tool_calls]
     broken = [
-        {"name": c.get("name") or "unknown", "args": {}, "id": c.get("id") or f"call_{uuid.uuid4().hex[:8]}"}
-        for c in reply.invalid_tool_calls
+        {"name": c.get("name") or "unknown", "args": {}, "id": f"call_{uuid.uuid4().hex}"} for c in reply.invalid_tool_calls
     ]
     return {**update, "messages": [AIMessage(content=reply.content, tool_calls=calls + broken)]}
 
@@ -242,15 +247,19 @@ def ask_person(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         action = tool.preview(tool.arguments(**call["args"]), context.caller, state["passages"])
     except ValueError:
         return {}  # nothing to approve; use_tools tells the model what is wrong
-    approved = interrupt({"id": call["id"], "tool": tool.name, "action": action}) is True
+    # After the pause, `action` is written anew. What counts is the text that the person saw.
+    seen = interrupt({"id": call["id"], "tool": tool.name, "action": action})["approved_text"]
+    approved = bool(seen)
+    # Nothing can be erased from the audit log, so it gets only the first line, without the text of a new document
+    what = (seen or action).splitlines()[0]
     audit_logger.log_event(
         event_type="agent_approval",
         actor_tenant=context.caller.tenant_id,
         actor_roles=list(context.caller.roles),
-        summary=f"{context.caller.subject} {'approved' if approved else 'declined'}: {action[:200]}",
+        summary=f"{context.caller.subject} {'approved' if approved else 'declined'}: {what[:200]}",
         metadata={"tool": tool.name, "approved": approved},
     )
-    return {"approvals": {**state["approvals"], call["id"]: approved}}
+    return {"approvals": {**state["approvals"], call["id"]: seen}}
 
 
 def _explain(error: ValueError) -> str:
@@ -296,10 +305,13 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
             if tool.writes:
                 if call is not change:
                     raise ToolError("Only one change at a time. Ask for this one again later.")
-                tool.preview(arguments, context.caller, passages)  # gives the reason if nobody was asked
-                if state["approvals"].get(call["id"]) is not True:
+                action = tool.preview(arguments, context.caller, passages)  # gives the reason if nobody was asked
+                approved = state["approvals"].get(call["id"])
+                if approved == "":
                     entry.update(status="declined", evidence=True)
                     raise ToolError("The person declined this action. Do not try it again.")
+                if approved != action:
+                    raise ToolError("Nobody approved exactly this action. Ask for it again, alone.")
             with otel.span("execute_tool", tool.name, gen_ai__tool__name=tool.name, gen_ai__tool__type="function"):
                 result = tool.run(arguments, context.caller, passages)
             text = result.text
@@ -309,6 +321,8 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                 restricted = restricted or any_restricted(passages)
                 _remember_documents(context.thread_id, passages)
             erased = erased or bool(result.erased_document)
+            if result.added_document:  # the session holds its text, because the model wrote it
+                agent_sessions.remember_documents(context.thread_id, [result.added_document])
         except ValueError as error:
             text = entry["result"] = _explain(error)
         except Exception as error:
@@ -345,7 +359,7 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     stop_reason, flags = state["stop_reason"], list(state["flags"])
     passages, last = state["passages"], state["messages"][-1]
     passages, flags = canary.after_reply(last, passages, flags)
-    text = str(last.content).strip() if isinstance(last, AIMessage) and not last.tool_calls else ""
+    text = own_words(str(last.content)).strip() if isinstance(last, AIMessage) and not last.tool_calls else ""
     if stop_reason == "model_failed":
         if not passages:
             search = runtime.context.tools["search_documents"]
@@ -542,9 +556,10 @@ def answer_approval(session_id: str, approval_id: str, approved: bool, caller: C
     """Continues a waiting session. Only `True` for exactly the action that was shown lets it happen."""
     with _one_approval_at_a_time:
         snapshot = _open_session(caller, session_id)
-        if not snapshot.interrupts or snapshot.interrupts[0].value["id"] != approval_id:
+        waiting = snapshot.interrupts[0].value if snapshot.interrupts else {}
+        if waiting.get("id") != approval_id:
             raise ApprovalExpired("This session does not wait for this approval.")
         # With the roles of the session, not the new ones: more roles would change the action that was shown.
         caller = replace(caller, roles=tuple(snapshot.values["roles"]))
         context = RunContext(caller, Limits(), snapshot.values["allow_web"], thread_id_of(caller, session_id))
-        return _run(Command(resume=approved is True), context, session_id)
+        return _run(Command(resume={"approved_text": waiting["action"] if approved is True else ""}), context, session_id)

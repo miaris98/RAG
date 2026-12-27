@@ -134,6 +134,10 @@ class HybridRetrievalEngine:
 
         with self._writing:
             self._load_stored_copy()
+            for chk in chunks:
+                known = self._chunks_by_id.get(chk.chunk_id)
+                if known and set(known.access_roles) != set(chk.access_roles):
+                    raise ValueError("This document exists already with other readers. Erase it before you add it again.")
             new_chunks = [chk for chk in chunks if chk.chunk_id not in self._chunks_by_id]
             skipped = len(chunks) - len(new_chunks)
             if not new_chunks:
