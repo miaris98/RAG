@@ -242,6 +242,9 @@ class PipelineTrace(BaseModel):
     total_latency_ms: float = 0.0
     tokens_in: int = 0
     tokens_out: int = 0
+    llm_model: str = ""
+    cost: Optional[float] = Field(default=None, description="Price of the tokens. Null if it is not known.")
+    cost_currency: str = ""
     experiment: Optional[Dict[str, str]] = None
     retrieved_chunks: List[RetrievedChunk] = Field(default_factory=list)
     retrieval_funnel: Dict[str, Any] = Field(default_factory=dict)

@@ -60,3 +60,4 @@ class RAGGraphState(TypedDict, total=False):
     stage_latencies_ms: Dict[str, float]
     tokens_in: int
     tokens_out: int
+    uncounted_calls: int  # calls of the model that reported no token numbers, so the cost is unknown

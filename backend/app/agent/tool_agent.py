@@ -26,7 +26,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
-from app.agent.graph import _record_observability_and_audit
+from app.agent.graph import _record_observability_and_audit, remove_unknown_links
 from app.agent.nodes import _build_extractive_fallback_answer, _format_citations_bibliography, verify_faithfulness_self_rag
 from app.agent.sessions import agent_sessions
 from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
@@ -34,6 +34,7 @@ from app.config import settings
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.models import PipelineTrace, QueryInput
+from app.observability.cost import cost_for_trace
 from app.observability.metrics import llm_circuit_breaker
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
@@ -116,6 +117,7 @@ class AgentState(TypedDict, total=False):
     steps: int
     tokens_in: int
     tokens_out: int
+    uncounted_calls: int  # replies without token numbers, and calls that broke off
     model_seconds: float
     tool_seconds: float
     flags: List[str]
@@ -182,7 +184,11 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         reply = _ask_model(messages, tools, remaining)
     except Exception as error:  # any problem with the server ends in the same way for the user
         print(f"[tool_agent] the language model failed: {error}")
-        return {"stop_reason": "model_failed", "model_seconds": state["model_seconds"] + now() - started}
+        return {
+            "stop_reason": "model_failed",
+            "model_seconds": state["model_seconds"] + now() - started,
+            "uncounted_calls": state.get("uncounted_calls", 0) + 1,
+        }
 
     characters = sum(len(str(m.content)) + len(str(getattr(m, "tool_calls", ""))) for m in messages) + len(json.dumps(tools))
     usage = reply.usage_metadata or {}
@@ -193,6 +199,8 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         "tokens_out": state["tokens_out"] + (usage.get("output_tokens") or len(str(reply.content)) // 4),
         "model_seconds": state["model_seconds"] + now() - started,
     }
+    if not usage.get("input_tokens") or usage.get("output_tokens") is None:
+        update["uncounted_calls"] = state.get("uncounted_calls", 0) + 1
     if (reply.response_metadata or {}).get("finish_reason") == "length":
         update["flags"] = [*state["flags"], "reply_was_cut"]
     if tokens_in < characters / 12:  # English has about 4 characters per token, so most of the prompt is missing
@@ -350,6 +358,10 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     checked = _keep_real_citations(text, len(shown(passages)))
     if checked != text and len(re.findall(r"\[Doc", checked)) < len(re.findall(r"\[Doc", text)):
         flags.append("unknown_citation")
+    caller = runtime.context.caller
+    web_texts = [str(m.content) for m in state["messages"] if isinstance(m, ToolMessage) and m.name == "web_search"]
+    sources = (shown(passages), web_texts, caller.tenant_id, caller.roles)
+    checked, link_flags = remove_unknown_links(checked, *sources)
 
     verified = verify_faithfulness_self_rag(
         {"query": state["question"], "draft_answer": checked, "relevant_chunks": shown(passages), "max_retries": 0}
@@ -358,6 +370,8 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     citations = [c for c in verified["citations"] if c["ref_id"] in checked]
     if shown(passages) and not citations and "do not contain" not in checked:
         flags.append("no_citation")
+    bibliography, quote_flags = remove_unknown_links(_format_citations_bibliography(citations), *sources)
+    flags += link_flags + quote_flags
     tools_used = list(dict.fromkeys(entry["tool"] for entry in state["tool_calls"] if entry["status"] == "ok"))
     trace = PipelineTrace(
         original_query=state["question"],
@@ -381,12 +395,13 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
         total_latency_ms=round((state["model_seconds"] + state["tool_seconds"]) * 1000, 2),
         tokens_in=state["tokens_in"],
         tokens_out=state["tokens_out"],
+        **cost_for_trace(state["tokens_in"], state["tokens_out"], state.get("uncounted_calls", 0)),
     )
     return {
         "messages": [AIMessage(content=checked, id=last.id if text and isinstance(last, AIMessage) else None)],
         "read_restricted": state.get("read_restricted", False) or any_restricted(passages),
         "output": {
-            "answer": checked + _format_citations_bibliography(citations),
+            "answer": checked + bibliography,
             "tools": tools_used,
             "trace": trace.model_dump(),
             "agent": {
@@ -492,6 +507,7 @@ def run_agent(
             "steps": 0,
             "tokens_in": 0,
             "tokens_out": 0,
+            "uncounted_calls": 0,
             "model_seconds": 0.0,
             "tool_seconds": 0.0,
             "flags": flags,

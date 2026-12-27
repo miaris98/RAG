@@ -361,18 +361,22 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     )
     prompt = prompt_bundle["full_prompt"]
     tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them
+    uncounted_calls = state.get("uncounted_calls", 0)
 
     if not llm_circuit_breaker.allow_request():
         draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
     else:
         try:
             def _invoke_llm() -> str:
-                nonlocal tokens_in, tokens_out
+                nonlocal tokens_in, tokens_out, uncounted_calls
                 with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
                     chaos_controller.maybe_inject("ollama")
                     llm = ModelRegistry.get_llm()
+                    uncounted_calls += 1  # until the numbers are here: a call that breaks off may cost money too
                     response = llm.invoke(prompt)
                     usage = getattr(response, "usage_metadata", None) or {}
+                    if usage.get("input_tokens") and usage.get("output_tokens") is not None:
+                        uncounted_calls -= 1
                     tokens_in += usage.get("input_tokens", 0)
                     tokens_out += usage.get("output_tokens", 0)
                     return str(response.content).strip()
@@ -403,6 +407,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         "stage_latencies_ms": latencies,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
+        "uncounted_calls": uncounted_calls,
     }
 
 

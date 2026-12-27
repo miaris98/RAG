@@ -76,6 +76,9 @@ class RAGSettings:
     experiment: str = field(default_factory=lambda: os.getenv("EXPERIMENT", ""))
     experiments_db: str = field(default_factory=lambda: os.getenv("EXPERIMENTS_DB", "experiments.sqlite"))
 
+    # Own prices of models, in the form of app/observability/model_prices.json. Empty: only the built-in list.
+    model_prices_file: str = field(default_factory=lambda: os.getenv("MODEL_PRICES_FILE", ""))
+
     # Monitoring. A judge rate above 0 sends that share of the answers to the judge model on the Ollama server.
     judge_sample_rate: float = field(default_factory=lambda: float(os.getenv("JUDGE_SAMPLE_RATE", "0")))
     monitor_reference_file: str = field(
@@ -94,6 +97,11 @@ class RAGSettings:
     )
     pii_redaction_policy: str = field(
         default_factory=lambda: os.getenv("PII_REDACTION_POLICY", "contact_and_secrets")
+    )
+
+    # Removes images from answers, and links whose address no source holds, see guardrails/output_links.py.
+    clean_answer_links: bool = field(
+        default_factory=lambda: os.getenv("CLEAN_ANSWER_LINKS", "true").lower() != "false"
     )
 
     @property

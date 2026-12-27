@@ -2,7 +2,7 @@
 
 import json
 import time
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from langgraph.graph import END, StateGraph
 
@@ -17,11 +17,13 @@ from app.agent.nodes import (
     verify_faithfulness_self_rag,
 )
 from app.agent.state import RAGGraphState
+from app.config import settings
 from app.experiments.assignment import Visit, enter, record
 from app.guardrails.audit import audit_logger
+from app.guardrails.output_links import clean_links, hosts_for_the_log, known_addresses
 from app.memory.conversation import conversation_memory
 from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
-from app.observability import quality
+from app.observability import cost, quality
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
 from app.retrieval.labeled_queries import labeled_query_store
@@ -89,11 +91,37 @@ def _build_initial_state(query_input: QueryInput, visit: Optional[Visit] = None)
     }
 
 
+def remove_unknown_links(
+    answer: str, passages: Iterable[Dict[str, Any]], web_texts: Iterable[str], tenant_id: str, roles: Iterable[str]
+) -> Tuple[str, List[str]]:
+    """The answer without addresses that none of its sources holds, and a flag for the trace if there were any."""
+    if not settings.clean_answer_links:
+        return answer, []
+    # A sentence about a failed search can repeat words of the question, so it is no source.
+    results = [text for text in web_texts if not text.startswith("External web search")]
+    answer, removed = clean_links(answer, known_addresses(passages, results))
+    if not removed:
+        return answer, []
+    audit_logger.log_event(
+        event_type="answer_links_removed",
+        actor_tenant=tenant_id,
+        actor_roles=list(roles),
+        summary=f"Removed {len(removed)} links or images that no source of the answer holds",
+        metadata={"removed": len(removed), "hosts": hosts_for_the_log(removed)},
+    )
+    return answer, [f"links_removed:{len(removed)}"]
+
+
 def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_ms: float) -> Dict[str, Any]:
     retrieved_raw = final_state.get("retrieved_chunks") or []
     relevant_raw = final_state.get("relevant_chunks") or []
     citations_raw = final_state.get("citations") or []
     retrieved_models = [RetrievedChunk(**c) for c in retrieved_raw]
+    # Both the normal and the streamed answer pass here, before the cache and the session memory store it.
+    answer, link_flags = remove_unknown_links(
+        final_state.get("final_answer", ""), relevant_raw, [final_state.get("web_results") or ""],
+        query_input.tenant_id, query_input.user_roles,
+    )
     citation_models = [CitationItem(**c) for c in citations_raw]
 
     trace = PipelineTrace(
@@ -104,7 +132,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         tenant_id=query_input.tenant_id,
         user_roles=list(query_input.user_roles),
         cache_hit=False,
-        guardrail_flags=final_state.get("guardrail_flags") or [],
+        guardrail_flags=[*(final_state.get("guardrail_flags") or []), *link_flags],
         candidates_retrieved_count=len(retrieved_models),
         relevant_chunks_count=len(relevant_raw),
         crag_decision=final_state.get("crag_decision", "sufficient"),
@@ -118,6 +146,9 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         total_latency_ms=total_ms,
         tokens_in=final_state.get("tokens_in", 0),
         tokens_out=final_state.get("tokens_out", 0),
+        **cost.cost_for_trace(
+            final_state.get("tokens_in", 0), final_state.get("tokens_out", 0), final_state.get("uncounted_calls", 0)
+        ),
         retrieved_chunks=retrieved_models,
         retrieval_funnel=final_state.get("retrieval_funnel") or {},
         citations=citation_models,
@@ -126,7 +157,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
     )
 
     return {
-        "answer": final_state.get("final_answer", ""),
+        "answer": answer,
         "tools": final_state.get("tools_used") or [],
         "trace": trace.model_dump(),
     }
@@ -144,6 +175,7 @@ def _record_observability_and_audit(
         retry_count=trace.get("retry_count", 0),
         guardrail_flags=trace.get("guardrail_flags", []),
     )
+    cost.cost_counter.record(query_input.tenant_id, trace)
     if query_input.session_id:
         conversation_memory.record_turn(query_input.session_id, query_input.text, output["answer"])
 
@@ -187,6 +219,7 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             user_roles=list(query_input.user_roles),
             cache_hit=True,
             total_latency_ms=ms,
+            cost=0.0,
         ).model_dump()
         out = {"answer": vetted["answer"], "tools": ["labeled_query_sidecar"], "trace": trace}
         _record_observability_and_audit(query_input, out)
@@ -208,7 +241,7 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
             trace["total_latency_ms"] = cache_ms
-            trace["tokens_in"] = trace["tokens_out"] = 0  # this answer cost nothing
+            trace.update(tokens_in=0, tokens_out=0, cost=0.0)  # this answer cost nothing
             tools = list(cached["tools"])
             if "semantic_cache" not in tools:
                 tools.insert(0, "semantic_cache")
@@ -260,7 +293,7 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
             trace["total_latency_ms"] = cache_ms
-            trace["tokens_in"] = trace["tokens_out"] = 0  # this answer cost nothing
+            trace.update(tokens_in=0, tokens_out=0, cost=0.0)  # this answer cost nothing
             out = {"answer": cached["answer"], "tools": ["semantic_cache"] + cached["tools"], "trace": trace}
             _record_observability_and_audit(query_input, out, visit)
             yield f"data: {json.dumps({'event': 'stage', 'node': 'semantic_cache', 'status': 'hit', 'latency_ms': cache_ms})}\n\n"

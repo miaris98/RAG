@@ -1,0 +1,21 @@
+{
+  "about": "Prices per million tokens. Put your own list in a file like this and name it in MODEL_PRICES_FILE. Its entries win. Leave local_only out for a hosted model. Power and hardware are not counted.",
+  "models": {
+    "llama3.1": {
+      "input_per_million": 0,
+      "output_per_million": 0,
+      "currency": "USD",
+      "date": "2026-12-27",
+      "source": "Runs on an own Ollama server, so nobody charges for tokens",
+      "local_only": true
+    },
+    "qwen3:4b": {
+      "input_per_million": 0,
+      "output_per_million": 0,
+      "currency": "USD",
+      "date": "2026-12-27",
+      "source": "Runs on an own Ollama server, so nobody charges for tokens",
+      "local_only": true
+    }
+  }
+}

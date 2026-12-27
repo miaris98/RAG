@@ -306,6 +306,20 @@ def handle_gdpr_erasure(doc_id: str) -> Tuple[str, str, str, str, str]:
 # --- UI Formatting Helpers ---
 
 
+def format_cost(trace: Dict[str, Any]) -> str:
+    """Tokens and money of one answer. A cost that nobody knows is shown as unknown, not as 0."""
+    amount = trace.get("cost")
+    if amount is None:
+        shown = "unknown"
+    else:
+        digits = f"{amount:.10f}".rstrip("0").rstrip(".") or "0"
+        shown = f"{digits} {trace.get('cost_currency') or ''}".strip()
+    return (
+        f"- **Tokens:** `{trace.get('tokens_in', 0)}` in, `{trace.get('tokens_out', 0)}` out | "
+        f"**Model Cost:** `{shown}` | **Language Model:** `{trace.get('llm_model') or 'N/A'}`"
+    )
+
+
 def format_pipeline_trace_markdown(trace: Optional[Dict[str, Any]], tools: list) -> str:
     if not trace:
         return "_No trace telemetry available yet._"
@@ -324,6 +338,7 @@ def format_pipeline_trace_markdown(trace: Optional[Dict[str, Any]], tools: list)
         f"- **CRAG Gate:** `{trace.get('crag_decision')}` | **Self-RAG Verdict:** `{trace.get('self_rag_verdict')}` | "
         f"**Faithfulness:** `{trace.get('faithfulness_score', 0.0):.3f}` | **Inline Citations:** `{trace.get('citation_count', 0)}`",
         f"- **Total Latency:** `{trace.get('total_latency_ms', 0.0):.2f} ms` | **Tools:** `{', '.join(tools) if tools else 'None'}`",
+        format_cost(trace),
         f"- **Expanded Sub-Queries:** `{trace.get('expanded_queries', [])}`",
         f"- **Stage Latency Breakdown:** {latency_badges or 'N/A'}",
     ]
