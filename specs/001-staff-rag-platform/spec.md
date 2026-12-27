@@ -46,7 +46,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 2. Operators monitor Tab 4, `/traces` (Langfuse-compatible hierarchical span waterfalls), `/metrics/prometheus`, and Grafana's 11-panel dashboard (`:3000`).
 
 ### Journey E — Microservices Resilience, Zero Trust & Progressive Delivery
-1. Internal services register heartbeats (`/discovery/register`), pass through `APIGatewayMiddleware` (`429 Retry-After`, `X-Request-Id`, `X-Release-Track`, security headers), and authenticate peer calls via short-lived HS256 JWTs (`POST /security/token`, `X-Service-Token` with `jti` replay protection).
+1. Internal services register heartbeats (`/discovery/register`), pass through `APIGatewayMiddleware` (`429 Retry-After`, `X-Request-Id`, `X-Release-Track`, security headers), and authenticate every call that needs rights via short-lived HS256 JWTs (`X-Service-Token` with `jti` replay protection).
 2. SREs shift Canary rollout percentages and Blue-Green tracks (`POST /ops/feature-flags`) and validate fault tolerance with gated fault injection (`POST /ops/chaos`).
 
 ---
@@ -72,6 +72,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-014` | Protocols | MCP server (5 tools, stdio and HTTP, identity from the connection, confirmed changes) & Google A2A server (Agent Card + JSON-RPC 2.0 / SSE + role ceilings) | `test_phase3_mcp.py`, `test_todo_p3_4_google_a2a_protocol.py` |
 | `FR-015` | Security | OWASP LLM01/LLM02 PII & Prompt Injection Guardrails + MCP/Doc anti-poisoning red-team tests | `test_security_owasp_and_mcp.py`, `test_staff_plus_features.py` |
 | `FR-016` | Security | Zero Trust short-lived HS256 JWTs (`exp <= 300s`, `jti` replay cache) + Least-Privilege Secrets & auto-redaction | `test_todo_p4_4_zero_trust_and_secrets.py`, `test_todo_p4_6_runtime_wiring_and_ops_ui.py` |
+| `FR-029` | Security | Rights in the HTTP API only from the signed token, a decision about the callers of every endpoint, a key per installation, local-only web UI | `test_access_rights.py`, `test_signing_key.py` |
 | `FR-017` | Compliance | Tamper-evident SHA-256 hash-chained audit ledger, Compliance Dossier & GDPR Article 17 surgical erasure | `test_principal_rag_and_compliance.py`, `test_observability_and_audit_page.py` |
 | `FR-018` | Evaluation | 5-mode IR Ablation (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) + rule-based judge with an optional LLM | `test_rag_pipeline.py`, `test_todo_llm_judge_and_calibration.py` |
 | `FR-019` | Observability | Langfuse-compatible hierarchical span waterfalls, Zendesk feedback loop, Prometheus & 11-panel Grafana dashboard | `test_observability_and_audit_page.py`, `test_release_polish_and_docker_stack.py` |

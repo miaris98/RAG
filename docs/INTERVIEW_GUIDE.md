@@ -10,7 +10,7 @@ Practice questions with spoken answers are in [INTERVIEW_QA_BY_PHASE.md](INTERVI
 
 > *"I built a modular, 100% local-capable **RAG & Resilient Microservices Platform** using FastAPI, Milvus, RabbitMQ, LangGraph, Ollama, Gradio, Prometheus, and Grafana. Instead of a naive dense-only prototype, it uses **Pre-Filtered Multi-Tenant RBAC**, **Structure-Aware Parent-Child Chunking** with SHA-256 deduplication, and **Tri-Modal Hybrid Retrieval** (in-memory Dense + BM25 + 1-hop Entity Knowledge Graph, with Milvus as an optional stored copy) followed by calibrated Cross-Encoder reranking, MMR diversity, and Lost-in-the-Middle prompt ordering. Orchestration runs on an explicit **cyclic LangGraph StateGraph** (CRAG grading + Self-RAG) alongside **4 Specialist Subagents** and a **Google A2A** endpoint, and an **MCP server** for other AI clients. A separate **tool-calling agent** chooses its own tools under limits and human approval, and I measured for which questions it beats the fixed pipeline. Two versions can be compared with one command, on questions about real NIST documents. For live traffic there are **A/B tests** with a plan that is written first, and **drift monitoring** with an alert. Finally, it demonstrates **P4 Resilient Microservices** patterns—bulkheads, bounded retries with jitter, `L0–L3` graceful degradation, dynamic service discovery, Saga compensating rollbacks, CQRS read projections, Zero Trust short-lived JWTs, Canary/Blue-Green feature flags, and gated Chaos Engineering. I also reviewed my own code, listed its known gaps, and measured a baseline before starting an upgrade."*
 
-Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-beyond-local-showcase). The main ones are that dense search does not query Milvus, callers of the HTTP API state their own roles, and a person has not checked the LLM judge yet.
+Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-beyond-local-showcase). The main ones are that dense search does not query Milvus, there is no login for people, and a person has not checked the LLM judge yet.
 
 ---
 
@@ -27,7 +27,7 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
 ### B. Pre-Filtered RBAC & Tri-Modal Hybrid Retrieval (`backend/app/retrieval/`)
 - **Why:** Post-retrieval RBAC filtering leaks existence/timing or causes **recall starvation** (returning 0 results when top-$K$ matches belong to another tenant). Dense-only embeddings can rank exact identifiers too low (`ERR_LEDGER_9042`, `PD-EMEA-8821`), and uncalibrated top-$K$ similarity can feed irrelevant text to the model when no relevant doc exists.
 - **How:**
-  - **Pre-Filtering First:** `tenant_id`, `access_roles`, Airbnb tenant shard routing, and Spotify 4-level Semantic IDs filter candidates **before** any vector, BM25, or graph scoring. The filter trusts the `tenant_id` and `user_roles` in the request. Nothing authenticates the caller yet.
+  - **Pre-Filtering First:** `tenant_id`, `access_roles`, Airbnb tenant shard routing, and Spotify 4-level Semantic IDs filter candidates **before** any vector, BM25, or graph scoring. Tenant and roles come from a signed token ([access.py](../backend/app/security/access.py)). A request can ask for fewer roles than its token holds. If it asks for more, it gets a `403`.
   - **Tri-Modal Fusion:** Dense (cosine scan over in-memory vectors) + Sparse (`BM25Okapi`) + 1-hop Entity Knowledge Graph are fused via rank-based RRF, boosted by freshness time-decay and version precedence, then calibrated by a Cross-Encoder and pruned below `RELEVANCE_THRESHOLD=0.25`.
   - **Milvus Today:** Ingestion tries to write a copy of each chunk to Milvus. The first search loads up to 100 stored chunks if the in-memory index is empty. No query runs a vector search in Milvus.
   - **Post-Processing:** MMR removes near-duplicate chunks, and Lost-in-the-Middle reordering places highest-confidence evidence at the start and end of the prompt.
@@ -45,7 +45,7 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **CRAG Grade Is Not a Router Yet:** The gate labels retrieval as `sufficient`, `ambiguous_web_augmented` or `insufficient_web_fallback`. Web search then runs whenever it is enabled, which is the default, whatever the label. When it is disabled, no label triggers a search.
   - **4 Least-Privilege Specialist Subagents:** `retrieval_specialist`, `sql_ops_specialist` (strictly read-only `SELECT` against operational SQLite), `web_researcher`, and `compliance_auditor`. Under `SupervisorOrchestrator`, the first three gather evidence in parallel, and the auditor then checks the combined answer. SQL and web run only when needed or enabled. One span waterfall covers all of them. The tool scopes are declared in a registry; the supervisor runs fixed functions and does not check them at runtime.
   - **MCP:** `backend/mcp_server.py` is a real server with the official SDK, over HTTP and stdio. It offers 5 tools. Name, tenant and roles come from a signed token or the start configuration, never from an argument. The SDK ignores unknown arguments without an error, so the server rejects them itself. Before a document is added or erased, the client must ask its user to confirm the exact action. With `AGENT_MCP_URL`, the tool-calling agent uses these tools as an MCP client.
-  - **Google A2A:** A working JSON-RPC endpoint (`/.well-known/agent.json`, `POST /a2a`) with **Anti-Confused-Deputy** role ceilings (`PEER_AGENT_ROLE_CEILINGS`). The ceiling is chosen by the `X-Peer-Agent-Id` header, which the peer sets itself, so this limits honest peers but is not authentication.
+  - **Google A2A:** A working JSON-RPC endpoint (`/.well-known/agent.json`, `POST /a2a`) with **Anti-Confused-Deputy** role ceilings (`PEER_AGENT_ROLE_CEILINGS`). The name of the peer is the subject of its signed token. A role must be requested, be in the token and be under the ceiling. Only the peer that sent a task can read or cancel it.
 
 ### D. Resilient Microservices, Zero Trust & Compliance (`backend/app/resilience/`, `gateway/`, `data/`, `security/`, `guardrails/`)
 - **Why:** In distributed AI systems, a slow LLM or search API can exhaust all worker threads and take down the entire gateway (cascading failure). Compliance requires provable auditability and complete data erasure.
@@ -54,9 +54,9 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **Data & Traffic:** `APIGatewayMiddleware` enforces sliding-window rate limiting (`429 Retry-After`), request correlation (`X-Request-Id`), and Blue-Green/Canary release headers (`X-Release-Track`). `SagaOrchestrator` provides reverse compensating rollbacks for `POST /saga/ingest` only; normal ingestion and GDPR erasure do not use it. `CQRSReadProjection` serves a prebuilt snapshot, so reads do not scan the write stores.
   - **A/B Tests:** The canary buckets now choose the behaviour of the pipeline. Each user keeps one variant, and the variant is part of the semantic cache key. The report counts users, checks the split and hides the effect until the planned number of users is reached.
   - **Monitoring:** `quality.py` compares the last 200 questions with a saved reference and exposes drift, refusals, tokens and a judged sample. The slow part runs in the background, so no answer waits for it.
-  - **Service Tokens:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) are checked by `/security/verify`, and by `/a2a` only when the caller sends one. `/security/token` issues them without authenticating the caller, so this shows the mechanism rather than real access control.
+  - **Service Tokens:** Short-lived HS256 service JWTs (`ttl <= 300s`, `jti` replay cache) decide what a caller may do in the whole API. Without a token, a caller only reads public documents. Only the operator can ask `/security/token` for tokens, and a test fails if a new endpoint has no decision about its callers. What is missing is a login that gives each person their own token.
   - **Audit Log:** `TamperEvidentAuditLogger` redacts managed secrets first, then PII, from each event summary, and hash-chains events with SHA-256. The log lives in memory.
-  - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It also removes the CQRS entry and every saved agent session that read the document. It does not delete from Milvus, so a document stored there can return after a restart. The endpoint checks no permissions, but the agent only offers deletion to two roles and asks a person first.
+  - **GDPR Erasure Is Incomplete:** `DELETE /documents/{doc_id}` removes the document from the in-memory vectors, BM25, entity graph and semantic cache, and logs the erasure. It also removes the CQRS entry and every saved agent session that read the document. It does not delete from Milvus, so a document stored there can return after a restart. Only a write role of the same tenant can erase, and the agent also asks a person first.
 
 ---
 
@@ -96,7 +96,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 
 - **Dense search does not use Milvus.** It scans every authorized vector in memory ([hybrid.py](../backend/app/retrieval/hybrid.py)).
 - **GDPR erasure is incomplete.** It skips the copy in Milvus ([erasure.py](../backend/app/data/erasure.py)).
-- **Callers choose their own tenant and roles.** The delete endpoints check no permissions. Only the agent endpoints read the roles from a signed token, and `/security/token` still signs any role for anybody.
+- **There is no login for people.** The API trusts only signed tokens, but whoever holds the signing key can sign any role. The web UI does that for its user, so it is open to the local computer only.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
 - **No real user has taken part in an A/B test.** The method is checked with simulated traffic. The caller chooses the user key, so a dishonest caller could join twice.
 - **The monitor misses small changes** and needs 400 questions first. Nobody gets a message when the alert fires, and a sudden rise in refusals has no alert of its own.
@@ -106,7 +106,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 
 ### Changes for production scale
 
-If asked *"What would you change before deploying this to multi-region production?"*, start with verified caller identity and complete erasure, then add these:
+If asked *"What would you change before deploying this to multi-region production?"*, start with a login (such as OpenID Connect) that issues the tokens, and with complete erasure. Then add these:
 
 1. **Externalize In-Memory State for Multi-Replica HPA:**
    - Currently, the SHA-256 audit ledger, CQRS read model, Service Discovery registry, Feature Flags, Semantic Cache, and JWT `jti` replay cache live in process memory. Scaling `HorizontalPodAutoscaler` beyond 1 replica requires backing these with **Redis** (caches, rate limits, `jti` replay, flags) and **PostgreSQL / immutable object storage** (audit ledger, CQRS projections).

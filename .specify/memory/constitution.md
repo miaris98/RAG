@@ -9,7 +9,9 @@
 1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`.
 2. Post-retrieval filtering is strictly prohibited because it risks both unauthorized data exposure and empty top-$K$ result sets (recall starvation).
 3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries. While an A/B test runs, they MUST also hold the variant, or the two variants would share answers.
-4. Peer agent requests arriving via Google A2A (`POST /a2a`) MUST enforce **Anti-Confused-Deputy role ceilings** (`PEER_AGENT_ROLE_CEILINGS`), intersecting requested roles with the peer's maximum permitted role ceiling.
+4. Peer agent requests arriving via Google A2A (`POST /a2a`) MUST enforce **Anti-Confused-Deputy role ceilings** (`PEER_AGENT_ROLE_CEILINGS`), intersecting requested roles with the peer's maximum permitted role ceiling and with the roles in its signed token. The name of the peer is the subject of that token.
+5. In the HTTP API, name, tenant and roles MUST come only from a signed `X-Service-Token` (`backend/app/security/access.py`). A caller without one is an anonymous reader of public documents in the tenant `default`. A request MAY ask for fewer rights than its token holds; asking for more MUST fail with `403`.
+6. Every endpoint MUST either ask for one of the checks in `access.py` or be listed in `OPEN_TO_EVERYBODY`. A test compares both, so a new endpoint fails until somebody decides who may call it.
 
 ## Article II — Groundedness, Citation Traceability & Calibrated Abstention
 1. Every internal answer MUST cite retrieved chunks via `[Doc i]` inline badges backed by structured `CitationItem` evidence quotes.
@@ -23,10 +25,11 @@
 
 ## Article IV — Zero Trust, Secret Hygiene & Tamper-Evident Auditing
 1. Internal service-to-service tokens (`backend/app/security/zero_trust.py`) MUST be short-lived (`ttl_sec <= 300s`), signed (HS256), audience-checked, and protected against replay via a one-time `jti` cache.
-2. When `X-Service-Token` is present on `POST /a2a` or `POST /security/verify`, invalid, expired, or replayed tokens MUST return HTTP `401`.
+2. When `X-Service-Token` is present, invalid, expired, or replayed tokens MUST return HTTP `401`. No token of any kind may be signed or accepted with a key that is public or shorter than 32 characters. Without `ZERO_TRUST_JWT_SECRET`, the first start creates a random key in `.signing/`, which git ignores.
 3. `TamperEvidentAuditLogger` (`backend/app/guardrails/audit.py`) MUST sanitize PII, block prompt-injection artifacts, automatically scrub managed secrets via `secrets_provider.redact_secrets()`, and chain every event with SHA-256 (`prev_hash -> event_hash`).
 4. All documentation, prompts, and MCP tool descriptions MUST remain free of OWASP LLM01/LLM02 and MCP tool-poisoning signatures (verified by `test_security_owasp_and_mcp.py` and `test_docs_spec_kit_completeness.py`).
-5. MCP clients send the same token with every request. Their tokens (audience `rag-mcp`) are therefore the only exception to rule 1: they may last up to 12 hours and be used many times. They MUST NOT be accepted by another service, signed with a key that is public or shorter than 32 characters, or handed out by an HTTP endpoint.
+5. MCP clients send the same token with every request. Their tokens (audience `rag-mcp`) are therefore the only exception to rule 1: they may last up to 12 hours and be used many times. They MUST NOT be accepted by another service or handed out by an HTTP endpoint.
+6. The web UI has no login and signs with any role that its user picks. It and all ports of the Compose stack MUST therefore be open to the local computer only.
 
 ## Article V — GDPR Article 17 Right to Be Forgotten
 1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, CQRS Read Projections, and saved agent sessions that read it, and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.

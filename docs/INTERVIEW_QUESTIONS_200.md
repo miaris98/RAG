@@ -292,7 +292,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q131. What is the chaos controller for?** It injects failures or latency into one of five allow-listed targets (`ollama`, `duckduckgo`, `milvus`, `rabbitmq`, `sql_opsbot`) to exercise the degradation paths, using the `/ops/chaos` endpoints.
 
-- **Q132. Is chaos injection safe to leave reachable?** The targets are restricted, but `/ops/chaos` has no authentication check, so any caller who can reach the API can break dependencies. Restrict those routes at the gateway in production. **[Gap]**
+- **Q132. Is chaos injection safe to leave reachable?** The targets are restricted, and `/ops/chaos` only accepts an admin of the default tenant. Until December 2026 it checked nothing, so any caller could break dependencies. In production I would also close the ops routes at the gateway.
 
 - **Q133. How do canary flags pick users?** `FeatureFlagManager` hashes `flag_name:subject_key` with SHA-256 and takes the first 8 hex digits mod 100. A subject below the rollout percentage gets the feature. A/B tests use these buckets, and they also store the first variant of each user, so a changed percentage does not move anybody.
 
@@ -326,15 +326,15 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q146. What are the token lifetime defaults?** `issue_token` defaults to 120 seconds and rejects any TTL above 300 seconds. Tokens for the MCP server may last up to 12 hours, and only `scripts/mcp_token.py` makes them. The replay cache keeps each `jti` until its expiry.
 
-- **Q147. Where does the signing secret come from?** From `ZERO_TRUST_JWT_SECRET`. If unset, the code falls back to a public development key, which must not reach production. The MCP server refuses this key and any key shorter than 32 characters, but the other endpoints accept it. **[Gap]**
+- **Q147. Where does the signing secret come from?** From `ZERO_TRUST_JWT_SECRET`. If it is unset, the first start creates a random key in the folder `.signing`, which git ignores and which the web UI reads too. Before, the code fell back to a key that was public in the repository, so anybody could sign an admin token. That key and any key shorter than 32 characters are refused now.
 
-- **Q148. Which endpoints require a service token?** `/security/verify` and `/mcp` always do. `/agent/query` and `/agent/approve` treat a caller without a token as an anonymous `public` reader, and `/a2a` checks a token only if one is sent. The main query, ingest, feedback, ops, and GDPR endpoints check none, and `/security/token` gives any role to anybody. **[Gap]**
+- **Q148. Which endpoints require a service token?** All that change something or show data of other people. A list in `access.py` names the few open ones, such as health and metrics, and a test compares it with the real endpoints. The query endpoints also work without a token, but such a caller only reads public documents.
 
-- **Q149. Why does that matter for RBAC?** In the pipeline's endpoints, roles arrive in the request body as `user_roles`, so any caller who can reach the API can claim any role. Access control is only as strong as the network boundary there. The agent and the MCP server take roles only from a signed token or the start configuration. **[Gap]**
+- **Q149. Why does that matter for RBAC?** Access control is only as strong as the proof of who is calling. Before, roles arrived in the request body, so any caller could claim any role and the careful filter was useless. Now they come only from a signed token, and a request that asks for more gets a `403`.
 
-- **Q150. What role set does a query get by default?** `QueryInput.user_roles` defaults to `public`, `engineering`, and `compliance`. A request that omits roles therefore receives compliance-scoped documents, and the default should be `public` only. **[Gap]**
+- **Q150. What role set does a query get by default?** The roles of its token, or `public` without one. The request model used to default to `compliance` as well, so leaving out the field gave more rights than filling it in. A default must be the least, never the most.
 
-- **Q151. How does A2A stop privilege escalation?** `resolve_effective_roles` intersects requested roles with a per-peer ceiling from `PEER_AGENT_ROLE_CEILINGS`. Unknown peers get only `public`, and any role above the ceiling is stripped and reported.
+- **Q151. How does A2A stop privilege escalation?** `resolve_effective_roles` keeps a role only if the peer requested it, its signed token holds it, and the ceiling in `PEER_AGENT_ROLE_CEILINGS` allows it. The name of the peer is the subject of the token. Unknown peers get only `public`, and stripped roles are reported.
 
 - **Q152. What is a confused deputy, and how is it handled?** It is a trusted agent that is tricked into using its own privileges for a less-privileged caller. Here the peer's ceiling caps the effective roles no matter what the request asks for.
 
@@ -346,13 +346,13 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q156. What does `DELETE /documents/{doc_id}` erase?** It removes the document from retrieval (dense map, BM25, entity graph), the semantic cache, the CQRS read model, and every saved agent session that read it, then appends a `gdpr_article17_erasure` audit event. The API, the MCP tool, and the agent share one function, `erase_document`.
 
-- **Q157. What does GDPR erasure miss?** It never deletes the vectors from Milvus, so a restart can rehydrate erased chunks. The endpoint also checks no permissions, while the agent and the MCP server need a write role and a confirmation. **[Gap]**
+- **Q157. What does GDPR erasure miss?** It never deletes the vectors from Milvus, so a restart can rehydrate erased chunks. Who may erase is checked: a write role of the same tenant, and the agent and the MCP server also ask for a confirmation. A document of another tenant gives the same `404` as one that does not exist, so the answer reveals nothing. **[Gap]**
 
 - **Q158. How is the audit trail kept free of PII?** Summaries are passed through `sanitize_text` and `redact_secrets` before they are stored, so the ledger does not hold raw emails or keys.
 
 - **Q159. How does the SQL OpsBot guard work?** In two layers. A text check allows one `SELECT` without semicolons, comments, or DDL/DML keywords. Then SQLite's own authorizer allows only reading, and only from the two inventory tables, so a clever spelling cannot get around it. Results are capped at 100 rows, and a query that runs too long is stopped.
 
-- **Q160. What security fix should come first?** Authenticate every caller and derive roles from the verified token instead of the request body, as the agent endpoints already do. That includes `/security/token`. Then protect the ops, ingest, and GDPR endpoints, default roles to `public`, and remove the public JWT fallback key.
+- **Q160. What security fix should come first?** Add a login. The API already takes rights only from signed tokens, but whoever holds the signing key can sign any role, and the web UI signs for whoever opens it. With OpenID Connect, each person would get a token with their own roles, and the API would only need the public half of the key.
 
 ---
 
@@ -396,7 +396,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q179. What is the Spec-Kit folder for?** `specs/001-staff-rag-platform` holds the spec, plan, data model, API contracts, and runbook, and `.specify/memory` holds the constitution with the invariants. A test (`test_docs_spec_kit_completeness`) checks those documents exist.
 
-- **Q180. How would you take this to real traffic?** Move the in-memory state (cache, audit, flags, rate limits, JWT replay) to Redis and PostgreSQL, push dense search into Milvus with a real filter, make the gateway enforce authentication, then scale replicas behind the HPA.
+- **Q180. How would you take this to real traffic?** Move the in-memory state (cache, audit, flags, rate limits, JWT replay) to Redis and PostgreSQL, push dense search into Milvus with a real filter, add a login that issues the tokens, then scale replicas behind the HPA.
 
 ---
 

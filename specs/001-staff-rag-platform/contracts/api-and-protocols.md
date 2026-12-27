@@ -12,11 +12,24 @@ Every HTTP response from `backend/main.py` includes:
 - `X-Gateway-Service`: `staff-rag-gateway`.
 - `X-Release-Track`: Active Blue-Green / Canary release track (`blue` | `green` | `canary`).
 - `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
-- Rate limiting per `X-Tenant-Id` / `X-Peer-Agent-Id` / client IP returns HTTP `429` with `Retry-After`.
+- Rate limiting per client IP returns HTTP `429` with `Retry-After`.
 
 ---
 
 ## 2. Complete FastAPI HTTP Endpoint Catalog (48 Endpoints)
+
+### Who may call what
+Name, tenant and roles come only from the signed header `X-Service-Token`. A token works for one request and lives at most 300 seconds. The checks are in `backend/app/security/access.py`.
+
+| Caller | Rights | Endpoints |
+| :--- | :--- | :--- |
+| Anybody | No token needed | `/health`, `/health/resilience`, `/metrics`, `/metrics/prometheus`, `/.well-known/agent.json`, `/agent/subagents`, `/cache/stats`, `/data/boundaries`, `/discovery/services`, `/inventory/*`, `/security/verify`, and `GET` on `/ops/*` |
+| Reader | Documents of the roles in the token, own tenant. Without a token: public documents of the tenant `default` | `/retrieve`, `/query-stream`, `/submit-job`, `/get-job/{job_id}` (own jobs only), `/query-structured`, `/agent/*`, `/a2a`, `POST /feedback`, and the lists `/corpus`, `/documents` and `/cqrs/read-model` (visible documents only) |
+| Writer | A role in `AGENT_WRITE_ROLES`, own tenant | `/ingest*`, `/saga/ingest`, `/cache/prewarm`, `DELETE /documents/{doc_id}` |
+| Auditor | `compliance` or `admin` of the tenant `default` | `/audit-logs`, `/compliance/audit-report`, `/traces*`, `GET /feedback`, `/corpus/shards-and-clusters` |
+| Operator | `admin` of the tenant `default` | `DELETE /corpus`, `/ingest-sample`, `/evaluate`, `POST /ops/*`, `POST /discovery/*`, `/security/token`, and erasing documents of every tenant |
+
+A missing or bad token returns `401`, too few rights `403`. If a request names `user_roles` or a `tenant_id`, it can only ask for less than the token holds. Without these fields, it gets the rights of the token. A document or job of somebody else returns `404`, like one that does not exist.
 
 ### Ingestion, Corpus & CDC
 | Method | Path | Purpose |
@@ -55,7 +68,7 @@ Every HTTP response from `backend/main.py` includes:
 | `POST` | `/agent/query` | The tool-calling agent answers `{text, session_id?, enable_web_search?}`. Name and roles come only from a signed `X-Service-Token`; without one the caller is an anonymous `public` reader. Extra fields such as `user_roles` return `422`. The result has `status: "done"` with the answer, or `"needs_approval"` with the exact action. A session of another user, or of a role that the caller lost, returns `404`. If somebody erases a document that the run has read, it returns `409`. |
 | `POST` | `/agent/approve` | A person's decision `{session_id, approval_id, approved}` on that action, with a new token of the same user. The action runs with the roles that the session had when it was shown. An approval that is no longer waiting returns `409`. |
 | `GET` | `/.well-known/agent.json` | Google A2A Agent Card discovery manifest advertising skills, streaming support, and DelegatedRBAC auth. |
-| `POST` | `/a2a` | Google A2A JSON-RPC 2.0 (`tasks/send`, `tasks/get`, `tasks/cancel`) & SSE (`tasks/sendSubscribe`); verifies `X-Service-Token` JWT (`401` on invalid/replay) when supplied and enforces `X-Peer-Agent-Id` anti-confused-deputy ceilings. |
+| `POST` | `/a2a` | Google A2A JSON-RPC 2.0 (`tasks/send`, `tasks/get`, `tasks/cancel`) & SSE (`tasks/sendSubscribe`); the subject of the signed `X-Service-Token` is the name of the peer. It enforces anti-confused-deputy ceilings, and a task belongs to the peer that sent it. |
 
 ### Observability, Evaluation, Feedback & Compliance
 | Method | Path | Purpose |
@@ -118,7 +131,7 @@ Every HTTP response from `backend/main.py` includes:
   - `taxonomy_rule_classifier` — Constrained Taxonomy & Rule-Grounded JSON Classifier
   - `multi_agent_research` — Parallel Specialist Subagent Supervisor
 - **JSON-RPC 2.0 Methods:** `tasks/send`, `tasks/get`, `tasks/cancel`, `tasks/sendSubscribe` (SSE).
-- **Security Controls:** Optional/strict `X-Service-Token` HS256 JWT + `jti` replay rejection (`401`) plus `X-Peer-Agent-Id` anti-confused-deputy role ceilings (`PEER_AGENT_ROLE_CEILINGS`).
+- **Security Controls:** `X-Service-Token` HS256 JWT + `jti` replay rejection (`401`). A role counts only if it is requested, in the token and under the ceiling of the peer (`PEER_AGENT_ROLE_CEILINGS`). The header `X-Peer-Agent-Id` is optional and must match the subject of the token (`403`). Without a token, the peer is anonymous and `public`.
 
 ---
 

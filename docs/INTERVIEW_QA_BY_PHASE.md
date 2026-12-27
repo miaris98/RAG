@@ -108,7 +108,7 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 
 **Evidence:** [tools.py](../backend/app/agent/tools.py), `test_the_model_cannot_choose_its_roles` and `test_the_web_is_closed_after_a_restricted_document_was_read` in [test_phase2_agent.py](../backend/tests/test_phase2_agent.py)
 
-**Likely follow-up:** *Is it safe now?* The agent is, but the token is not. My demo endpoint `/security/token` still signs any role for anybody. A real system needs a login in front of it.
+**Likely follow-up:** *Is it safe now?* The agent and the API are: both take the roles only from a signed token, and only an operator can ask for new tokens. A real system still needs a login that gives each person their own token.
 
 ### 3. How does a human approval work in LangGraph, and what can go wrong?
 

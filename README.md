@@ -38,7 +38,8 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 
 - **Dense search does not use Milvus.** It scans vectors held in memory. Milvus only stores a copy, which the first search loads if the in-memory index is empty.
 - **GDPR erasure does not delete from Milvus,** so an erased document that was stored there can return after a restart.
-- **Callers choose their own tenant and roles** in the HTTP API, and the delete endpoints check no permissions. `/agent/query` and `/agent/approve` take the roles from a signed token, but `POST /security/token` still gives a token with any role to anybody.
+- **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
+- **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
 - **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.
 - **An MCP client can answer the confirmation by itself.** The server asks before it adds or erases a document, but it cannot check that a person clicked. Give write roles only to clients that you trust.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
@@ -48,7 +49,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. The web UI does not send a user key, so only callers of the API can take part. One test can run at a time.
 - **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions. The alert shows in Prometheus, but nobody gets a message.
 - **The privacy filter hides section numbers.** It takes numbers such as 5.1.1.2 for IP addresses.
-- **The key that signs service tokens has a public default.** It is only safe on your own machine. Set `ZERO_TRUST_JWT_SECRET` anywhere else. The passwords in `docker-compose.yml` are also local defaults.
+- **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
 
 ---
 
@@ -80,6 +81,13 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 | **RabbitMQ Management** | _Docker only_ | [http://localhost:15672](http://localhost:15672) | Inspect `rag_jobs` async queues (`guest`/`guest`) |
 | **MinIO Console** | _Docker only_ | [http://localhost:9001](http://localhost:9001) | Inspect Milvus object storage buckets (`minioadmin`/`minioadmin`) |
 | **Codebase Knowledge Graph** | [graphify-out/graph.html](graphify-out/graph.html) | — | Interactive `graphify` architecture map (`1,380` nodes, `2,554` edges) |
+
+**Links that need a token:** feedback, shards, traces, the audit report and the audit log show data of other people, so a browser gets a `401` there. The fourth tab of the web UI shows most of it. In a terminal, make a token for one request (it works once and for 5 minutes):
+
+```powershell
+$token = .\.venv312\Scripts\python.exe scripts\mcp_token.py --subject me --roles admin --for api
+Invoke-RestMethod http://127.0.0.1:8000/audit-logs -Headers @{ "X-Service-Token" = $token }
+```
 
 ---
 
@@ -228,15 +236,14 @@ Restart the client and ask: *"What does ERR_LEDGER_9042 mean? Use staff-rag."* T
 
 ### With your own documents: connect to the running API
 
-1. Create a signing key as described in `.env.example`, and put it into `.env` as `ZERO_TRUST_JWT_SECRET`. Without a key of your own, the MCP server refuses every token.
-2. Start the API. In fast local mode, add `--env-file ..\.env` to the `uvicorn` command.
-3. Create a token. This command stores it in a variable, so it does not appear on the screen:
+1. Start the API. Its first start creates the key that signs tokens. Only if you set your own `ZERO_TRUST_JWT_SECRET` in `.env`, add `--env-file ..\.env` to the `uvicorn` command in fast local mode, and give the web UI the same variable.
+2. Create a token. This command stores it in a variable, so it does not appear on the screen:
 
    ```powershell
    $env:RAG_MCP_TOKEN = .\.venv312\Scripts\python.exe scripts\mcp_token.py --subject me --roles public --hours 8
    ```
 
-4. Start your client from the same window, so that it can read the variable. For Claude Code, this goes into `.mcp.json`:
+3. Start your client from the same window, so that it can read the variable. For Claude Code, this goes into `.mcp.json`:
 
    ```json
    {

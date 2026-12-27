@@ -91,12 +91,12 @@ docker exec -it ollama ollama pull llama3.1
 
 ## 5. Security, Zero Trust & GDPR Article 17 Procedures
 
-- **Zero Trust Service Token Issuance & Verification:** Services request short-lived HS256 JWTs (`ttl_sec <= 300`) via `POST /security/token` and pass `X-Service-Token: Bearer <jwt>` on `POST /security/verify` or `POST /a2a`. Replayed `jti` values are immediately rejected (`401`).
-- **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record.
+- **Zero Trust Service Token Issuance & Verification:** Every request that needs rights carries a short-lived HS256 JWT (`ttl_sec <= 300`) in `X-Service-Token`. Make one with `python scripts/mcp_token.py --subject NAME --roles admin --for api`. An operator can also request tokens for other services via `POST /security/token`. Replayed `jti` values are immediately rejected (`401`).
+- **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` with a token that holds a write role of the same tenant (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record.
 - **Audit Tamper Investigation:** If `rag_audit_chain_valid == 0` or `GET /audit-logs` returns `chain_valid: false`, treat as a P0 integrity incident, snapshot `/audit-logs`, and freeze write paths immediately.
 
 ### API Key Handling
 - **Storage:** Keys come only from environment variables. `.env.example` lists the names. Docker Compose passes them on from `.env`, which git ignores. Use a separate key with a spending limit for each environment.
-- **Rotation:** Replace each key about every 90 days, and at once when somebody who knew it leaves. `ZERO_TRUST_JWT_SECRET` can change at any time, because service tokens live at most 300 seconds.
+- **Rotation:** Replace each key about every 90 days, and at once when somebody who knew it leaves. `ZERO_TRUST_JWT_SECRET` can change at any time, because service tokens live at most 300 seconds. MCP clients then need a new token. All replicas and the web UI must get the same value. If it is empty, the first start creates a key in the folder `.signing`, which only works on one computer. To replace that key, stop the API, delete the folder and start again.
 - **Checks:** `gitleaks` scans every commit in clones that turned on `.githooks/pre-commit`, and the CI workflow scans the whole history. `AGENTS.md` describes the extra limits for AI agents.
 - **A key leaked:** 1. Revoke it at the provider first. 2. Create a new one and restart the services. 3. Look through the provider's usage log for calls that are not yours. 4. Then remove the key from the files. It stays in the git history and in copies, so removing it never replaces step 1.
