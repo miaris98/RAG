@@ -474,4 +474,59 @@ A document can tell the model to add an image whose address holds a secret. The 
 - **My first load test was wrong twice.** The document that it added was already in the cache for embeddings, so adding it cost nothing. And 15 seconds per step were too short: the old code reached 25% at 2 per second in one run and 64% in the next.
 - **One attack test ran only on copies of the search.** It passed before the app used the limit at all. Now the same attack also goes through the real way in.
 
+## Measured AI engineering, wave 2
+
+Ten more items of [specification 002](../specs/002-measured-ai-engineering/spec.md), and the bill of materials from wave 3. The numbers come from the `dev` questions, or from random and scripted attacks.
+
+### Smaller vectors
+
+Compared with a search over all 5,160 passages with full vectors. The [report](../evals/reports/vector-size-dev.md) has all variants.
+
+| | Memory for vectors | Finds this share of the 10 best |
+| :-- | --: | --: |
+| Full (32 bits per number) | 100% | 100% |
+| 8 bits per number | 25% | 99.8% |
+| 1 bit per number | 3% | 47% |
+| 1 bit, and 20 times as many compared again exactly | 3%, plus the full vectors for the second step | 96% |
+| Only the first 128 of 384 numbers | 33% | 51% |
+| 128 numbers after a rotation (PCA) | 33% | 86% |
+
+With 8 bits, no score of the whole search changed. But all vectors together need only 8 MB here, so there is nothing to save today, and the app still uses the full ones.
+
+### Learned weights for the three searches
+
+The weights were learned on some questions and tested on others. Evidence recall in the 15 passages that go to the reranker rose by 0.031 on the learning questions. On new questions it changed by -0.010, with a 95% interval from -0.041 to +0.012. So that gain was only learned by heart. The right passage did move up in the list before the reranker, but the reranker sorts the list again, and after it no clear gain was left. [The weights stay as they are](../evals/reports/fusion-weights-dev.md).
+
+### The way of the agent
+
+[Every saved tool call](../evals/reports/agent-path.md) was graded without a language model. 39% of 155 calls on document questions brought new evidence, and 8% repeated an earlier call exactly. Searching again pays off sometimes: for 6 of 48 questions, the first evidence came only from a later call.
+
+### Attacks on the agent and on the access rights
+
+- **Ten risks of the OWASP list for agents:** the model in these tests is scripted and does what the attacker wants, so they check the limits around the model and not the model. They found seven holes, and all are closed. In the worst one, the model could choose the number under which an approval was stored, and use an old approval to delete another document.
+- **Random access rights:** 8,458 random questions with random tenants, roles and documents never returned a forbidden passage. To check the test itself, 13 mistakes were planted in the code, and it found all of them.
+- **Two holes appeared while that test was written:** a document that was added again with fewer readers kept the old ones, and a document with an empty list of readers became public. Both are refused now.
+
+### Erasure
+
+A test erases a document and then searches the whole memory of the process and all its files for its text. It still found text in links of the entity graph, traces, conversations, job results, tasks of other agents, the audit log, a side file of the session database, and sessions in which the agent had written the document itself. Now it finds none. Only the title stays in the audit log, on purpose.
+
+### Models and packages
+
+- **Bill of materials:** [one file](bill-of-materials.cdx.json) lists 8 models, 7 documents, all packages and the containers, with version, licence and hash. The app loads exactly these versions of the models.
+- **Weaknesses:** the first comparison with a public database ([OSV](https://osv.dev), December 2026) found 55 known ones in 3 packages. After an upgrade, 1 is left. It has no repaired version yet, and the app does not use that function.
+- **The upgrade changed no result:** 391 vectors and 520 scores of the reranker are exactly the same as before, and so are the names that the privacy filter found in 25 texts.
+
+### Service goals
+
+The alerts look at how fast the allowed failures are used up. In the real Prometheus engine, a complete outage raises an alert after 9 minutes. Five days with half of the allowed failures raise none.
+
+### What did not work
+
+- **Learned weights and shorter vectors brought nothing.** The code for both measurements stays, and the app does not use it.
+- **My first fix for approvals was not enough.** The approval got its own number, but the text was built again after the click. If the document had changed in between, another text was approved than the one on the screen. Now the text that was shown is what counts.
+- **The memory search was blind at first.** Python's own tool does not list the text keys of a dictionary, and the entity graph keeps its names exactly there. A test with a known hit showed it.
+- **Hidden marks are only a tripwire.** They find a copied prompt, also backwards or in base64. They miss a summary, and half a mark. Their effect on normal answers is not measured, so they are off by default.
+- **An older rule is not consistent.** If a question holds a word like "not", passages without one lose 15% of their score, but only after the decision which ones are relevant. In 2 of the 65 `dev` questions, a passage below the threshold therefore stays in the prompt. Neither one holds evidence. A repair changes answers, so it has to be measured with the language model first.
+
 What is still missing is in the [Known Gaps](../README.md#known-gaps).

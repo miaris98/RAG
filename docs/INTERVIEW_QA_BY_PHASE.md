@@ -309,3 +309,47 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** [otel.py](../backend/app/observability/otel.py), [test_otel_export.py](../backend/tests/test_otel_export.py), [cost.py](../backend/app/observability/cost.py)
 
 **Likely follow-up:** *What if the receiver is down?* The traces leave in the background, so no answer waits. The app drops them after a while.
+
+---
+
+## Specification 002, Wave 2: Attacks, Erasure and Smaller Vectors
+
+### 1. Your agent asks a person before it deletes something. How could an attacker get around that?
+
+**Answer:** "I attacked it with a scripted model that does everything the attacker wants, because a real model may resist by luck. That found a serious hole. The approval was stored under the number of the tool call, and the model chooses that number. So it could use an old approval again and delete a different document. Now each call gets its own random number. Then I found a second hole in my own fix. After the click, the app built the text of the action again. If the document had changed in between, the person had approved something that they never saw. Now the approval counts only for the exact text on the screen. The lesson is that the model is part of the attack surface, so nothing that it can choose may protect anything."
+
+**Evidence:** [tool_agent.py](../backend/app/agent/tool_agent.py), [test_agent_attacks.py](../backend/tests/test_agent_attacks.py)
+
+**Likely follow-up:** *Does that prove that the agent is safe?* No. It shows that the limits around the model hold for the attacks that I tried. How often a real model falls for them is not measured.
+
+### 2. How do you know that no user sees a forbidden document?
+
+**Answer:** "I do not write down single examples, I let the computer invent them. The test makes random tenants, roles and documents, asks 8,458 random questions, and compares every result with a very simple second version of the rule. No forbidden passage came back. But a test that finds nothing could also be broken. So I planted 13 mistakes in the code, for example a missing check of the tenant, and the test found all 13. The nicest part was that writing it showed two more holes that no search had shown. A document with an empty list of readers became public, and a document that was added again with fewer readers kept the old ones."
+
+**Evidence:** [test_random_access_rights.py](../backend/tests/test_random_access_rights.py), [hybrid.py](../backend/app/retrieval/hybrid.py)
+
+**Likely follow-up:** *Why refuse an empty list and not hide the document?* Because nobody writes an empty list on purpose. An error says so at once, and a hidden document would be searched for later.
+
+### 3. A user wants their data deleted. How do you prove that it is gone?
+
+**Answer:** "I search for it. The test adds a document with a unique text, lets every part of the app use it, erases it, and then searches the whole memory of the process and all its files for that text. The code looked complete, but the test found the text in eight more places, for example in saved traces, in results of background jobs, and in a side file of the database that holds changes which are not written back yet. Then I checked the search itself with a known hit, and it was blind for the keys of dictionaries, exactly where one leftover was. What it cannot cover is outside the process: backups, and Milvus, which removes the bytes from its files later. I say that openly."
+
+**Evidence:** [test_erasure_everywhere.py](../backend/tests/test_erasure_everywhere.py), [kept_texts.py](../backend/app/data/kept_texts.py), [erasure.py](../backend/app/data/erasure.py)
+
+**Likely follow-up:** *What stops the next developer from adding a new store?* A rule in the constitution of the project and a list in which each store registers itself. The memory search finds a store that was forgotten, if the test uses that part of the app.
+
+### 4. How would you make the vector search cheaper?
+
+**Answer:** "With 8 bits per number instead of 32. On my 5,160 passages, that needs a quarter of the memory, finds 99.8 percent of the 10 best passages, and changed no score of the whole search. With one bit, it finds only 47 percent, but 96 percent if I take 20 times as many and compare them again with the full vectors. Simply cutting the vector to its first 128 numbers finds half, because this model was never trained for that. And then I did not use any of it. All my vectors together need 8 megabytes, so there is nothing to save. I know now which one I would take with 100 million passages, and that I would measure it again there."
+
+**Evidence:** [vector-size-dev.md](../evals/reports/vector-size-dev.md), [vector_size.py](../backend/app/evaluation/vector_size.py)
+
+**Likely follow-up:** *Why not learn better weights for the searches either?* I tried. The gain in evidence was there on the questions that I learned from and gone on new ones. That is overfitting, and cross-validation showed it before users did.
+
+### 5. What is in your AI supply chain, and what did you find in it?
+
+**Answer:** "Models, documents, packages and containers. I list them in the CycloneDX format, with version, licence and hash, and a test fails if the code uses a model that is not in the list. Before, the app loaded the newest version of each model by name, so somebody else could have changed my app with the next download. Now the versions are fixed. The list also paid off at once. I compared it with a public database, and it knew 55 weaknesses in 3 packages. One of them could run foreign code through a changed settings file of a model. I upgraded, and checked that nothing else changed: 391 vectors and 520 scores are exactly the same. One weakness is left. It has no repaired version, and my app does not use that function."
+
+**Evidence:** [supply_chain.py](../backend/app/supply_chain.py), [bill-of-materials.cdx.json](bill-of-materials.cdx.json), [test_bill_of_materials.py](../backend/tests/test_bill_of_materials.py)
+
+**Likely follow-up:** *What is still open?* The containers and the GitHub actions have no fixed hash yet. And the check runs when I start it, so it is only as fresh as the last run.

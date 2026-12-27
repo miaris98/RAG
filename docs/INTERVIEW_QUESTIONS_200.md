@@ -344,9 +344,9 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q155. What are the limits of the audit ledger?** It is in memory, lost on restart, and capped at 2000 events with FIFO eviction. `verify_chain` starts at the oldest retained event, so truncating old events goes undetected, and with no external anchor the chain can be rebuilt. **[Gap]**
 
-- **Q156. What does `DELETE /documents/{doc_id}` erase?** It removes the document from retrieval (dense map, BM25, entity graph), the semantic cache, the CQRS read model, and every saved agent session that read it, then appends a `gdpr_article17_erasure` audit event. The API, the MCP tool, and the agent share one function, `erase_document`.
+- **Q156. What does `DELETE /documents/{doc_id}` erase?** It removes the document from retrieval (dense map, BM25, entity graph), the semantic cache, the CQRS read model, traces, conversations, job results, tasks of other agents, and every saved agent session that read or wrote it, then appends a `gdpr_article17_erasure` audit event. The API, the MCP tool, and the agent share one function, `erase_document`.
 
-- **Q157. What does GDPR erasure miss?** Milvus hides an erased passage at once but removes the bytes from its files later, and backups are not covered. The rest is: search, caches, saved agent sessions and the copy in Milvus, even if Milvus was down at that moment. Only a write role of the same tenant may erase. A document of another tenant gives the same `404` as one that does not exist, so the answer reveals nothing.
+- **Q157. What does GDPR erasure miss?** Milvus hides an erased passage at once but removes the bytes from its files later. Backups, traces already sent to Langfuse, feedback comments and the title in the audit log are not covered. I found the other stores with a test that searches the memory and the files of the process for the erased text. If Milvus was down, the erasure is repeated later. Only a write role of the same tenant may erase. A document of another tenant gives the same `404` as one that does not exist, so the answer reveals nothing.
 
 - **Q158. How is the audit trail kept free of PII?** Summaries are passed through `sanitize_text` and `redact_secrets` before they are stored, so the ledger does not hold raw emails or keys.
 

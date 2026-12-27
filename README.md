@@ -38,7 +38,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 
 - **Only the dense search runs in Milvus.** The keyword search, the entity graph and a copy of all passages are in the memory of every API process. So the memory of one process still limits the size of the corpus, and a document added by one process is found by another one only after its restart.
 - **One API process takes only about 1.5 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). The reranker is the limit, because it works on one search at a time.
-- **Erasing has limits.** It covers the search, the caches, the saved agent sessions and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later, and backups and logs of other programs are not covered.
+- **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later. Backups, logs of other programs, traces that were already sent to Langfuse and comments that people typed as feedback are not covered. The audit log keeps the title.
 - **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory.
 - **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
 - **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
@@ -53,6 +53,10 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself is down, no message comes.
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
 - **Somebody who may add documents can still mislead the app.** Many copies of one text no longer fill the search result. But one well-written false document, or many reworded ones, still get in ([measured](docs/BASELINE.md#poisoned-documents)).
+- **Two small traces of other tenants are visible.** The keyword search weighs words by how rare they are in all documents, also in those that the caller may not read. And `/retrieve` shows how many passages all tenants have together. Neither shows any text.
+- **Hidden marks are a tripwire and not a wall.** With `CANARY_MARKS=true`, an answer that copies the instructions or a restricted document is stopped. A summary or half a mark gets through. They are off by default, because their effect on normal answers is not measured.
+- **Questions with "not" follow a rule that is not consistent.** It lowers the score of a passage after the decision whether it is relevant, so a passage just below the threshold can stay in the prompt ([measured](docs/BASELINE.md#measured-ai-engineering-wave-2)).
+- **The containers have no fixed version hash,** and neither do the GitHub actions. The models and the packages that the app names itself are fixed ([list](docs/bill-of-materials.cdx.json)). The packages for fine-tuning are not in the list.
 - **Costs are only as good as your price list.** Local models count as free, although power and hardware are not. Without a price, or if a call broke off, the cost is shown as unknown. Only the calls that write the answer count, not the judge.
 - **Your own Milvus server needs one setting.** Without `queryNode.segcore.growing.enableIndex: false`, it misses new passages for up to a day. `docker-compose.yml` sets it.
 - **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
@@ -358,6 +362,8 @@ It needs a running Ollama server with `granite4.1:3b`, which writes the answers,
 
 A version is a small file in `evals/versions/`. To test an idea, copy `baseline.json` and change one setting. Chunk sizes cannot be compared yet.
 
+If an expected passage is missing, `POST /retrieve/explain` says at which stage it was lost, for example "below the threshold". It needs the question and the id of the passage or document.
+
 | Command | What it does |
 |---|---|
 | `evaluate.py review --split dev` | You approve or reject the drafted questions, one by one |
@@ -402,7 +408,8 @@ RAG/
 │   │   ├── a2a/                   # Google A2A Protocol Agent Card + JSON-RPC 2.0 / SSE + Anti-Confused-Deputy RBAC
 │   │   ├── agent/                 # Fixed LangGraph pipeline (`graph.py`), tool-calling agent (`tool_agent.py`), subagents, SQL & Structured JSON
 │   │   ├── prompts/               # Every instruction for a language model, one file per version
-│   │   ├── guardrails/            # PII & Injection Guardrails, links in answers + SHA-256 Tamper-Evident Audit Trail
+│   │   ├── supply_chain.py        # Fixed model versions and the bill of materials
+│   │   ├── guardrails/            # PII & Injection Guardrails, links in answers, hidden marks + SHA-256 Tamper-Evident Audit Trail
 │   │   ├── memory/                # Multi-turn session memory & pronoun coreference resolution
 │   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore + quality and drift monitor, cost per answer, OpenTelemetry export
 │   │   ├── experiments/           # A/B tests: plans, assignment, storage, statistics and simulations
@@ -419,6 +426,8 @@ RAG/
 ├── scripts/analyse.py             # Why answers fail, when to hold them back, numbers without a source
 ├── scripts/experiment.py          # Plan and read A/B tests, simulations
 ├── scripts/load_test.py           # How many searches per second one API process can take
+├── scripts/search_study.py        # Smaller vectors, learned weights for the searches
+├── scripts/bill_of_materials.py   # List of all models and packages, and their known weaknesses
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md
 │   ├── INTERVIEW_QA_BY_PHASE.md
