@@ -21,7 +21,7 @@ from app.retrieval.spelling import Vocabulary, distance
 
 PASSAGES = {
     "a": "The organization stores every password and each credential of the incident response team.",
-    "b": "An incident is handled with a password reset. The phishing-resistant login of AegisPay is required for access.",
+    "b": "An incident is handled with a password reset. The phishing-resistant login of AegisPay needs access.",
     "c": "The authentication service writes ERR_LEDGER_9042 for SP 800-171 and the gateway policy.",
 }
 

@@ -124,7 +124,7 @@ class Vocabulary:
         return sum(passage in readable for passage in self._passages.get(word, ()))
 
     def near(self, word: str, limit: int) -> List[Tuple[str, int]]:
-        """Words of all passages within `limit` steps. Only the few with nearly the same letters are compared exactly."""
+        """All words within `limit` steps. Only the few with nearly the same letters are compared exactly."""
         words, table = self._table
         more = table - _letters([word])
         close = (np.maximum(more, 0).sum(axis=1) <= limit) & (np.maximum(-more, 0).sum(axis=1) <= limit)

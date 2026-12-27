@@ -146,6 +146,7 @@ class Scores:
     recall: Dict[str, float] = field(default_factory=dict)
     mrr: Dict[str, float] = field(default_factory=dict)
     corrections: Dict[str, int] = field(default_factory=dict)
+    harmed: Dict[str, str] = field(default_factory=dict)  # right words and what they were changed to
     different: int = 0  # searches that returned other passages, or another order, than the unchanged question
 
     def score(self, name: str) -> Estimate:
@@ -199,6 +200,8 @@ def _add(scores: Scores, question: Any, kind: str, usual: Found, search: Search,
     for changed, one in zip(versions, found):
         for name, count in judge_corrections(changed.typos, one.corrections).items():
             scores.corrections[name] = scores.corrections.get(name, 0) + count
+        typed = set(changed.typos.values())
+        scores.harmed.update({word: other for word, other in one.corrections.items() if word not in typed})
 
 
 def decide(result: Result) -> Tuple[str, List[str]]:
@@ -253,7 +256,8 @@ def words_of_new_documents(
                 examples.append((word, other))
     step = max(1, len(examples) // 8)
     return {
-        "documents": len(texts), "words": words, "unknown": unknown, "changed": changed, "examples": examples[::step][:8],
+        "documents": len(texts), "words": words, "unknown": unknown, "changed": changed,
+        "examples": examples[::step][:8],
     }
 
 
@@ -323,8 +327,10 @@ def _decision(result: Result) -> List[str]:
     lines = [
         "## Decision",
         "",
-        "Rule, fixed before the first real run: the way with the highest evidence recall for typos is the best one. It is "
-        "only on by default if evidence recall gets clearly better for both kinds of typos, and if no question without a "
+        "Rule, fixed before the first real run: the way with the highest evidence recall for typos is the best "
+        "one. It is "
+        "only on by default if evidence recall gets clearly better for both kinds of typos, and if no question "
+        "without a "
         "typo returns anything else than before.",
         "",
         f"- Best way: **{best}**.",
@@ -338,6 +344,45 @@ def _decision(result: Result) -> List[str]:
             gain = _gain_text(result[best][kind].gain(result[usual][kind], "recall"))
             lines.append(f"- Against it: the search changed for the kind \"{kind}\". Evidence recall: {gain}.")
     return [*lines, "- So it stays **off by default** (`CORRECT_TYPOS=false`).", ""]
+
+
+def _pairs(words: Dict[str, str]) -> str:
+    return ", ".join(f"{word} -> {other}" for word, other in sorted(words.items())) or "none"
+
+
+def _meaning(result: Result) -> List[str]:
+    best, _ = decide(result)
+    usual = result[next(iter(result))]
+    lines = ["## What it means", ""]
+    for kind in TYPOS:
+        before, after = usual[kind], result[best][kind]
+        counts = after.corrections
+        made = counts["right"] + counts["wrong"] + counts["left"]
+        lines.append(
+            f"- **{kind[0].upper()}{kind[1:]}:** {1 - before.score('same').mean:.0%} of the passages are replaced by "
+            f"others, but evidence recall changes only by {_mean_gain(before, usual['unchanged']):+.3f}. "
+            f"{counts['right'] / made:.0%} of the typos got the right word. This brings stability from "
+            f"{before.score('same').mean:.3f} to {after.score('same').mean:.3f}, and evidence recall changes by "
+            f"{_mean_gain(after, before):+.3f}."
+        )
+    polite = result[best].get("polite words around it")
+    lines += [
+        f"- **Right words that were changed in the unchanged questions:** {_pairs(result[best]['unchanged'].harmed)}.",
+        *([f"- **With polite words around it, also:** {_pairs(_new_harm(polite, result[best]['unchanged']))}."]
+          if polite else []),
+        "- The ways of using the corrections differ by less than their uncertainty, so \"best\" means little here.",
+        "",
+    ]
+    return lines
+
+
+def _mean_gain(after: Scores, before: Scores) -> float:
+    gain = after.gain(before, "recall")
+    return gain.mean if gain else 0.0
+
+
+def _new_harm(scores: Scores, known: Scores) -> Dict[str, str]:
+    return {word: other for word, other in scores.harmed.items() if word not in known.harmed}
 
 
 def stability_report(result: Result, asked: int, seeds: int, extra: Dict[str, Any]) -> str:
@@ -354,17 +399,20 @@ def stability_report(result: Result, asked: int, seeds: int, extra: Dict[str, An
         "Real users make typing errors, write everything in capitals or say please. The meaning stays the same, so the "
         "search should find the same passages.",
         "",
-        f"- {count} of the {asked} `dev` questions count, from {len(set(kinds['unchanged'].groups.values()))} groups on "
+        f"- {count} of the {asked} `dev` questions count, from {len(set(kinds['unchanged'].groups.values()))} "
+        "groups on "
         "the same facts. The other questions have no passage to find.",
         "- The whole search ran with the real embedding model and the real reranker. No language model ran.",
         "- **Stability:** the share of the 5 sections for the unchanged question that are found again. 1 means all of "
         "them. The order does not count.",
-        "- **Evidence recall** and **MRR** say if the right passages are among the 5. They matter more: a search may find "
+        "- **Evidence recall** and **MRR** say if the right passages are among the 5. They matter more: a search "
+        "may find "
         "other passages that are as good.",
         f"- **Typos** are simulated by rules, with {seeds} random versions of each question: two letters swapped, one "
         "left out, one typed twice, or the key next to it. They hit words of at least 5 letters, and never an id or a "
         "word with a digit.",
-        "- **Other word order** only moves a part such as \"According to X\" to the other end of the sentence. Questions "
+        "- **Other word order** only moves a part such as \"According to X\" to the other end of the sentence. "
+        "Questions "
         "without such a part are left out, and the gains compare the same questions.",
         "- The gains are differences for each question, with 95 % intervals that draw whole groups of questions.",
         "",
@@ -379,8 +427,10 @@ def stability_report(result: Result, asked: int, seeds: int, extra: Dict[str, An
         *_correction_tables(result),
         "## Harm to right words that the documents do not hold",
         "",
-        f"Each of the {new['documents']} documents was taken out once, and its words were corrected with the words of the "
-        f"others. {new['unknown']} of its {new['words']} different words of at least 5 letters are not in the others. Of "
+        f"Each of the {new['documents']} documents was taken out once, and its words were corrected with the "
+        "words of the "
+        f"others. {new['unknown']} of its {new['words']} different words of at least 5 letters are not in the "
+        "others. Of "
         f"these, {new['changed']} ({new['changed'] / max(1, new['unknown']):.1%}) were changed although they are taken "
         "as right. This is what happens to a question about something that the documents do not cover.",
         "",
@@ -389,10 +439,12 @@ def stability_report(result: Result, asked: int, seeds: int, extra: Dict[str, An
         "## Time",
         "",
         f"The {extra['passages']} passages hold {extra['words']} different words. Correcting one question took "
-        f"{times[len(times) // 2]:.1f} ms in the middle and {times[int(0.95 * len(times))]:.1f} ms at the 95th percentile. "
+        f"{times[len(times) // 2]:.1f} ms in the middle and {times[int(0.95 * len(times))]:.1f} ms at the 95th "
+        "percentile. "
         f"The first question after a change of the documents also makes the list of words, which took "
         f"{extra['build_ms']:.0f} ms.",
         "",
+        *_meaning(result),
         *_decision(result),
         "## How far to trust this",
         "",

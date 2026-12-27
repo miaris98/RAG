@@ -157,6 +157,17 @@ def test_the_decision_needs_a_clear_gain_and_no_change_without_typos():
     assert "one typo" in against
 
 
+def test_the_report_names_the_right_words_that_were_changed():
+    asked = [Asked(number) for number in range(12)]
+
+    def careless(question, text, way):
+        return simulated_search(question, text, way)._replace(corrections={"about": "abort"} if way == "on" else {})
+
+    result = stability.measure(asked, careless, ways=("off", "on"), seeds=3)
+    assert result["on"]["unchanged"].harmed == {"about": "abort"}
+    assert "about -> abort" in "\n".join(stability._meaning(result))
+
+
 def test_the_report_holds_every_kind_and_the_decision():
     asked = [Asked(number) for number in range(12)]
     result = stability.measure(asked, simulated_search, ways=("off", "on"), seeds=3)
