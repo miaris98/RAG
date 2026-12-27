@@ -182,6 +182,48 @@ Claude Opus 5.6 graded the 50 answers that are waiting for a person, without see
 - **The SDK drops unknown arguments without an error.** A client that sends `user_roles` got a normal answer and could think that it had worked. The server now checks this itself.
 - **The first three measurements.** In the first, the classification tool failed over MCP, because the evaluation's own file of saved vectors only worked in one thread. The second gave the same answer in only 14 of 26 tasks. The way that ran first had a disadvantage: the model server still held the prompt of another task, and that alone can change the words of a model. Now the first run of each task is not counted. The third showed one real difference: the SDK adds "Error executing tool" to each error, and the agent's model reads that. The agent now removes it.
 
+## Phase 4: Fine-Tuning With LoRA and QLoRA
+
+Measured on 2026-12-26 and 2026-12-27 on a laptop GPU with 4 GB. Two small models were trained: a grader that decides if the found passages hold the answer, and the reranker. **Neither earned its place, so the app uses neither.** The method is in [FINE_TUNING.md](FINE_TUNING.md), and every single grade is in [results.json](../evals/finetuning/results.json).
+
+### The grader
+
+All graders got the same 65 `dev` questions with the same five passages: 30 sufficient, 9 partial and 26 insufficient. The main measure is macro-F1, the average over the three labels. The 95 % intervals compare each grader with the current rule.
+
+| Grader | Macro-F1 | Difference from the current rule | Accuracy | GPU memory | Time for each question |
+| :-- | --: | --: | --: | --: | --: |
+| Current rule: a limit for the best score | 0.40 | – | 52 % | none | none |
+| The same rule with fitted limits | 0.43 | +0.03 (-0.12 to +0.15) | 49 % | none | none |
+| granite-4.0-1b, untuned | 0.28 | -0.13 (-0.23 to -0.01) | 48 % | 1.3 GB | 0.7 s |
+| **granite-4.0-1b, tuned, mean of 3 seeds** | **0.45** | +0.05 (-0.05 to +0.15) | 56 % | 1.3 GB | 0.8 s |
+| granite4.1:3b, only prompted | 0.51 | +0.11 (-0.02 to +0.25) | 60 % | 2.3 GB | 1.4 s |
+| qwen3:4b, only prompted | 0.56 | +0.15 (+0.02 to +0.29) | 65 % | 3.0 GB | 1.1 s |
+
+- **Training taught the small model something.** It is clearly better than the untuned one (+0.17, +0.06 to +0.28).
+- **It is not clearly better than a simple rule** that costs nothing. The three seeds reached 0.44, 0.38 and 0.54, so one lucky seed could have told another story.
+- **Larger models did better without any training.** The lead of `qwen3:4b` over the tuned model is not certain (+0.10, -0.02 to +0.25), but nothing speaks for the tuned one. In these evaluations, `granite4.1:3b` also writes the answers, so as a grader it would need no second model in memory. The app's default for answers is `llama3.1`.
+- **`partial` stays hard for everybody.** The best grader finds only 2 of 9.
+
+**Decision: the current rule stays.** `qwen3:4b` is the only grader that is clearly better than the rule, but it is the best of six prompted variants, so luck may play a part. The grade also has no effect while web search is on, because the route is then always the same. The held-out test questions were not used.
+
+### The reranker
+
+LoRA training with hard negatives made the ranking worse in 6 of 6 runs. The numbers are MRR on validation questions. The original model was better before the first update than after any epoch, so no tuned model was kept.
+
+| Questions | Original | Best epoch of each seed |
+| :-- | --: | --: |
+| In the words of the documents (60) | 0.87 | 0.85, 0.85, 0.86 |
+| Mostly in everyday words (52) | 0.81 | 0.77, 0.78, 0.76 |
+
+The comparison slightly favours the original, because it only uses questions for which the original had found the passage. The original has seen hundreds of thousands of real search questions, and my few hundred artificial ones had nothing to add.
+
+### What did not work
+
+- **The first training data.** The first grader scored 0.49, but it had learned shortcuts: it called every question with two parts `partial`. The [three shortcuts](FINE_TUNING.md#three-shortcuts-in-the-first-training-data) are gone from the second dataset.
+- **My first scores were too high.** The model gives its scores in 16 bits, which is so coarse that two labels often tied. The first label in the list then won, and that helped the tuned model by chance: 0.49 instead of 0.45 on average. I only saw it because the saved model gave other grades than the training run.
+- **My first comparison with the larger models was unfair.** They had to reply with one bare word. `qwen3:4b` then never said `sufficient` and reached 0.21. With a JSON reply it reached 0.56. The table shows the best of three reply formats for each model. In the third format, the model gives a reason first. That took 9 seconds with `qwen3:4b`, and 10 of its 65 replies were cut off at the limit of 200 tokens.
+- **The speeds are only a rough guide.** The GPU slowed itself down at 89 °C, and the larger models run in another program.
+
 ## Phase 5: A/B Tests, Causal Analysis and Monitoring
 
 Measured on 2026-12-24. **The traffic in this section is simulated,** except in the paired comparison, which uses the saved answers of the earlier phases. The pipeline's answers do not change while no test runs. `python scripts/experiment.py` with `simulate`, `paired` and `drift` repeats every table with numbers.

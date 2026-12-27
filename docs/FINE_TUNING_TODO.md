@@ -1,6 +1,6 @@
 # Fine-Tuning Experiments TODO
 
-**Status: nothing in this file has been run yet.** It lists the fine-tuning techniques to test in this repository, what each test should answer, and which ones cannot run on the available GPU.
+**Status: Stage A is done (2026-12-27). Neither tuned model earned its place.** The [results](BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora) are in the baseline document. Stages B and C have not been run. This file lists the fine-tuning techniques to test in this repository, what each test should answer, and which ones cannot run on the available GPU.
 
 - **Hardware:** one laptop GPU with 4 GB of memory (RTX 3050).
 - **API facts checked on 2026-12-24** against TRL 1.20.0, PEFT 0.22.0 and bitsandbytes 0.51.0. TRL and PEFT need Python 3.11 or newer. Check again before running, because TRL moves trainers between its stable and experimental modules.
@@ -14,9 +14,9 @@ The reranker (`ms-marco-MiniLM-L6-v2`, 22.7M parameters) is the second test bed.
 
 ## Order of work
 
-- [ ] **Stage A, core:** pre-flight checks, then W2, W3 and O1. These are the LoRA and QLoRA deliverables.
+- [x] **Stage A, core:** pre-flight checks, then W2, W3 and O1. These are the LoRA and QLoRA deliverables. One check is still open: silent regression.
 - [ ] **Stage B, cheap extras:** W1, W4 and W6. They reuse the Stage A data and scripts.
-- [ ] **Stage C, optional:** everything else. Start only if Stage A shows that a tuned grader beats the current threshold. If it does not, better data matters more than another technique.
+- [ ] **Stage C, optional:** everything else. Start only if Stage A shows that a tuned grader beats the current threshold. If it does not, better data matters more than another technique. **It did not**, so the next step would be better data, above all real questions.
 
 ## Rules for every experiment
 
@@ -31,10 +31,10 @@ The reranker (`ms-marco-MiniLM-L6-v2`, 22.7M parameters) is the second test bed.
 
 Write these as tests that fail first. They cover the most common ways fine-tuning goes wrong.
 
-- [ ] **CUDA:** PyTorch sees the GPU and a 4-bit model loads. The current environment has a CPU-only PyTorch build.
-- [ ] **Chat template:** one example produces identical token ids in training and in serving.
-- [ ] **Data leakage:** no held-out question, paraphrase or labelled chunk appears in the training data.
-- [ ] **Overfitting:** dev loss is measured every epoch and training stops when it rises.
+- [x] **CUDA:** PyTorch sees the GPU and a 4-bit model loads. The app's environment has a CPU-only PyTorch build, so training has its own.
+- [x] **Chat template:** one example produces identical token ids in training and in serving.
+- [x] **Data leakage:** no held-out question, paraphrase or labelled chunk appears in the training data.
+- [x] **Overfitting:** validation loss is measured every epoch and training stops when it rises.
 - [ ] **Silent regression:** a small fixed set of general instructions is scored before and after tuning.
 
 ## 1. Weight-update methods
@@ -49,8 +49,8 @@ Write these as tests that fail first. They cover the most common ways fine-tunin
 | W6 | Head-only and bias-only (BitFit) | Freeze the reranker except its classifier, then its classifier and biases | Yes | How much of the LoRA gain does the cheapest baseline already get? |
 
 - [ ] W1 Full fine-tuning
-- [ ] W2 LoRA
-- [ ] W3 QLoRA
+- [x] W2 LoRA, on the reranker: worse in 6 of 6 runs
+- [x] W3 QLoRA, on the grader: better than untuned, not clearly better than the rule
 - [ ] W3b The same 0.5B model with LoRA and with QLoRA, to isolate the cost of 4-bit quantization
 - [ ] W4 DoRA
 - [ ] W5 GaLore
@@ -74,7 +74,7 @@ Notes:
 | O6 | GRPO | `GRPOTrainer`, stable | Prompts and a reward function | Does a checkable reward (label matches) beat SFT? |
 | O7 | Knowledge distillation | `DistillationTrainer`, stable | Prompts and a teacher model | Can a 0.5B student keep the 1.5B teacher's quality at lower latency? |
 
-- [ ] O1 SFT
+- [x] O1 SFT, with W3
 - [ ] O2 DPO
 - [ ] O3 IPO
 - [ ] O4 ORPO
@@ -100,6 +100,8 @@ Notes:
 | Reinforcement learning suits checkable tasks | O6 against O1 | No gain, or a gain too small for the extra training time |
 | Facts belong in retrieval, not in weights | Tune on corpus text, then compare closed-book answers with RAG on the same dev questions | The tuned model matches RAG without retrieval |
 
+**First result:** the claim that QLoRA is enough was not confirmed. The larger prompted models scored higher, although the difference is not certain.
+
 - [ ] C1 Run the "facts belong in retrieval" test. The other three claims reuse results from sections 1 and 2.
 
 ## 4. Tooling
@@ -114,6 +116,13 @@ Fill this in with measured numbers only.
 
 | ID | Base model | Macro-F1 (95% CI) | Difference from baseline (95% CI) | Peak GPU memory | Training time | Latency p50 | Keep? |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| Current threshold | none | | | | | | |
-| Untuned small model | | | | | | | |
-| Larger prompted model | | | | | | | |
+| Current threshold | none | 0.40 (0.32 to 0.48) | – | none | none | none | **Yes** |
+| Fitted threshold | none | 0.43 (0.28 to 0.53) | +0.03 (-0.12 to +0.15) | none | seconds | none | No |
+| Untuned small model | granite-4.0-1b | 0.28 (0.20 to 0.36) | -0.13 (-0.23 to -0.01) | 1.3 GB | none | 0.7 s | No |
+| W3 and O1, seed 0 | granite-4.0-1b | 0.44 (0.35 to 0.52) | +0.03 (-0.06 to +0.14) | 3.2 GB in training, 1.3 GB in use | 1 h 25 min | 0.8 s | No |
+| W3 and O1, seed 1 | granite-4.0-1b | 0.38 (0.28 to 0.47) | -0.02 (-0.15 to +0.10) | the same | 1 h 26 min | 0.8 s | No |
+| W3 and O1, seed 2 | granite-4.0-1b | 0.54 (0.40 to 0.66) | +0.13 (-0.02 to +0.29) | the same | 1 h 23 min | 0.8 s | No |
+| Larger prompted model | granite4.1:3b | 0.51 (0.41 to 0.63) | +0.11 (-0.02 to +0.25) | 2.3 GB | none | 1.4 s | Not now |
+| Larger prompted model | qwen3:4b | 0.56 (0.44 to 0.67) | +0.15 (+0.02 to +0.29) | 3.0 GB | none | 1.1 s | Not now |
+
+W2 is measured with MRR and has its own [table](BASELINE.md#the-reranker).

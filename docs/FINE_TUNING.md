@@ -7,7 +7,7 @@ Two small models are trained on one laptop GPU with 4 GB of memory:
 | `ibm-granite/granite-4.0-1b` (Apache-2.0, 1.6B parameters) | Evidence grader for `grade_retrieval_crag`: are the found passages `sufficient`, `partial` or `insufficient`? | QLoRA: the model is loaded in 4 bits, and only small added matrices are trained |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` (Apache-2.0, 22.7M parameters) | Reranker | LoRA with hard negatives: passages that the search ranks high although they do not contain the answer |
 
-**Neither model is used by the app.** A tuned model has to beat the current rule first. The planned experiments are in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md).
+**Neither model is used by the app, because neither earned its place.** The tuned grader was not clearly better than the current rule, larger models did better without training, and the tuned reranker was worse than the original. See the [results](BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora) and the [model card](FINE_TUNING_MODEL_CARD.md). Further experiments are listed in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md).
 
 ## Where everything is stored
 
@@ -44,7 +44,7 @@ python scripts/finetune.py pause                   # saves a checkpoint and stop
 python scripts/finetune.py grader --resume RUN     # continues with the same settings and data
 python scripts/finetune.py regrade RUN             # loads the saved models again and grades with them
 python scripts/finetune.py rule                    # the current rule, and the same rule with fitted limits
-python scripts/finetune.py prompted qwen3:4b       # a larger model that is only prompted
+python scripts/finetune.py prompted qwen3:4b --reply object   # a larger model that is only prompted
 python scripts/finetune.py results                 # compares all of them
 ```
 
@@ -78,7 +78,11 @@ The first trial (2026-12-26) scored well on `partial`, but for the wrong reason.
 - **Same input in training and in use:** training stops if the tokens of an example differ from the tokens that the grader sees later.
 - **Nothing is cut off:** training stops if an example is longer than the limit.
 - **Epoch 0 is the untuned model**, measured with the same code. The best epoch is chosen on the validation examples, not on `dev`.
-- **The held-out `test` questions are used once**, for the models that are left at the end.
+- **All seeds count.** A training is judged by the mean of its three runs, not by the best one.
+- **The saved model is graded, not the one in training.** `regrade` loads it again, as the app would.
+- **Exact scores.** The last layer is calculated in 32 bits. In 16 bits, two labels often tied, and the first one in the list won.
+- **The opponents get a fair chance.** The rule gets fitted limits, and each larger model gets the best of three reply formats.
+- **The held-out `test` questions are used once**, for a model that is left at the end. No model was, so they are still unused.
 
 ## Telemetry
 

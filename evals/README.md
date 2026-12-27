@@ -95,5 +95,6 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 - `versions/`: one small settings file for each version of the system.
 - `runs/`: every answer, passage and grade of a full run. Retrieval-only runs are not committed, because they can be repeated in about two minutes.
 - `reports/`: comparisons of two versions, the speed test and the MCP test. `ab-test-check.md`, `causal-simulation.md` and `drift-simulation.md` use simulated traffic, and `paired-vs-unpaired.md` uses the saved runs. `python scripts/experiment.py` writes these four.
+- `finetuning/results.json`: settings, costs and every single grade of the [fine-tuning experiments](../docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora). `python scripts/finetune.py results --save` writes it.
 - `ai_grades/`: grades by a second AI, see above.
 - `ci_baseline.json`: what the CI gate expects.
