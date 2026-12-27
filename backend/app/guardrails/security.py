@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,6 +28,27 @@ TECH_IDENTIFIER_RE = re.compile(
     r"^(?:[A-Z]{2,}(?:_[A-Z0-9]+)+|[A-Z]{2,}-[A-Z0-9]{2,}(?:-[A-Z0-9]+)*|"
     r"(?:chk|doc|par|req|tr|job)_[a-zA-Z0-9_-]{6,}|v?\d+\.\d+(?:\.\d+)*)$"
 )
+
+# 5.1.1.2 can be a section of a document or the address of a computer. Numbers above 39 or a zero do not
+# occur in section numbers, 10.x.x.x is the usual address range of a private network, and for the rest
+# the words around the number decide.
+SECTION_PART_MAX = 39
+SECTION_WORD_RE = re.compile(
+    r"(?:\b(?:sections?|sec\.|secs\.|chapters?|clauses?|tables?|figures?|appendix|paragraphs?)|§)"
+    r"[\s\d.,;&]*(?:(?:and|or|to|through)\s+[\d.,;\s]*)*$",
+    re.IGNORECASE,
+)
+ADDRESS_WORD_BEFORE_RE = re.compile(
+    r"\b(?:ips?|ipv4|address(?:es)?|hosts?|hostname|(?:name)?servers?|dns|ping|subnet|gateway|router|proxy|"
+    r"logins?|logged|connect(?:s|ed|ion)?|https?|ssh|curl)\b[^\n.|#]{0,25}$",
+    re.IGNORECASE,
+)
+ADDRESS_SIGN_AFTER_RE = re.compile(r"^(?::\d{2,5}\b|/\d{1,2}\b)")
+
+# The words that introduce a password or a user name, as in "password: ..." or "her user name is ...".
+_SECRET_WORD = r"(?:pass(?:word|code|phrase)|pin|otp|secret|credential|key|token|user ?name|user|login|account)s?"
+SECRET_INTRODUCED_RE = re.compile(rf"\b{_SECRET_WORD}\s*(?:is\s|was\s|:|=)?\s*[\"'`]?$", re.IGNORECASE)
+ONLY_SECRET_WORDS_RE = re.compile(rf"\W*(?:{_SECRET_WORD}\W*)+", re.IGNORECASE)
 
 CONTACT_AND_SECRETS_LABELS: Dict[str, str] = {
     "email": "EMAIL",
@@ -100,6 +122,53 @@ def _iban_valid(raw_iban: str) -> bool:
     return remainder == 1
 
 
+def _is_section_number(text: str, start: int, end: int) -> bool:
+    """Tells the number of a section, such as 5.1.1.2, from the address of a computer."""
+    parts = [int(part) for part in text[start:end].split(".")]
+    if not all(1 <= part <= SECTION_PART_MAX for part in parts):
+        return False
+    before = text[max(0, start - 80) : start].rsplit("\n", 1)[-1]
+    if ADDRESS_SIGN_AFTER_RE.match(text[end : end + 7]):
+        return False
+    if SECTION_WORD_RE.search(before):
+        return True
+    return parts[0] != 10 and not ADDRESS_WORD_BEFORE_RE.search(before)
+
+
+def _looks_like_data(tag: str, text: str, before: str) -> bool:
+    """The language model also reports words that only talk about data, such as "password", "email address" or
+    "spoofing". Hiding those destroys documents about security, so a report must also look like a value."""
+    text = text.strip()
+    digits = sum(ch.isdigit() for ch in text)
+    if tag in {"PERSON", "DOB", "LOCATION", "ORG", "ADDRESS"}:
+        return True
+    if tag == "EMAIL":
+        return "@" in text or " at " in text
+    if tag == "PHONE":
+        return digits >= 6
+    if tag == "IP_ADDRESS":
+        return text.count(":") >= 2 or len(re.findall(r"\d+", text)) == 4
+    if tag not in {"SECRET", "USERNAME", "API_KEY"}:
+        return digits > 0
+    if re.search(r"[\[\]()/]", text) or ONLY_SECRET_WORDS_RE.fullmatch(text):
+        return False
+    if " " not in text and (digits or re.search(r"\w[._@!$%&*#+]\w", text)):
+        return True
+    return bool(SECRET_INTRODUCED_RE.search(before))
+
+
+def _import_detector():
+    """Imports GLiNER. transformers 4 marks its DeBERTa functions with torch.jit.script, which new versions of
+    torch no longer have. The mark only makes them faster, so a stand-in that changes nothing is enough."""
+    import torch
+
+    if not hasattr(torch.jit, "script"):
+        torch.jit.script = lambda function=None, **options: function
+    from gliner import GLiNER
+
+    return GLiNER
+
+
 class _GlinerPIIRegistry:
     """Thread-safe lazy singleton loader for GLiNER-PII with graceful offline fallback."""
 
@@ -125,15 +194,17 @@ class _GlinerPIIRegistry:
             if cls._backend_status.startswith("fallback:") and cls._loaded_model_name == model_name:
                 return None
             try:
-                from gliner import GLiNER
-
-                cls._model = GLiNER.from_pretrained(model_name)
+                cls._model = _import_detector().from_pretrained(model_name)
                 cls._loaded_model_name = model_name
                 cls._backend_status = f"GLiNER({model_name})"
             except Exception as exc:
                 cls._model = None
                 cls._loaded_model_name = model_name
                 cls._backend_status = f"fallback:RegexChecksums({type(exc).__name__})"
+                print(
+                    f"The detector for names and addresses did not load, only the fixed rules hide personal data: {exc}",
+                    file=sys.stderr,
+                )
         return cls._model
 
     @classmethod
@@ -169,7 +240,7 @@ class SecurityGuardrails:
     IBAN_PATTERN = re.compile(r"\b[A-Z]{2}\d{2}(?:[\s-]?[A-Z0-9]{4}){2,7}(?:[\s-]?[A-Z0-9]{1,4})?\b")
     CREDIT_CARD_PATTERN = re.compile(r"\b(?:\d{4}[\s-]?){3}\d{1,7}\b")
     IPV4_PATTERN = re.compile(
-        r"(?<![vV0-9.])\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?![0-9.])"
+        r"(?<![vV0-9.])\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.?\d)"
     )
 
     INJECTION_PATTERNS = [
@@ -239,6 +310,8 @@ class SecurityGuardrails:
                 )
 
         for match in self.IPV4_PATTERN.finditer(text):
+            if _is_section_number(text, match.start(), match.end()):
+                continue
             spans.append(RedactionSpan(match.start(), match.end(), "IP_ADDRESS", 0.95, "regex", match.group(0)))
 
         return spans
@@ -266,7 +339,12 @@ class SecurityGuardrails:
             chunk = text[offset : offset + window_size]
             try:
                 preds = ner_model.predict_entities(chunk, label_list, threshold=threshold)
-            except Exception:
+            except Exception as exc:
+                print(
+                    f"The detector for names and addresses failed at character {offset} of {text_len}, "
+                    f"only the fixed rules cover the rest: {exc}",
+                    file=sys.stderr,
+                )
                 break
 
             for ent in preds or []:
@@ -281,6 +359,8 @@ class SecurityGuardrails:
                 if len(cleaned) < 3:
                     continue
                 if TECH_IDENTIFIER_RE.match(cleaned):
+                    continue
+                if not _looks_like_data(label_map[lbl], cleaned, text[max(0, s - 40) : s]):
                     continue
                 if PLACEHOLDER_SPAN_RE.search(ent_text):
                     continue

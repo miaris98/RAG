@@ -49,7 +49,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
 - **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. The web UI does not send a user key, so only callers of the API can take part. One test can run at a time.
 - **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions. The alert shows in Prometheus, but nobody gets a message.
-- **The privacy filter hides section numbers.** It takes numbers such as 5.1.1.2 for IP addresses.
+- **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
 - **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
 
 ---

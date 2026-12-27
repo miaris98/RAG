@@ -1,8 +1,8 @@
 {
   "hit": 0.6875,
   "evidence_recall": 0.5833,
-  "mrr": 0.5493,
-  "ndcg": 0.465,
+  "mrr": 0.5545,
+  "ndcg": 0.4675,
   "evidence_in_prompt": 0.6667,
   "access_leak": 0.0
 }

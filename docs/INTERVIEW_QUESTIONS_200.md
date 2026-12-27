@@ -316,9 +316,9 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q141. What are the main security controls?** PII and injection guardrails, short-lived HS256 service tokens with replay protection, secret redaction in the audit log, A2A role ceilings, a SQL read-only guard, and a hash-chained audit ledger.
 
-- **Q142. What does the guardrail sanitizer detect?** Rules with checksums find emails, phone numbers, credit cards, IBANs, SSNs, IPv4 addresses, and API keys. The GLiNER model adds addresses, passport numbers, and more. Four regex patterns block known prompt-injection phrasings. Matches are replaced and flagged.
+- **Q142. What does the guardrail sanitizer detect?** Rules with checksums find emails, phone numbers, credit cards, IBANs, SSNs, IPv4 addresses, and API keys. The GLiNER model adds street addresses, passport numbers, passwords, and more. Its reports must also look like a value, because it also reports words such as "password". Four regex patterns block known prompt-injection phrasings. Matches are replaced and flagged.
 
-- **Q143. What are the limits of the PII detection?** It takes section numbers such as 5.1.1.2 for IP addresses. Names stay in the text by default, so that search still finds them. If GLiNER cannot load, only the rules remain. CI and the evaluation run without GLiNER, so its quality on this corpus is not measured. **[Gap]**
+- **Q143. What are the limits of the PII detection?** It misses some passwords and user names. An IP address like 5.6.7.8 stays visible if nothing near it says that it is one, because section numbers look the same. Names stay in the text by default, so that search still finds them. If GLiNER cannot load, only the rules remain, and the log says so. CI and the evaluation run without GLiNER. On two samples of the NIST documents, 1 of its 178 reports was real, and the check for values removes the other 177. **[Gap]**
 
 - **Q144. How strong is the prompt-injection defense?** The filter catches a few fixed phrasings, not paraphrased ones, so the real protection is what the code allows. The agent cannot change its roles, needs a person's approval for changes, and closes web search after reading a restricted document. No planted attack worked in the evaluation, but only 8 `dev` questions test it.
 

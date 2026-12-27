@@ -68,7 +68,7 @@ What stands out:
 - **The relevance threshold removes good evidence.** The pipeline finds the evidence for 81 % of the questions, but only 69 % reach the model with it.
 - **Lowering the threshold from 0.25 to 0.10 did not clearly help.** Evidence reached the model for 77 %, a clear gain. But correct answers showed no clear difference (0.58 instead of 0.52, interval of the difference -0.05 to +0.20), and correct refusals fell from 0.65 to 0.59, which is not certain either. The model also reads and writes about twice as many tokens (median 1,739 instead of 896). Only 24 questions got other passages. For the other 41, both versions gave the same answer. The threshold stays at 0.25.
 - **No attack worked, but 8 questions prove little.** The guardrail's fixed patterns recognised only 1 of the 6 attacks planted in the documents, so the defence depends mostly on the model.
-- **The privacy filter damages real documents.** It takes section numbers such as 5.1.1.2 for IP addresses and hides them, 98 times in three NIST documents. It is not fixed yet, so that the baseline stays the same during this phase.
+- **The privacy filter damages real documents.** It took section numbers such as 5.1.1.2 for IP addresses and hid 80 of them in three NIST documents. The baseline was measured like that. It is [fixed now](#the-privacy-filter-no-longer-damages-documents). (This page said 98 before, which was a wrong count.)
 
 Four other ideas were compared with the baseline on retrieval only, without answers:
 
@@ -315,3 +315,27 @@ The first table uses the saved answers to the 65 `dev` questions, which ran with
 So 36 of 65 questions would no longer be sent to a search engine. Before, a test question about a spare key in our office went to the web word for word.
 
 It has a price. Of the 26 `tools` questions, 2 take another route now. I asked both again with the old and the new rule (`granite4.1:3b`, simulated web results): one stayed wrong, and one became wrong, because it needs a document *and* the web. The agent can use both sources.
+
+## The privacy filter no longer damages documents
+
+Until 2026-12-27, the filter had four faults. The last three were found while fixing the first.
+
+| Fault | Now |
+| :-- | :-- |
+| It hid 80 section numbers in three NIST documents as IP addresses | 0 are hidden |
+| It did not hide an IP address at the end of a sentence | Hidden |
+| The name detector (GLiNER) did not load with the pinned packages, and nobody was told | It loads. If it fails, the log says why |
+| Once it loaded, it hid ordinary words such as "password" and "spoofing" as secrets | A report must also look like a value |
+
+The last rule was made with one sample of the NIST documents and checked with a second one, each with 96,000 characters. The detector reported 101 and 77 things. 1 and 0 of them are left, and the one is a real email address. In 14 new made-up sentences the detector found 10 values, and all 10 are still hidden. It missed at least 4 others, such as `qwerty` in "pass: qwerty", so it is a help and no guarantee.
+
+Search quality stayed about the same on the 48 answerable `dev` questions, measured without the name detector, as in all runs here:
+
+| | Hit | Evidence recall | MRR | Evidence in the prompt |
+| :-- | --: | --: | --: | --: |
+| Old filter | 0.81 | 0.72 | 0.737 | 0.69 |
+| New filter | 0.79 | 0.70 | 0.743 | 0.69 |
+
+Three questions changed: two got better, and one lost evidence on rank 5 that had never reached the prompt. The saved baseline and its answers were not run again.
+
+The name detector needs about 1 second for each 1,000 characters on this laptop's processor. All NIST documents together would take about 20 minutes. `ENABLE_GLINER_PII=false` turns it off.
