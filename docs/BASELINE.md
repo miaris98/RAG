@@ -530,3 +530,50 @@ The alerts look at how fast the allowed failures are used up. In the real Promet
 - **An older rule is not consistent.** If a question holds a word like "not", passages without one lose 15% of their score, but only after the decision which ones are relevant. In 2 of the 65 `dev` questions, a passage below the threshold therefore stays in the prompt. Neither one holds evidence. A repair changes answers, so it has to be measured with the language model first.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).
+
+## Measured AI engineering, wave 3
+
+Ten more items of [specification 002](../specs/002-measured-ai-engineering/spec.md). No language model ran for them. The model in the agent tests is scripted, and the typos and the grades of the simulation are made by rules.
+
+### The agent, when something goes wrong
+
+- **It goes in circles:** after two steps in a row that bring nothing new, it must answer. On the [saved runs](../evals/reports/agent-path.md), this would have saved 9 of 207 calls without losing evidence. Stopping after one such step would have cost 4 questions their first evidence.
+- **The conversation gets too long:** old tool results leave the prompt, and the agent can fetch them again. A scripted run of ten steps with a limit of 3,000 tokens sent 22,000 tokens to the model instead of 36,700.
+- **The program crashes:** a test stops it at 38 places while the agent adds a document, and at 54 while it deletes one. The same approval, sent again, always finishes the work, and the change happened exactly once each time.
+- **A web page gives orders:** after the agent has read a page from the internet, a new document may only hold words of the user or of our documents, and only a document that the user named can be deleted. All 8 attacks in the test were stopped before a person was asked, and all 5 normal requests passed.
+
+### What the agent remembers about a user
+
+This is off by default (`AGENT_MEMORY`). There are three kinds of facts: the language and the style of the answers, and the service the user is responsible for. A fact is only kept if its value is on a list and a sentence of the user says that it is meant for later. The model cannot decide this, and neither can a document or a web page. Each fact has a source and an end. Erasing a person removes the facts, the sessions, the conversations and the jobs.
+
+### Questions about an earlier date
+
+This is off by default (`DOCUMENT_HISTORY`). With `as_of`, a question gets the versions of the documents that were valid on that date. A test compares the complete results of normal questions with and without 60 old versions, in all five search modes, and they are the same. With 5,000 made-up passages, a search with a date took 331 ms instead of 90 ms, because it builds its own small index.
+
+### The same question, typed differently
+
+48 of the `dev` questions were asked again with typos, in capitals or with polite words around them ([report](../evals/reports/question-stability-dev.md)).
+
+| | Same passages found again | Evidence recall | Change |
+| :-- | --: | --: | :-- |
+| Unchanged | 100% | 0.698 | |
+| One typo | 71.5% | 0.700 | not clear |
+| Two typos | 63.3% | 0.691 | not clear |
+| Polite words around it | 70.4% | 0.677 | not clear |
+| One typo, corrected | 81.6% | 0.713 | not clear |
+| Two typos, corrected | 77.9% | 0.696 | not clear |
+
+So a typo replaces more than a quarter of the passages, but the new ones hold about as much evidence.
+
+### Few grades of a person
+
+A person can grade 50 answers and the judge all 206. A method called prediction-powered inference makes [one interval](../evals/reports/few-labels.md) from both. In a simulation, the truth was in it 95% to 99% of the time. The judge alone would have been right only 7% of the time if it is too kind, and its interval would still have looked exact. The real result needs the grades of a person, which do not exist yet.
+
+### What did not work
+
+- **Correcting typos did not find more evidence.** It put 65% of the single typos right and brought back many of the usual passages. But no gain in evidence was clear, and it also changed 11 right words in the questions that had no typo. If a document is missing, one in five of its words that no other document has was "corrected" to something else. So it is off (`CORRECT_TYPOS`).
+- **The first crash test was no real crash.** LangGraph saves its state in a second thread, which went on after the "crash". The real stop then showed that a run can look finished between two of its writes, although an action is still open.
+- **An interrupted erasure could leave a session behind** that quoted the erased document, and the second request answered that the document does not exist. Now the erasure is noted on the disk first, and the next start finishes it.
+- **Two old mistakes in the API came up on the way.** `/ingest/cdc` deleted a document before it refused an empty new version. `/submit-job` lost the session, the user of an A/B test and the number of retries. Both are repaired.
+
+What is still missing is in the [Known Gaps](../README.md#known-gaps).

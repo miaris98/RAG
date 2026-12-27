@@ -38,8 +38,11 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **Cyclic LangGraph `StateGraph`:** Gives bounded, instrumented execution (`Router -> Retrieve -> CRAG Gate -> [Web Search] -> Synthesize -> Self-RAG Faithfulness Check`), looping back only when faithfulness is low and retries remain. The faithfulness check is a word-overlap score, not a model.
   - **Tool-Calling Agent (`POST /agent/query`):** Here the model chooses between document search, read-only SQL, classification and web search. The code keeps control of everything that must not go wrong:
     - Tenant and roles travel next to the graph as LangGraph run-time context. They are in no prompt, tool argument or checkpoint, and a continued session checks them again.
-    - Each run has a limit on steps, time and tokens. The last step gets no tools, so the model must answer.
-    - Before a document is added or deleted, `interrupt()` pauses the graph, and a SQLite checkpointer saves it. A person approves exactly the action that was shown, even after a restart.
+    - Each run has a limit on steps, time and tokens. The last step gets no tools, so the model must answer. It must also answer after two steps in a row that brought nothing new.
+    - Old tool results leave a long prompt, and the model can fetch them again.
+    - Before a document is added or deleted, `interrupt()` pauses the graph, and a SQLite checkpointer saves it. A person approves exactly the action that was shown, even after a restart. If the program crashes during the change, the same approval finishes it, and it never happens twice.
+    - After the agent has read a web page, only words of the user or of our documents can choose what it adds or deletes.
+    - It can remember three kinds of facts about a user (`AGENT_MEMORY`, off by default), and only if the user asks for it.
     - Once the agent has read a restricted document, web search is closed for the session. A planted instruction could otherwise send the text away as a search query.
     - An answer without a single successful tool call is replaced, because it can only come from the model's memory.
   - **CRAG Grade as Router:** The gate labels retrieval as `sufficient`, `ambiguous_web_augmented` or `insufficient_web_fallback`. A `sufficient` result skips the web search, so a question that the documents answer does not leave the computer. On the dev questions, 30 of 36 `sufficient` results held all the evidence, and no `insufficient` one did ([measurement](BASELINE.md#the-grade-decides-about-the-web-search)).

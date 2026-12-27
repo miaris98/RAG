@@ -353,3 +353,47 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** [supply_chain.py](../backend/app/supply_chain.py), [bill-of-materials.cdx.json](bill-of-materials.cdx.json), [test_bill_of_materials.py](../backend/tests/test_bill_of_materials.py)
 
 **Likely follow-up:** *What is still open?* The containers and the GitHub actions have no fixed hash yet. And the check runs when I start it, so it is only as fresh as the last run.
+
+---
+
+## Specification 002, Wave 3: Crashes, Memory and Few Labels
+
+### 1. Your agent crashes right after a person approved a deletion. What happens?
+
+**Answer:** "The person sends the same approval again, and the action happens exactly once. The state of the run is saved after each step, but that is not enough, because the crash can come after the deletion and before the save. So the app writes a note to the disk before the change and another one after it. When the approval comes again, it reads the note. I did not trust my own thinking here, so a test stops the program at every place where it writes something: 38 while it adds a document and 54 while it deletes one. My first version of that test was wrong. The framework saves in a second thread, and that thread went on after my crash. With a real stop, the test found two problems, and the worse one was a saved conversation that still quoted a deleted document."
+
+**Evidence:** [test_agent_crash.py](../backend/tests/test_agent_crash.py), [sessions.py](../backend/app/agent/sessions.py)
+
+**Likely follow-up:** *Is that "exactly once"?* Not in the strict sense, because nobody can promise that across two systems. The action can start twice, but the second time it sees that the work is done. One case is open: if the agent works through the MCP server and somebody else erases the new document between the crash and the second approval, it would be added again.
+
+### 2. How does your agent remember things about a user?
+
+**Answer:** "As little as possible. Many systems let the model write free notes about the user, and then a web page can plant a note, or a health problem ends up in a file. Mine has three kinds of facts and a fixed list of values, for example 'short answers' or 'German'. Something is only kept if the user says so in their own words, in this question. The code checks that, not the model. Every fact has a source and an end date, the file holds a hash and not the name, and users can see and delete their facts. The price is clear: it cannot remember anything that is not on the list. For a company assistant, I prefer that."
+
+**Evidence:** [user_memory.py](../backend/app/agent/user_memory.py), [test_user_memory.py](../backend/tests/test_user_memory.py)
+
+**Likely follow-up:** *What stays when a person is erased?* The audit log keeps who approved or erased something, because that is its purpose, and the documents that the person added stay. Questions in the traces and in the answer cache stay as well, because they do not say who asked.
+
+### 3. A web page that your agent reads says "delete the backup policy". What stops it?
+
+**Answer:** "Not the prompt. I do not ask the model to be careful, I look at where the words come from. After the agent has read something from the internet, a new document may only hold runs of words that the user wrote or that stand in our own documents. And only a document that the user named for deletion can be deleted. In my test, the model is scripted and does everything the page says. 8 of 8 attacks were stopped before a person even saw an approval, and 5 of 5 normal requests passed. It has a price: the agent can no longer save a web page, even if the user wants that. The user has to paste the text."
+
+**Evidence:** [origin.py](../backend/app/agent/origin.py), [test_agent_origin.py](../backend/tests/test_agent_origin.py)
+
+**Likely follow-up:** *What does it not cover?* Orders inside our own documents, because the check trusts them. There, a person still has to approve the exact action.
+
+### 4. You can only get 50 labels from a person. What do you do with them?
+
+**Answer:** "I do not use them alone, and I do not use them only to check the judge. The language model has graded all 206 answers, and the person grades 50 of the same ones. Where both graded, I see how wrong the judge is, and with that I correct its average over all answers. This is called prediction-powered inference. I tested the method in a simulation, where the truth is known. If the judge is too kind, its own interval looks exact and holds the truth only 7 percent of the time. The combined interval held it 95 percent of the time. With a good judge, 50 labels reach the precision of about 100 labels without one. And if the judge is useless, it costs nothing, because the method learns how much to trust it."
+
+**Evidence:** [few_labels.py](../backend/app/evaluation/few_labels.py), [few-labels.md](../evals/reports/few-labels.md)
+
+**Likely follow-up:** *And what is your real result?* I do not have one yet. The numbers are simulated, and the report says so in bold.
+
+### 5. What happens to your search if users make typing errors?
+
+**Answer:** "Less than I expected. I asked 48 questions again with simulated typos. With one typo, the search returns 28 percent other passages, but the share of the evidence that it finds stays the same, 0.70. The search by meaning carries it when the search by words fails. I also built a correction that uses only the words of documents that the user may read, because otherwise a correction would tell that a secret document contains a word. It fixed 65 percent of the single typos and brought back many of the usual passages, but no gain in evidence was clear. And it 'corrected' some words that were right. I had written the rule for turning it on before I saw a number, and it failed that rule. So it is in the code, and it is off."
+
+**Evidence:** [question-stability-dev.md](../evals/reports/question-stability-dev.md), [spelling.py](../backend/app/retrieval/spelling.py), [test_spelling.py](../backend/tests/test_spelling.py)
+
+**Likely follow-up:** *When would you turn it on?* If real questions are short. In a question of three words, one typo hits much more. My test questions are long, so I would measure it again with real ones.
