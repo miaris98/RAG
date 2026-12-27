@@ -186,6 +186,9 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=admin
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      # Without your own address, alerts only show in Grafana and Prometheus. Grafana does not start with an empty one.
+      - ALERT_CHANNEL=${ALERT_CHANNEL:-webhook}
+      - ALERT_URL=${ALERT_URL:-http://localhost:9/alert-url-is-not-set}
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro

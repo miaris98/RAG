@@ -26,6 +26,7 @@ WINDOW = 200  # with 50 questions, 4 of 10 checks would raise a false alarm
 GROUPS = 5
 ALARM = 0.25  # the same limit as in observability/alerts.yml
 SIGNALS = ("query_embedding", "retrieval_score")
+REFUSED = "refused"  # 1 for an answer that says that the documents do not hold the answer
 # The judge would not see the results of these tools, and would call right answers unsupported.
 HIDDEN_FROM_THE_JUDGE = {"sql_live_inventory_tool", "query_inventory", "classify_text", "web_search"}
 
@@ -72,9 +73,9 @@ class QualityMonitor:
         self._loaded = False
         self._first_vectors: List[List[float]] = []
         self._centre: Optional[List[float]] = None
-        self._reference: Dict[str, List[float]] = {signal: [] for signal in SIGNALS}
-        self._current: Dict[str, Deque[float]] = {signal: deque(maxlen=WINDOW) for signal in SIGNALS}
-        self._refused: Deque[bool] = deque(maxlen=WINDOW)
+        self._reference: Dict[str, List[float]] = {signal: [] for signal in (*SIGNALS, REFUSED)}
+        self._current: Dict[str, Deque[float]] = {signal: deque(maxlen=WINDOW) for signal in (*SIGNALS, REFUSED)}
+        self._refused: Deque[bool] = deque(maxlen=WINDOW)  # the last answers, also while the reference is being built
         self._tokens: Counter = Counter()
         self._judged: Counter = Counter()
 
@@ -92,7 +93,7 @@ class QualityMonitor:
             self._refused.append(refused)
             self._tokens.update(input=trace["tokens_in"], output=trace["tokens_out"])
         scores = [chunk["calibrated_prob"] for chunk in trace["retrieved_chunks"]]
-        self._work.submit(self._watch, question, max(scores, default=None))
+        self._work.submit(self._watch, question, max(scores, default=None), refused)
         if not refused and not trace["cache_hit"] and random.random() < settings.judge_sample_rate:
             self._sample(output)
 
@@ -101,12 +102,14 @@ class QualityMonitor:
         for pool in (self._work, self._judge):
             pool.submit(lambda: None).result()
 
-    def _watch(self, question: str, score: Optional[float]) -> None:
+    def _watch(self, question: str, score: Optional[float], refused: bool) -> None:
         try:
-            vector = _unit(ModelRegistry.get_embeddings().embed_query(question))
             with self._lock:
                 if not self._loaded:
                     self._load()
+                self._add(REFUSED, float(refused))
+            vector = _unit(ModelRegistry.get_embeddings().embed_query(question))
+            with self._lock:
                 self._add_embedding(vector)
                 if score is not None:  # the agent can answer without a document search
                     self._add("retrieval_score", score)
@@ -199,6 +202,7 @@ class QualityMonitor:
         drift = self.drift()
         with self._lock:
             refusals = sum(self._refused) / len(self._refused) if self._refused else None
+            answers, first = len(self._refused), self._reference[REFUSED]
             tokens, judged = Counter(self._tokens), Counter(self._judged)
             waiting = {signal: len(self._reference[signal]) + len(self._current[signal]) for signal in SIGNALS}
         return [
@@ -211,6 +215,12 @@ class QualityMonitor:
             "# HELP rag_refusal_rate Share of the last 200 answers that say that the documents do not hold the answer.",
             "# TYPE rag_refusal_rate gauge",
             *([] if refusals is None else [f"rag_refusal_rate {refusals:.4f}"]),
+            "# HELP rag_refusal_answers Answers behind rag_refusal_rate, 200 at most.",
+            "# TYPE rag_refusal_answers gauge",
+            f"rag_refusal_answers {answers}",
+            "# HELP rag_refusal_reference The same share in the first 200 answers. Missing until there are enough.",
+            "# TYPE rag_refusal_reference gauge",
+            *([f"rag_refusal_reference {sum(first) / WINDOW:.4f}"] if len(first) == WINDOW else []),
             "# HELP rag_llm_tokens_total Tokens of the language model. With a hosted model they are the cost.",
             "# TYPE rag_llm_tokens_total counter",
             *(f'rag_llm_tokens_total{{kind="{kind}"}} {tokens[kind]}' for kind in ("input", "output")),

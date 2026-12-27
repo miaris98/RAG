@@ -132,6 +132,7 @@
       "type": "timeseries",
       "targets": [
         { "expr": "rag_refusal_rate", "legendFormat": "refused (last 200)", "refId": "A" },
+        { "expr": "rag_refusal_reference", "legendFormat": "refused (first 200)", "refId": "C" },
         { "expr": "rag_judge_answers_total{label=\"supported\"} / ignoring(label) sum without(label) (rag_judge_answers_total)", "legendFormat": "supported (judged sample)", "refId": "B" }
       ]
     },

@@ -176,9 +176,9 @@ def test_the_api_turns_the_monitor_on(monitor, monkeypatch):
 # --- the alert ---
 
 
-def alert_rule():
+def alert_rule(name="RagInputDrift"):
     [group] = yaml.safe_load((OBSERVABILITY / "alerts.yml").read_text(encoding="utf-8"))["groups"]
-    [rule] = group["rules"]
+    [rule] = [rule for rule in group["rules"] if rule["alert"] == name]
     return rule
 
 
@@ -204,12 +204,90 @@ def test_injected_drift_triggers_the_alert(monitor):
     assert condition_is_true(rule, client.get("/metrics/prometheus").text)
 
 
+def answers(monitor, count, refused, seed=1):
+    """`refused` of 10 answers say that the documents do not hold the answer."""
+    rng = random.Random(seed)
+    for i in range(count):
+        text = "The documents do not contain this information." if i % 10 < refused else "It runs at night [Doc 1]."
+        monitor.observe(asked(USUAL, rng), output(answer=text))
+    monitor.wait()
+    return "\n".join(monitor.prometheus_lines())
+
+
+def test_a_copied_marker_counts_as_a_refusal():
+    """Without a passage, the model often copies the marker from its prompt. The counter saw 6 of 25 such answers."""
+    from app.evaluation.scoring import is_refusal
+
+    assert is_refusal("### According to internal documents: NO_RELEVANT_INTERNAL_DOCUMENTS_FOUND")
+    assert is_refusal("### According to the internet: 90 days.\n### Comparison: NO_RELEVANT_INTERNAL_DOCUMENT_CHUNKS")
+    assert not is_refusal("The backup runs at night [Doc 1].")
+
+
+def test_refusals_are_compared_with_the_first_answers(monitor):
+    text = answers(monitor, 199, refused=1)
+    assert value_of(text, "rag_refusal_reference") is None, "a value from too few answers would be noise"
+    text = answers(monitor, 201, refused=1)
+    assert value_of(text, "rag_refusal_reference") == pytest.approx(0.1, abs=0.01)
+    assert value_of(text, "rag_refusal_answers") == 200
+
+    restarted = QualityMonitor(reference_file=monitor.reference_file)
+    restarted.enabled = True
+    text = answers(restarted, 200, refused=4)
+    assert value_of(text, "rag_refusal_rate") == 0.4
+    assert value_of(text, "rag_refusal_reference") == pytest.approx(0.1, abs=0.01), "a restart must not hide the rise"
+
+
+def test_an_old_reference_file_without_refusals_still_works(monitor):
+    answers(monitor, 200, refused=1)
+    saved = json.loads(Path(monitor.reference_file).read_text(encoding="utf-8"))
+    del saved["reference"]["refused"]
+    Path(monitor.reference_file).write_text(json.dumps(saved), encoding="utf-8")
+    restarted = QualityMonitor(reference_file=monitor.reference_file)
+    restarted.enabled = True
+    text = answers(restarted, 200, refused=3)
+    assert value_of(text, "rag_refusal_reference") == pytest.approx(0.3, abs=0.01)
+    assert restarted.drift(), "the rest of the file is still used"
+
+
+def test_a_failing_embedding_model_does_not_hide_refusals(monitor, monkeypatch):
+    monkeypatch.setattr(monitor, "_add_embedding", lambda vector: 1 / 0)
+    assert value_of(answers(monitor, 200, refused=2), "rag_refusal_reference") == pytest.approx(0.2, abs=0.01)
+
+
+def test_the_refusal_alerts_use_metrics_that_exist(monitor):
+    text = answers(monitor, 400, refused=1)
+    for name in ("RagRefusalsRise", "RagRefusalsHigh"):
+        for metric in set(re.findall(r"rag_\w+", alert_rule(name)["expr"])):
+            assert value_of(text, metric) is not None, metric
+
+
+def test_an_alert_becomes_a_message():
+    """Prometheus only shows an alert. Grafana forwards every alert that fires, to an address from the environment."""
+    folder = OBSERVABILITY / "grafana/provisioning/alerting"
+    [group] = yaml.safe_load((folder / "forward.yml").read_text(encoding="utf-8"))["groups"]
+    [rule] = group["rules"]
+    assert 'ALERTS{alertstate="firing"}' in rule["data"][0]["model"]["expr"], "no copy of single rules here"
+    [source] = yaml.safe_load((folder.parent / "datasources/datasource.yml").read_text(encoding="utf-8"))["datasources"]
+    assert rule["data"][0]["datasourceUid"] == source["uid"], "Grafana cannot run the rule without it"
+    assert "$$" not in (folder / "forward.yml").read_text(encoding="utf-8"), "Grafana 10 would keep both signs"
+    assert rule["noDataState"] == "OK", "no alert is no message"
+    assert rule["execErrState"] == "Error", "if Prometheus is gone, somebody must know"
+    messages = yaml.safe_load((folder / "messages.yml").read_text(encoding="utf-8"))
+    [receiver] = messages["contactPoints"][0]["receivers"]
+    assert (receiver["type"], receiver["settings"]["url"]) == ("$ALERT_CHANNEL", "$ALERT_URL"), "the address is a secret"
+    assert messages["policies"][0]["receiver"] == messages["contactPoints"][0]["name"]
+    compose = yaml.safe_load((OBSERVABILITY.parent / "docker-compose.yml").read_text(encoding="utf-8"))
+    environment = dict(line.split("=", 1) for line in compose["services"]["grafana"]["environment"])
+    assert environment["ALERT_CHANNEL"] == "${ALERT_CHANNEL:-webhook}"
+    assert environment["ALERT_URL"].startswith("${ALERT_URL:-http://"), "without an address, Grafana must still start"
+
+
 def test_the_rule_the_code_and_the_dashboard_use_the_same_limit():
     assert float(alert_rule()["expr"].split(">")[1]) == quality.ALARM
     assert "/etc/prometheus/alerts.yml" in (OBSERVABILITY / "prometheus.yml").read_text(encoding="utf-8")
     dashboard = json.loads((OBSERVABILITY / "grafana/dashboards/rag_observability.json").read_text(encoding="utf-8"))
     panels = json.dumps(dashboard["panels"])
-    for metric in ("rag_drift_psi", "rag_refusal_rate", "rag_judge_answers_total", "rag_llm_tokens_total"):
+    for metric in ("rag_drift_psi", "rag_refusal_rate", "rag_refusal_reference", "rag_judge_answers_total", "rag_llm_tokens_total"):
         assert metric in panels, f"no panel shows {metric}"
     [drift] = [panel for panel in dashboard["panels"] if "rag_drift_psi" in json.dumps(panel)]
     assert quality.ALARM in [step["value"] for step in drift["fieldConfig"]["defaults"]["thresholds"]["steps"]]

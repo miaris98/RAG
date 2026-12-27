@@ -48,7 +48,8 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
 - **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. The web UI does not send a user key, so only callers of the API can take part. One test can run at a time.
-- **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions. The alert shows in Prometheus, but nobody gets a message.
+- **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions.
+- **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself is down, no message comes.
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
 - **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
 
@@ -329,7 +330,11 @@ The API measures these while it runs. Prometheus and Grafana show them:
 | Tokens, which stand for the cost of a local model | `rag_llm_tokens_total` |
 | Answers that an LLM judge calls supported, from a random sample | `rag_judge_answers_total` |
 
-- **Alert:** `RagInputDrift` fires if the drift stays above 0.25 for 5 minutes. See [http://localhost:9091/alerts](http://localhost:9091/alerts).
+- **Alerts:** Each one fires after 5 minutes. See [http://localhost:9091/alerts](http://localhost:9091/alerts).
+  - `RagInputDrift`: the drift is above 0.25.
+  - `RagRefusalsRise`: the share of refusals is more than 15 points above that of the first 200 answers.
+  - `RagRefusalsHigh`: more than 60 % of the last answers are refusals.
+- **Messages:** Set `ALERT_URL` in `.env` to a webhook address of Slack, Discord or Teams, and `ALERT_CHANNEL` to `slack`, `discord` or `teams`. Then run `docker compose up -d grafana`. Grafana sends each alert there.
 - **The judge is off by default,** because it needs a second model. Set `JUDGE_SAMPLE_RATE=0.05` for 5 % of the answers, and run `ollama pull qwen3:4b` on your Ollama server. On a small GPU, the two models take turns in memory, so users can wait longer. No person has checked this judge yet.
 - **After a change on purpose,** such as new documents, delete `backend/monitor_reference.json` and restart the API. The next 200 questions become the new normal.
 

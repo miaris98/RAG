@@ -235,7 +235,7 @@ Measured on 2026-12-24. **The traffic in this section is simulated,** except in 
 | Canary buckets | Calculated, but no code used them | Choose the variant of an A/B test |
 | Assignments and outcomes | Not stored | SQLite, with the user only as a hash |
 | Semantic cache during a test | Would mix the variants | One set of answers for each variant |
-| Drift | Not measured | Two signals, one alert |
+| Drift | Not measured | Two signals, one alert (two more for refusals since 2026-12-27) |
 
 ### Can the A/B tests be trusted?
 
@@ -284,7 +284,7 @@ I also ran the whole chain once: the real API with the NIST documents and the re
 - **Small windows.** With 50 questions, 44 % of the checks were false alarms. The window is now 200, so small changes are missed.
 - **Weighting is no safety net.** If the log misses a reason, the weighted estimate is wrong, and its interval looks as good as before.
 - **The report was too sure with few users.** After 2 users in each variant without a refusal, it called that guardrail ok, because equal values give an interval of width 0. Only a run with the real API showed it. A guardrail now needs 30 users in each variant.
-- **My first run of the whole chain was wrong.** The simulated users had a role that cannot read any document, so every answer was a refusal. The new refusal rate showed 100 %, but no alert watches it. That would be the next alert to add.
+- **My first run of the whole chain was wrong.** The simulated users had a role that cannot read any document, so every answer was a refusal. The new refusal rate showed 100 %, but no alert watched it. [Now one does](#alerts-reach-a-person).
 - **A cached answer ignores `top_k`.** I found this while adding the variant to the cache key: after a question with `top_k=1`, the same question with `top_k=5` gets the first answer. It is an old bug and is not fixed yet.
 
 ## Erasing a document from Milvus
@@ -339,3 +339,23 @@ Search quality stayed about the same on the 48 answerable `dev` questions, measu
 Three questions changed: two got better, and one lost evidence on rank 5 that had never reached the prompt. The saved baseline and its answers were not run again.
 
 The name detector needs about 1 second for each 1,000 characters on this laptop's processor. All NIST documents together would take about 20 minutes. `ENABLE_GLINER_PII=false` turns it off.
+
+## Alerts reach a person
+
+Until 2026-12-27, an alert only showed on a page of Prometheus. Now Grafana, which was already there, sends it to an address of your choice.
+
+I ran the real Prometheus and Grafana with the files of this repository. A small program played the API: drift of 0.80, and only refusals. Another one played the person who gets the messages.
+
+| Time | What happened |
+| :-- | :-- |
+| 0 s | Prometheus sees both problems |
+| about 5 min | Both alerts fire |
+| 363 s | Both messages arrive: `RagInputDrift` and `RagRefusalsHigh` |
+
+Grafana also started with the types `slack`, `discord` and `teams`, and without any address. No message went to a real service of that kind.
+
+**The refusal counter was nearly blind.** If no passage is found, the model often copies the marker `NO_RELEVANT_INTERNAL_DOCUMENTS_FOUND` from its prompt. In the saved answers to the 65 `dev` questions, the counter saw 6 refusals. It now sees 25.
+
+**The limits come from a simulation.** With 200 answers and no real change, a limit of 15 points raises a false alarm in 0 to 5 % of the runs with 2,000 answers. A rise of 20 points is noticed after about 150 answers, and a rise of 10 points in 70 to 77 % of the runs.
+
+**What did not work:** My tests passed, but the real Grafana refused the first version. It looked for the data source under an id that was not set, and it kept a `$$` that the tests took as correct.

@@ -99,7 +99,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **There is no login for people.** The API trusts only signed tokens, but whoever holds the signing key can sign any role. The web UI does that for its user, so it is open to the local computer only.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
 - **No real user has taken part in an A/B test.** The method is checked with simulated traffic. The caller chooses the user key, so a dishonest caller could join twice.
-- **The monitor misses small changes** and needs 400 questions first. Nobody gets a message when the alert fires, and a sudden rise in refusals has no alert of its own.
+- **The monitor misses small changes** and needs 400 questions first. Alerts reach a person only if an address is set, and latency has no alert.
 - **The pipeline misses questions that need the documents and the web.** If the documents look good enough, `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py) skips the web.
 - **The CI workflow has not run on GitHub yet.** Its steps were only run locally.
 - **CI does not test the real models.** It uses substitutes for embeddings and reranking and no language model, so it can miss a drop in answer quality ([edd.yml](../.github/workflows/edd.yml)).
@@ -116,8 +116,8 @@ If asked *"What would you change before deploying this to multi-region productio
    - Upgrade HS256 shared-secret JWTs to **RS256/EdDSA** with JWKS rotation and wire `SecretsProvider` directly to **HashiCorp Vault** or cloud KMS.
 4. **Live Multi-Container Integration in CI:**
    - `scripts/docker_stack_smoke_test.py` checks a running Docker Compose stack, but CI only checks that script's syntax. CI tests run in-process without live Milvus, RabbitMQ or Ollama, and without the real embedding and reranking models.
-5. **Alerts That Reach a Person:**
-   - Prometheus shows the drift alert, but no Alertmanager sends it. Add one, and add alerts for refusals, latency and the judged sample. Several replicas also need one shared drift window instead of one for each process.
+5. **More Alerts, and Shared Windows:**
+   - Grafana sends the alerts for drift and refusals. Add alerts for latency and the judged sample, and somebody who is on call. Several replicas also need one shared drift window instead of one for each process.
 
 ---
 

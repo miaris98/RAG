@@ -304,7 +304,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q137. What does service discovery do?** `ServiceRegistry` stores instances with TTL heartbeats, prunes expired ones, and resolves a service name to an instance. It is seeded with local defaults and held in memory.
 
-- **Q138. What does observability cover?** Prometheus metrics at `/metrics/prometheus` (latency percentiles, cache, guardrails, GDPR, breakers, tokens, refusals, and drift), one alert for drift, Langfuse-compatible traces at `/traces`, the audit ledger, and user feedback counters. No receiver is configured, so nobody gets a message when the alert fires. **[Gap]**
+- **Q138. What does observability cover?** Prometheus metrics at `/metrics/prometheus` (latency percentiles, cache, guardrails, GDPR, breakers, tokens, refusals, and drift), three alerts (drift, a rise in refusals, too many refusals), Langfuse-compatible traces at `/traces`, the audit ledger, and user feedback counters. Grafana sends the alerts to Slack, Discord, Teams or another webhook, if an address is set. There is no alert for latency yet. **[Gap]**
 
 - **Q139. How are waterfalls produced?** `TraceCollector` records a span for each stage and sub-stage with start and duration, and `_render_waterfall_markdown` draws them as a text timeline for the UI.
 

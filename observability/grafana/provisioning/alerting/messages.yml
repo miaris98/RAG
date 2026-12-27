@@ -1,0 +1,19 @@
+# Where the messages go. The address comes from the environment, because whoever knows it can post there.
+# ALERT_CHANNEL is a Grafana type that takes an address, such as slack, discord, teams or webhook.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: person
+    receivers:
+      - uid: person
+        type: $ALERT_CHANNEL
+        settings:
+          url: $ALERT_URL
+
+policies:
+  - orgId: 1
+    receiver: person
+    group_by: [alert]
+    group_wait: 30s
+    repeat_interval: 4h

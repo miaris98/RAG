@@ -1,0 +1,29 @@
+# Prometheus decides what is an alert (alerts.yml, finetuning_alerts.yml), but it cannot send messages by itself.
+# This one rule passes on every alert that fires there, so a new Prometheus rule needs no change here.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: forward-prometheus-alerts
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: forward-prometheus-alerts
+        title: Prometheus alert
+        condition: A
+        for: 0s
+        noDataState: OK # nothing fires
+        execErrState: Error # Prometheus cannot be asked, and that is a message too
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: Prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              # Grafana keeps the label "alertname" for its own rule, so the name moves to "alert".
+              expr: label_replace(ALERTS{alertstate="firing"}, "alert", "$1", "alertname", "(.+)")
+        annotations:
+          summary: "{{ $labels.alert }}"
+          description: "What it means and what to do: http://localhost:9091/alerts"

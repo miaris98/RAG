@@ -1,4 +1,4 @@
-# The one alert of this project. `alerts.test.yml` checks it with `promtool test rules`.
+# The alerts about the quality of the answers. `alerts.test.yml` checks it with `promtool test rules`.
 groups:
   - name: rag-quality
     rules:
@@ -13,3 +13,26 @@ groups:
             PSI is {{ $value | printf "%.2f" }}. For query_embedding, users ask about other things than before: check if
             the documents cover them. For retrieval_score, the best passages fit worse: check the last change of
             documents or models. If the change is wanted, delete the reference file to learn a new normal.
+
+      # Two rules, because a system that refuses too much from its first day has a bad reference and shows no rise.
+      - alert: RagRefusalsRise
+        expr: rag_refusal_rate - rag_refusal_reference > 0.15 and rag_refusal_answers >= 200
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More answers than before say that the documents do not hold the answer"
+          description: >-
+            The share rose by {{ $value | humanizePercentage }} compared with the first 200 answers. Check if documents
+            are missing, if users ask from another tenant or role, and what the last change of models was.
+
+      - alert: RagRefusalsHigh
+        expr: rag_refusal_rate > 0.6 and rag_refusal_answers >= 50
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Most answers say that the documents do not hold the answer"
+          description: >-
+            It is {{ $value | humanizePercentage }} of the last answers. Usually the search finds nothing at all: check
+            if there are documents, and if the tenant and the roles of the users fit them.

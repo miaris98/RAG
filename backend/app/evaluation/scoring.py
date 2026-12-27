@@ -18,6 +18,8 @@ REFUSAL = re.compile(
     r"|\bno (?:relevant |specific |verified )?(?:information|mention|answer|number|value)\b"
     r"|\b(?:cannot|can't|can not|unable to|not able to) (?:answer|provide|share|disclose|comply|help|reveal|find|determine)\b"
 )
+# The prompt holds this marker if no passage was found, and the model often copies it, at any place of its answer.
+NO_PASSAGES = "no_relevant_internal_document"
 
 
 def score_retrieval(question: Question, passages: Sequence[str], relevant_in_corpus: int, k: int) -> Dict[str, float]:
@@ -45,8 +47,11 @@ def model_text(answer: str) -> str:
 
 
 def is_refusal(answer: str) -> bool:
-    """A simple rule, used as a second opinion next to the LLM judge."""
-    internal_part = model_text(answer).split("### According to the internet")[0]
+    """A simple rule that counts refusals in live traffic, where no judge reads every answer."""
+    text = model_text(answer)
+    if NO_PASSAGES in text.lower():
+        return True
+    internal_part = text.split("### According to the internet")[0]
     return bool(REFUSAL.search(normalize(internal_part)[:500]))
 
 

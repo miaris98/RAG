@@ -33,10 +33,68 @@ tests:
                 the documents cover them. For retrieval_score, the best passages fit worse: check the last change of
                 documents or models. If the change is wanted, delete the reference file to learn a new normal.
 
+  - name: refusals rise from 10 to 30 percent
+    interval: 1m
+    input_series:
+      - series: rag_refusal_reference
+        values: "0.1x30"
+      - series: rag_refusal_rate
+        values: "0.12x10 0.3x20"
+      - series: rag_refusal_answers
+        values: "200x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagRefusalsRise
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: RagRefusalsRise
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "More answers than before say that the documents do not hold the answer"
+              description: >-
+                The share rose by 20% compared with the first 200 answers. Check if documents
+                are missing, if users ask from another tenant or role, and what the last change of models was.
+      - eval_time: 17m
+        alertname: RagRefusalsHigh
+        exp_alerts: []
+
+  - name: everything is refused from the first question on
+    interval: 1m
+    input_series:
+      - series: rag_refusal_rate
+        values: "1x40"
+      - series: rag_refusal_answers
+        values: "10+5x40"
+    alert_rule_test:
+      - eval_time: 7m # 45 answers are too few
+        alertname: RagRefusalsHigh
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: RagRefusalsRise
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: RagRefusalsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Most answers say that the documents do not hold the answer"
+              description: >-
+                It is 100% of the last answers. Usually the search finds nothing at all: check
+                if there are documents, and if the tenant and the roles of the users fit them.
+
   - name: no data is no alarm
     interval: 1m
     input_series: []
     alert_rule_test:
+      - eval_time: 30m
+        alertname: RagRefusalsHigh
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: RagRefusalsRise
+        exp_alerts: []
       - eval_time: 30m
         alertname: RagInputDrift
         exp_alerts: []
