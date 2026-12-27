@@ -171,7 +171,7 @@ class QueryInput(BaseModel):
     )
     enable_web_search: bool = Field(
         default=True,
-        description="Allow external DuckDuckGo search for comparison or CRAG fallback.",
+        description="Allow a DuckDuckGo search if the documents do not hold enough evidence.",
     )
     enable_self_rag: bool = Field(
         default=True,

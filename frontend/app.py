@@ -1023,7 +1023,7 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
                         label="Caller RBAC Roles (Pre-Filtered)",
                     )
                     enable_expansion_chk = gr.Checkbox(value=True, label="Adaptive Query Router (Lexical / HyDE / Multi-Hop)")
-                    enable_web_chk = gr.Checkbox(value=True, label="External Web Search (DuckDuckGo)")
+                    enable_web_chk = gr.Checkbox(value=True, label="Ask the web if the documents are not enough (DuckDuckGo)")
                     enable_self_rag_chk = gr.Checkbox(value=True, label="Self-RAG Faithfulness Grader")
                     enable_cache_chk = gr.Checkbox(value=True, label="Role-Scoped Semantic Query Cache")
                     enable_guardrails_chk = gr.Checkbox(value=True, label="PII & Injection Guardrails")

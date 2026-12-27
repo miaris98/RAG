@@ -192,7 +192,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q85. How does the CRAG grader label results?** A top relevant chunk at or above 0.40 means `sufficient`; below 0.40 means `ambiguous_web_augmented`; no relevant chunks means `insufficient_web_fallback`.
 
-- **Q86. Does the CRAG gate actually skip web search when web is enabled?** No. `route_after_crag` sends every query to `external_web_search` when `enable_web_search` is true, so a `sufficient` label never skips it. The gate currently only annotates the trace. **[Gap]**
+- **Q86. Does the CRAG gate actually skip web search when web is enabled?** Yes, since December 2026. A `sufficient` grade goes straight to the answer. Before, every query went to the web when that was allowed, so internal questions left the company for nothing. The price: a question that needs the documents and the web loses the web half. In my 26 tool questions, that happened once.
 
 - **Q87. What happens when web search is disabled?** `external_web_search` records "External web search disabled by request configuration" and synthesis runs on internal evidence only. The CRAG decision is still recorded in the trace.
 
@@ -408,7 +408,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q183. What is wrong with the GDPR claim as written?** It was wrong: Milvus kept the vectors, and a restart brought the document back. A test with a real Milvus also showed that my first fix did not work there, because Milvus 2.3 deletes only by primary key, which my stand-in had not checked. The lesson is to test an erasure against the real store, after a real restart.
 
-- **Q184. Does the CRAG gate work as documented?** No. The docs say it gates the web fallback, but with web search enabled every query goes to the web. The gate needs to change before the claim can stand. **[Gap]**
+- **Q184. Does the CRAG gate work as documented?** It does now. The docs said that it gates the web fallback, but the code sent every query to the web. I first checked on saved runs that the grade is good enough to decide this: 30 of 36 `sufficient` results held all the evidence, and no `insufficient` one did.
 
 - **Q185. What is wrong with the semantic cache key?** The scope covers tenant, roles, retrieval mode, the web flag, and the variant of an A/B test, but not `top_k`, self-RAG, guardrails, or the fusion weights. A cached answer can be served for a request with different settings. **[Gap]**
 

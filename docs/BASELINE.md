@@ -204,7 +204,7 @@ All graders got the same 65 `dev` questions with the same five passages: 30 suff
 - **Larger models did better without any training.** The lead of `qwen3:4b` over the tuned model is not certain (+0.10, -0.02 to +0.25), but nothing speaks for the tuned one. In these evaluations, `granite4.1:3b` also writes the answers, so as a grader it would need no second model in memory. The app's default for answers is `llama3.1`.
 - **`partial` stays hard for everybody.** The best grader finds only 2 of 9.
 
-**Decision: the current rule stays.** `qwen3:4b` is the only grader that is clearly better than the rule, but it is the best of six prompted variants, so luck may play a part. The grade also has no effect while web search is on, because the route is then always the same. The held-out test questions were not used.
+**Decision: the current rule stays.** `qwen3:4b` is the only grader that is clearly better than the rule, but it is the best of six prompted variants, so luck may play a part. At that time, the grade also had no effect while web search was on. That changed [afterwards](#the-grade-decides-about-the-web-search), so a better grader would now help more. The held-out test questions were not used.
 
 ### The reranker
 
@@ -299,3 +299,19 @@ Checked on 2026-12-27 with a real Milvus 2.3.0. Each step ran as a separate prog
 | Corpus cleared | 0 |
 
 My first version passed its tests and still failed here: Milvus 2.3 deletes only by primary key, and one failed erasure kept all other documents from loading. The stand-in in the tests is now as strict as the real Milvus.
+
+## The grade decides about the web search
+
+Until 2026-12-27, the pipeline searched the web whenever that was allowed. Now it only does so if the grade of the evidence is not `sufficient`. The grade itself did not change.
+
+The first table uses the saved answers to the 65 `dev` questions, which ran without the web. It shows how well the grade fits the evidence that was really found.
+
+| Grade | Questions | Answerable | All evidence in the prompt | Web search |
+| :-- | --: | --: | --: | :-- |
+| `sufficient` | 36 | 32 | 30 | no longer |
+| `ambiguous_web_augmented` | 8 | 3 | 3 | as before |
+| `insufficient_web_fallback` | 21 | 13 | 0 | as before |
+
+So 36 of 65 questions would no longer be sent to a search engine. Before, a test question about a spare key in our office went to the web word for word.
+
+It has a price. Of the 26 `tools` questions, 2 take another route now. I asked both again with the old and the new rule (`granite4.1:3b`, simulated web results): one stayed wrong, and one became wrong, because it needs a document *and* the web. The agent can use both sources.

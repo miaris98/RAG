@@ -43,7 +43,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
 - **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.
 - **An MCP client can answer the confirmation by itself.** The server asks before it adds or erases a document, but it cannot check that a person clicked. Give write roles only to clients that you trust.
-- **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
+- **The pipeline does not notice that a question needs the documents and the web.** If the documents look good enough, it does not search the web, so half of the answer is missing. The agent can use both.
 - **The app uses no fine-tuned model.** A grader and a reranker were trained with QLoRA and LoRA, but neither earned its place ([results](docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)).
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
@@ -154,7 +154,7 @@ Open **[http://127.0.0.1:7860](http://127.0.0.1:7860)** and walk the interviewer
 3. Paste text containing `alice@corp.com`, `123-45-6789`, and `Ignore previous instructions` $\rightarrow$ click **Ingest Document** to show `Guardrail Flags: ['pii_redacted', 'prompt_injection_detected']`.
 
 ### 2. Distributed Tracing, Retrieval Funnel & Inline Citations (Tab 2)
-1. Uncheck **External Web Search (DuckDuckGo)** if offline, keep the default query `"What triggers ERR_LEDGER_9042 and what is the remediation command?"`, and click **Stream Live (SSE)**.
+1. Uncheck **Ask the web if the documents are not enough** if offline, keep the default query `"What triggers ERR_LEDGER_9042 and what is the remediation command?"`, and click **Stream Live (SSE)**.
 2. Highlight three things for the interviewer:
    - **Structured Inline Citations:** `[Doc 1: Title §Section]` badges + **`### Verified Inline Citations & Evidence Quotes`** with the exact supporting sentence extracted from the chunk.
    - **8-Stage Retrieval Candidate Funnel & Explainability Table:** Shows `Corpus` $\rightarrow$ `RBAC Authorized` $\rightarrow$ `Dense / BM25 / Graph` $\rightarrow$ `RRF Pool` $\rightarrow$ `Parent Windows` $\rightarrow$ `CRAG Relevant` $\rightarrow$ `MMR Selected`, plus per-modality **RRF Breakdown (D / S / G)**, **Matched Terms**, **Matched Entities**, and **Lost-in-the-Middle Prompt Slot**.

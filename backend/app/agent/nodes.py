@@ -187,10 +187,11 @@ def grade_retrieval_crag(state: RAGGraphState) -> Dict[str, Any]:
 
 
 def route_after_crag(state: RAGGraphState) -> str:
-    """Conditional edge router after the CRAG Relevance Grader."""
+    """Conditional edge router after the CRAG Relevance Grader. Good evidence needs no web search."""
     decision = state.get("crag_decision", "sufficient")
-    enable_web = state.get("enable_web_search", True)
-    if enable_web or decision == "insufficient_web_fallback":
+    if decision == "ambiguous_web_augmented" and state.get("enable_web_search", True):
+        return "external_web_search"
+    if decision == "insufficient_web_fallback":  # if the web is not allowed, that step only says so
         return "external_web_search"
     return "synthesize_cited_answer"
 

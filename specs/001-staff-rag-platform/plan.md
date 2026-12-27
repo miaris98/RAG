@@ -68,8 +68,8 @@ stateDiagram-v2
     [*] --> analyze_and_expand_query
     analyze_and_expand_query --> retrieve_and_rerank : Guardrails + Coreference + Adaptive Route
     retrieve_and_rerank --> grade_retrieval_crag : 8-Stage Funnel + Lost-in-the-Middle
-    grade_retrieval_crag --> external_web_search : insufficient_web_fallback OR web enabled
-    grade_retrieval_crag --> synthesize_cited_answer : sufficient (prob >= 0.40) & web disabled
+    grade_retrieval_crag --> external_web_search : insufficient, or ambiguous (prob < 0.40) & web allowed
+    grade_retrieval_crag --> synthesize_cited_answer : sufficient (prob >= 0.40), or ambiguous & web not allowed
     external_web_search --> synthesize_cited_answer : Bulkhead + Retry + Breaker + Chaos
     synthesize_cited_answer --> verify_faithfulness_self_rag : Prefix Cache + SQL OpsBot + Ollama/Extractive
     verify_faithfulness_self_rag --> analyze_and_expand_query : low faithfulness & retries < max_retries

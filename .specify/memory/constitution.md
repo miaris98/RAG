@@ -15,7 +15,7 @@
 
 ## Article II — Groundedness, Citation Traceability & Calibrated Abstention
 1. Every internal answer MUST cite retrieved chunks via `[Doc i]` inline badges backed by structured `CitationItem` evidence quotes.
-2. Raw Cross-Encoder logits MUST be calibrated to `[0, 1]` probabilities and gated by the Corrective RAG (CRAG) threshold (`RELEVANCE_THRESHOLD=0.25`) so low-confidence matches trigger abstention or controlled web fallback rather than hallucination.
+2. Raw Cross-Encoder logits MUST be calibrated to `[0, 1]` probabilities and gated by the Corrective RAG (CRAG) threshold (`RELEVANCE_THRESHOLD=0.25`) so low-confidence matches trigger abstention or controlled web fallback rather than hallucination. If the evidence is `sufficient`, the pipeline MUST NOT send the question to the web.
 3. The `rrf_breakdown` dictionary on `RetrievedChunk` MUST maintain the exact keys `{"dense", "sparse", "graph"}`; ranking multipliers (`freshness_boost`, `version_boost`) belong on dedicated typed fields.
 
 ## Article III — Idempotent, Structure-Aware Ingestion
