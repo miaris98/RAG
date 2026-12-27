@@ -19,9 +19,9 @@ def dev_grades(home: Path, dev_hash: str) -> Dict[str, List[Dict[str, Any]]]:
         if manifest["status"] != "finished" or manifest.get("inputs", {}).get("dev") != dev_hash:
             continue
         rows, name = read_lines(folder / "predictions.jsonl"), manifest["name"]
-        if manifest["kind"] == "grader" and "best_epoch" in manifest["outputs"]:
+        if manifest["kind"] in ("grader", "regrade") and "best_epoch" in manifest["outputs"]:
             best = manifest["outputs"]["best_epoch"]
-            found["untuned"] = [row for row in rows if row["set"] == "dev" and row["epoch"] == 0]
+            found["untuned"] = [row for row in rows if row["set"] == "dev" and row["epoch"] == 0] or found.get("untuned", [])
             if best:
                 tuned = [row for row in rows if row["set"] == "dev" and row["epoch"] == best]
                 found[f"tuned {name}, seed {manifest['seed']}"] = tuned
@@ -83,7 +83,7 @@ def opponents(grades: Mapping[str, Any]) -> List[str]:
 def public_record(home: Path, dev_hash: str) -> Dict[str, Any]:
     """What goes into the repository: each finished training and evaluation, every grade on the dev questions and the table."""
     folders = sorted((home / "runs").glob("*/manifest.json"))
-    runs = [summary(file.parent) for file in folders if json.loads(file.read_text(encoding="utf-8"))["kind"] in ("grader", "reranker", "eval")]
+    runs = [summary(file.parent) for file in folders if json.loads(file.read_text(encoding="utf-8"))["kind"] in ("grader", "regrade", "reranker", "eval")]
     grades = dev_grades(home, dev_hash)
     return {
         "runs": sorted(

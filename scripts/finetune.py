@@ -317,10 +317,9 @@ def grader_command(args) -> int:
     return 0
 
 
-def grader_dev(args) -> int:
-    """Loads a saved grader again and grades the dev questions. The grades must be the ones from the training run."""
+def regrade(args) -> int:
+    """Loads the saved models of a training, grades again, and chooses the epoch again on the validation examples."""
     from finetuning import grader, grading
-    from finetuning.telemetry import read_lines
 
     home = home_dir()
     grader.set_environment(home)
@@ -329,25 +328,35 @@ def grader_dev(args) -> int:
     sets, hashes = load_sets()
     folder = home / "runs" / args.model
     trained = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    best = trained["outputs"]["best_epoch"]
-    with Run("eval", "grader-saved", seed=0, config={**trained["config"], "run": args.model}, inputs=hashes, home=home) as run:
-        model, tokenizer = grader.load(trained["config"], folder / trained["outputs"]["adapter"])
-        loaded = torch.cuda.memory_allocated()
-        first = grader.evaluate(run, model, tokenizer, "dev", sets["dev"], best)
-        remaining = grader.passages_in_use(sets["dev"])
-        in_use = grader.evaluate(run, model, tokenizer, "dev, passages in use", remaining, best)
-        rule_rows = [{**row, "predicted": row["rule"]} for row in remaining]
-        before = {row["id"]: row["predicted"] for row in read_lines(folder / "predictions.jsonl") if (row["set"], row["epoch"]) == ("dev", best)}
-        found = {"dev": first, "in_use": in_use, "in_use_rule": grading.scores(rule_rows)}
+    if trained["inputs"] != hashes:
+        raise SystemExit("This model was trained with other data.")
+    saved = {trained["outputs"]["best_epoch"]: folder / "adapter"}
+    if last := sorted((folder / "checkpoints").glob("checkpoint-*")):
+        saved.setdefault(trained["config"]["epochs"], last[-1])
+    config = {**trained["config"], "run": args.model}
+    with Run("regrade", trained["name"], seed=trained["seed"], config=config, inputs=hashes, home=home) as run:
+        views = {"validation": sets["validation"], "dev": sets["dev"], "dev, passages in use": grader.passages_in_use(sets["dev"])}
+        rule_rows = [{**row, "predicted": row["rule"]} for row in views["dev, passages in use"]]
+        found = {}
+        for epoch, adapter in sorted(saved.items()):
+            model, tokenizer = grader.load(config, adapter)
+            loaded = torch.cuda.memory_allocated()
+            if args.untuned and 0 not in found:
+                with model.disable_adapter():
+                    found[0] = {name: grader.evaluate(run, model, tokenizer, name, rows, 0) for name, rows in views.items()}
+            found[epoch] = {name: grader.evaluate(run, model, tokenizer, name, rows, epoch) for name, rows in views.items()}
+            del model
+            torch.cuda.empty_cache()
+        best = grader.best_epoch([result["validation"] for result in found.values()])["epoch"]
+        run.outputs = {"best_epoch": best, "best_epoch_in_training": trained["outputs"]["best_epoch"]}
         run.result = {
-            "same_grades_as_in_training": sum(before[row["id"]] == row["predicted"] for row in first["rows"]),
-            "questions": len(before),
             "gpu_mib_loaded": round(loaded / 2**20),
             "gpu_mib_peak": round(torch.cuda.max_memory_reserved() / 2**20),
-            **{name: {key: value for key, value in result.items() if key != "rows"} for name, result in found.items()},
-            "in_use_minus_rule": grading.compare(rule_rows, in_use["rows"]),
+            "macro_f1": {str(epoch): {name: result["macro_f1"] for name, result in views.items()} for epoch, views in found.items()},
+            "in_use_rule": grading.scores(rule_rows),
+            "in_use_minus_rule": grading.compare(rule_rows, found[best]["dev, passages in use"]["rows"]),
         }
-        log(str(run.result))
+        log(f"{run.outputs} {run.result}")
     return 0
 
 
@@ -414,9 +423,10 @@ def prompted_command(args) -> int:
     home = home_dir()
     sets, hashes = load_sets()
     url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-    with Run("eval", f"prompted-{args.model.replace(':', '-')}", seed=0, config={"model": args.model}, inputs=hashes, home=home) as run:
-        prompted.grade(sets["dev"][:1], args.model, url)  # loads the model
-        rows = prompted.grade(sets["dev"], args.model, url)
+    name = f"prompted-{args.model.replace(':', '-')}" + ("" if args.reply == "word" else f"-{args.reply}")
+    with Run("eval", name, seed=0, config={"model": args.model, "reply": args.reply}, inputs=hashes, home=home) as run:
+        prompted.grade(sets["dev"][:1], args.model, url, args.reply)  # loads the model
+        rows = prompted.grade(sets["dev"], args.model, url, args.reply)
         times = sorted(row["ms"] for row in rows)
         run.result = {**grading.scores(rows), "median_ms": times[len(times) // 2], **prompted.memory_mib(args.model, url)}
         run.evaluation("dev", run.result, rows)
@@ -500,11 +510,13 @@ def main() -> int:
     ranking.add_argument("--model", metavar="RUN", help="without it, the original reranker is measured")
     ranking.set_defaults(run=reranker_dev)
     commands.add_parser("rule", help="fit the limits of the current rule, as an opponent for the tuned grader").set_defaults(run=rule)
-    saved = commands.add_parser("grader-dev", help="load a trained grader again and grade the dev questions")
-    saved.add_argument("--model", required=True, metavar="RUN", help="name of a folder in runs/")
-    saved.set_defaults(run=grader_dev)
+    again = commands.add_parser("regrade", help="load the saved models of a training again and grade with them")
+    again.add_argument("model", metavar="RUN", help="name of a folder in runs/")
+    again.add_argument("--untuned", action="store_true", help="also grade with the model without training")
+    again.set_defaults(run=regrade)
     larger = commands.add_parser("prompted", help="grade the dev questions with a larger model that is only prompted")
     larger.add_argument("model", help="a model on the Ollama server, for example qwen3:4b")
+    larger.add_argument("--reply", choices=("word", "object", "reason"), default="word", help="format of the reply")
     larger.set_defaults(run=prompted_command)
     compared = commands.add_parser("results", help="compare all graders on the dev questions")
     compared.add_argument("--save", action="store_true", help="also write the public record into evals/finetuning")

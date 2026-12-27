@@ -72,3 +72,29 @@ def test_the_second_view_holds_only_the_passages_that_reach_the_prompt():
     [seen] = passages_in_use([row])
     assert (seen["passages"], seen["label"], seen["id"]) == (["two"], "partial", "a")
     assert row["passages"] == ["one", "two"], "the first view stays as it is"
+
+
+def test_the_scores_of_the_labels_are_not_rounded():
+    """In 16 bits, the scores of a model have steps of 0.125. Two labels often tied, and the first one in the list won."""
+    torch = pytest.importorskip("torch")
+    from finetuning.grader import exact_scores
+
+    class Tiny(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lm_head = torch.nn.Linear(2, 3, bias=False, dtype=torch.bfloat16)
+            self.lm_head.weight.data = torch.tensor([[20.0, 0.0], [20.0, 0.03], [20.0, 0.01]], dtype=torch.bfloat16)
+
+        def get_output_embeddings(self):
+            return self.lm_head
+
+        def forward(self, hidden):
+            return self.lm_head(hidden)
+
+    model, hidden = Tiny(), torch.ones(1, 1, 2, dtype=torch.bfloat16)
+    assert model(hidden).unique().numel() == 1, "all three labels have the same rounded score"
+    with torch.no_grad(), exact_scores(model):
+        found = model(hidden)[0, 0]
+    assert found.dtype == torch.float32 and found.argmax() == 1
+    assert found.argsort(descending=True).tolist() == [1, 2, 0]
+    assert model(hidden).dtype == torch.bfloat16, "the training itself stays as it is"

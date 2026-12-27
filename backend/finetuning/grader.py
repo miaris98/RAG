@@ -6,6 +6,7 @@ import json
 import os
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
@@ -141,6 +142,22 @@ def label_tokens(tokenizer) -> Dict[str, int]:
     return tokens
 
 
+@contextmanager
+def exact_scores(model):
+    """Calculates the last layer in 32 bits. In 16 bits, the scores are so coarse that two labels often tie."""
+    import torch
+
+    def in_32_bits(layer, inputs, _):
+        parts = layer.weight.split(8192)  # the whole layer in 32 bits would need 600 MB
+        return torch.cat([inputs[0].float() @ part.float().T for part in parts], dim=-1)
+
+    hook = model.get_output_embeddings().register_forward_hook(in_32_bits)
+    try:
+        yield
+    finally:
+        hook.remove()
+
+
 def grade(model, tokenizer, examples: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     import torch
 
@@ -149,7 +166,7 @@ def grade(model, tokenizer, examples: Sequence[Dict[str, Any]]) -> List[Dict[str
         ids = serving_ids(tokenizer, example)
         torch.cuda.synchronize()
         begin = time.perf_counter()
-        with torch.no_grad():
+        with torch.no_grad(), exact_scores(model):
             logits = model(input_ids=torch.tensor([ids], device="cuda"), logits_to_keep=1, use_cache=False).logits[0, -1]
         chances = logits.float().log_softmax(-1)
         found = {label: float(chances[token]) for label, token in tokens.items()}
@@ -206,7 +223,7 @@ def load(config: Dict[str, Any], adapter: Path):
     model = AutoModelForCausalLM.from_pretrained(
         config["model"], revision=config["revision"], quantization_config=quantization(), dtype=torch.bfloat16, device_map={"": 0}
     )
-    return PeftModel.from_pretrained(model, str(adapter)).eval(), tokenizer
+    return PeftModel.from_pretrained(model, str(adapter), autocast_adapter_dtype=False).eval(), tokenizer  # 16 bits, as in training
 
 
 def make_trainer(config: Dict[str, Any], train: Sequence[Dict[str, Any]], folder: Path, seed: int, callbacks=()):

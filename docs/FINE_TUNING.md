@@ -26,7 +26,7 @@ The app and the training need different versions of the same libraries, so each 
 | Environment | Packages | Commands |
 | :-- | :-- | :-- |
 | App | `backend/requirements.txt` | `sources`, `questions`, `rewrite`, `search`, `examples`, `rule`, `prompted`, `results`, `reranker-dev`, `monitor`, `pause` |
-| Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `grader-dev`, `reranker` |
+| Training | PyTorch with CUDA and `backend/finetuning/requirements.txt` | `check`, `grader`, `regrade`, `reranker` |
 
 ## Steps
 
@@ -42,7 +42,7 @@ python scripts/finetune.py reranker-dev --model RUN
 python scripts/finetune.py grader trial --seed 0
 python scripts/finetune.py pause                   # saves a checkpoint and stops
 python scripts/finetune.py grader --resume RUN     # continues with the same settings and data
-python scripts/finetune.py grader-dev --model RUN  # loads a trained grader again and repeats its grades
+python scripts/finetune.py regrade RUN             # loads the saved models again and grades with them
 python scripts/finetune.py rule                    # the current rule, and the same rule with fitted limits
 python scripts/finetune.py prompted qwen3:4b       # a larger model that is only prompted
 python scripts/finetune.py results                 # compares all of them

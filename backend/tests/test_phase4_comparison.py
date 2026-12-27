@@ -75,7 +75,7 @@ def test_a_reply_without_a_label_counts_as_wrong(server):
 
 
 def test_a_prompt_that_the_server_would_cut_stops_the_comparison(server, monkeypatch):
-    monkeypatch.setattr(prompted, "CONTEXT", 8)
+    monkeypatch.setattr(prompted, "CONTEXT", prompted.REPLY_TOKENS + 7)
     with pytest.raises(SystemExit, match="cut"):
         prompted.grade([{"id": "a", "question": "Q?", "passages": [], "label": "partial"}], "m", "http://server")
 
@@ -168,3 +168,34 @@ def test_the_runs_are_judged_by_their_mean_and_not_by_the_best_one(tmp_path):
     assert mean["macro_f1"] == pytest.approx((1 + 2 * low) / 3, abs=1e-4)
     assert (mean["lowest"], mean["highest"]) == (round(low, 4), 1.0)
     assert mean["minus_fitted rule"]["difference"] == pytest.approx((1 - low) / 3, abs=1e-4)
+
+
+@pytest.mark.parametrize("style", ["object", "reason"])
+def test_a_prompted_model_may_also_reply_with_json(monkeypatch, style):
+    """With one bare word as the reply, qwen3:4b never said `sufficient`. A fair opponent gets the format that suits it."""
+    replies, asked = iter(['{"reason": "Nothing is insufficient here.", "grade": "sufficient"}', '{"reason": "The partial']), []
+
+    def post(url, json, timeout):
+        asked.append(json)
+        return FakeResponse({"message": {"content": next(replies)}, "total_duration": 1, "prompt_eval_count": 7})
+
+    monkeypatch.setattr(prompted.requests, "post", post)
+    rows = prompted.grade([{"id": "a", "question": "Q?", "passages": ["P"], "label": "partial"}] * 2, "m", "http://server", style)
+    assert [r["predicted"] for r in rows] == ["sufficient", None], "a label inside the reason is not the grade"
+    fields = asked[0]["format"]["properties"]
+    assert list(fields) == (["reason", "grade"] if style == "reason" else ["grade"]), "the reason comes before the grade"
+    prompt = asked[0]["messages"][0]["content"]
+    assert prompt.startswith(make_prompt("Q?", ["P"]).rsplit("\n\n", 1)[0]) and "JSON" in prompt
+
+
+def test_grades_of_the_saved_model_replace_the_ones_from_the_training(tmp_path):
+    """The app could only use the saved model, so its grades count. It may also be another epoch."""
+    from finetuning.results import dev_grades
+
+    right, wrong = graded(["sufficient", "partial", "insufficient"] * 4), graded(["sufficient"] * 12)
+    epochs = {("dev", 0): wrong, ("dev", 1): wrong, ("dev", 2): right, ("validation", 1): wrong}
+    save_run(tmp_path, "trial", "grader", 0, "h", epochs, {"best_epoch": 1}, started="1")
+    save_run(tmp_path, "trial", "regrade", 0, "h", {("dev", 1): wrong, ("dev", 2): right}, {"best_epoch": 2}, started="2")
+    found = dev_grades(tmp_path, "h")
+    assert found["tuned trial, seed 0"][0]["epoch"] == 2
+    assert len(found["untuned"]) == 12, "a second look without the untuned model must not remove it"
