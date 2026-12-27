@@ -4,6 +4,7 @@ import pytest
 
 from app.evaluation.agent_path import (
     EMPTY, FAILED, NO_EVIDENCE, NOT_NEEDED, REPEATED, USEFUL, grade_calls, missing_tools, path_report, reach_by_call,
+    stopping_after,
 )
 
 
@@ -64,6 +65,19 @@ def test_how_soon_the_evidence_is_there():
     runs = [record([search("a", 1), search("b", 1)], "ee"), record([search("a", 1), search("b", 1), search("c", 1)], "xxe"),
             record([search("a", 1)], "x"), record([search("a", 1)], "x", expected="refuse")]
     assert reach_by_call(runs) == [(1, 3, 1, 1), (2, 2, 1, 0), (3, 1, 1, 1)]
+
+
+def test_what_a_stop_after_idle_calls_would_save_and_lose():
+    """The calls after the stop would not have been made: saved if they brought nothing, lost if they found evidence."""
+    runs = [
+        record([search("a", 1), search("b"), search("c", 1), search("d"), search("e"), search("f", 1)], "xee"),
+        record([search("a", 1), search("a", status="error"), search("b", 1)], "xe"),
+        record([search("a", 1)], "e"),
+    ]
+    graded = [grade_calls(run) for run in runs]
+    assert stopping_after(1, graded) == (2, 4 + 1, 2 + 1, 2)
+    assert stopping_after(2, graded) == (1, 1, 1, 0)
+    assert stopping_after(3, graded) == (0, 0, 0, 0)
 
 
 def test_the_report_holds_only_totals():

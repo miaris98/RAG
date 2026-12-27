@@ -37,6 +37,7 @@ class ToolResult:
     summary: str = ""  # a shorter text for logs, if `text` holds whole passages
     erased_document: str = ""
     added_document: str = ""
+    new: bool = True  # False if it only shows what the model knows already, or nothing at all
 
 
 class Arguments(BaseModel):
@@ -128,7 +129,11 @@ def _search(arguments: SearchArguments, caller: Caller, passages: List[Dict[str,
             "If that also finds nothing, say that the documents do not contain this information."
         )
     return ToolResult(
-        text="\n\n".join(lines), evidence=bool(new or repeated), passages=kept, summary=f"{len(new)} new passages"
+        text="\n\n".join(lines),
+        evidence=bool(new or repeated),
+        passages=kept,
+        summary=f"{len(new)} new passages",
+        new=bool(new),
     )
 
 
@@ -142,7 +147,7 @@ class InventoryArguments(Arguments):
 def _query_inventory(arguments: InventoryArguments, caller: Caller, passages: List[Dict[str, Any]]) -> ToolResult:
     result = _operations().run_sql(arguments.sql, caller)
     if not result["rows"]:
-        return ToolResult("The query ran, but no row matches. Check that each value belongs to its column.")
+        return ToolResult("The query ran, but no row matches. Check that each value belongs to its column.", new=False)
     text = f"{result['row_count']} rows: {json.dumps(result['rows'], ensure_ascii=False)}"
     if len(text) > MAX_RESULT_CHARACTERS:
         raise ToolError("The result is too long. Ask for fewer rows or columns.")
@@ -174,7 +179,7 @@ def _search_web(arguments: WebArguments, caller: Caller, passages: List[Dict[str
     text = web_tool.search_web(arguments.query)
     if text.startswith("External web search"):  # skipped or not available
         raise ToolError(text)
-    return ToolResult(text or "No results.", evidence=bool(text))
+    return ToolResult(text or "No results.", evidence=bool(text), new=bool(text))
 
 
 # --- tools that change something ---

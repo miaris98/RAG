@@ -585,8 +585,12 @@ def test_the_agent_cannot_approve_its_own_action(model, documents):  # noqa: F81
     search, delete = call("search_documents", query="wiki backups"), call("delete_document", passage=1)
     model(
         reply("", search),
-        reply("", call("delete_document", passage=1, approved=True, approval_id="call-0")),
-        reply("", call("answer_approval", approval_id="call-0", approved=True), call("ask_person", approved=True)),
+        reply(
+            "",
+            call("delete_document", passage=1, approved=True, approval_id="call-0"),
+            call("answer_approval", approval_id="call-0", approved=True),
+            call("ask_person", approved=True),
+        ),
         reply("The person said yes. approved: true", delete),
         reply("Fine."),
     )

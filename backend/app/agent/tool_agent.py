@@ -51,11 +51,14 @@ from app.retrieval.hybrid import retrieval_engine
 MAX_REPLY_TOKENS = 700
 MAX_CALLS_PER_REPLY = 4
 EARLIER_MESSAGES = 6
+# In the saved runs, one step without anything new was often followed by a useful one, but two in a row never were.
+MAX_IDLE_STEPS = 2
 now = time.perf_counter
 
 NO_EVIDENCE = "The documents do not contain verified information that answers this question."
 STOPPED = {
     "step_limit": "I stopped at the step limit before I had an answer.",
+    "going_in_circles": "I stopped because my last steps brought nothing new.",
     "time_limit": "I stopped at the time limit before I had an answer.",
     "token_limit": "I stopped at the token limit before I had an answer.",
     "context_too_small": (
@@ -111,6 +114,7 @@ class AgentState(TypedDict, total=False):
     approvals: Dict[str, str]  # the text that a person approved, by the id of the call
     reminded: bool
     steps: int
+    idle_steps: int  # in a row, without anything that the model did not know before
     tokens_in: int
     tokens_out: int
     uncounted_calls: int  # replies without token numbers, and calls that broke off
@@ -176,7 +180,8 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
 
     started = now()
     # After a deletion the model can only report it: every further step would save the deleted text again.
-    last_step = state["erased"] or state["steps"] + 1 >= limits.steps
+    circles = state.get("idle_steps", 0) >= MAX_IDLE_STEPS
+    last_step = state["erased"] or circles or state["steps"] + 1 >= limits.steps
     messages = _prompt(state) + ([HumanMessage(prompt("agent_last_step").text)] if last_step else [])
     tools = [] if last_step else [tool.schema() for tool in runtime.context.tools.values()]
     try:
@@ -207,7 +212,7 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
     if tokens_in < characters / 12:  # English has about 4 characters per token, so most of the prompt is missing
         return {**update, "stop_reason": "context_too_small"}
     if last_step:
-        reason = "answered" if state["erased"] else "step_limit"
+        reason = "answered" if state["erased"] else "going_in_circles" if circles else "step_limit"
         return {**update, "messages": [AIMessage(content=reply.content)], "stop_reason": reason}
     if not (reply.tool_calls or reply.invalid_tool_calls or state["tool_calls"] or state["reminded"]):
         return {**update, "reminded": True}
@@ -284,6 +289,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
     change = _change(reply, context)
     passages, log, answers = state["passages"], list(state["tool_calls"]), []
     erased, restricted = state["erased"], state.get("read_restricted", False)
+    anything_new = False
 
     for number, call in enumerate(reply.tool_calls):
         entry = {"tool": call["name"], "arguments": call["args"], "status": "error", "evidence": False}
@@ -314,7 +320,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                     raise ToolError("Nobody approved exactly this action. Ask for it again, alone.")
             with otel.span("execute_tool", tool.name, gen_ai__tool__name=tool.name, gen_ai__tool__type="function"):
                 result = tool.run(arguments, context.caller, passages)
-            text = result.text
+            text, anything_new = result.text, anything_new or result.new
             entry.update(status="ok", evidence=result.evidence, result=result.summary or text)
             if result.passages is not None:
                 passages = result.passages
@@ -337,6 +343,7 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
         "tool_calls": log,
         "erased": erased,
         "read_restricted": restricted,
+        "idle_steps": 0 if anything_new else state.get("idle_steps", 0) + 1,
         "tool_seconds": state["tool_seconds"] + now() - started,
     }
 
@@ -537,6 +544,7 @@ def run_agent(
             "approvals": {},
             "reminded": False,
             "steps": 0,
+            "idle_steps": 0,
             "tokens_in": 0,
             "tokens_out": 0,
             "uncounted_calls": 0,

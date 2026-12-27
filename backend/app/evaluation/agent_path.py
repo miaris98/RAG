@@ -89,6 +89,23 @@ def reach_by_call(records: Sequence[Record]) -> List[Tuple[int, int, int, int]]:
     return [(number, made[number], useful[number], first[number]) for number in sorted(made)]
 
 
+def stopping_after(idle: int, graded: Sequence[Sequence[str]]) -> Tuple[int, int, int, int]:
+    """If the agent had to answer after `idle` calls in a row without anything new, in how many questions would it stop,
+    how many calls would it not make, how many useful ones would it lose, and for how many questions the first evidence?
+    """
+    stopped = saved = useful = first = 0
+    for grades in graded:
+        in_a_row = 0
+        for number, grade in enumerate(grades, start=1):
+            in_a_row = in_a_row + 1 if grade in (EMPTY, REPEATED, FAILED) else 0
+            if in_a_row == idle:
+                rest = grades[number:]
+                stopped, saved, useful = stopped + 1, saved + len(rest), useful + rest.count(USEFUL)
+                first += USEFUL in rest and USEFUL not in grades[:number]
+                break
+    return stopped, saved, useful, first
+
+
 def _share(part: float, whole: float) -> str:
     return f"{part / whole:.0%}" if whole else "–"
 
@@ -153,6 +170,17 @@ def path_report(documents: Sequence[Record], tools: Sequence[Record], needed: Ma
         "",
         f"After the first call, {late} of {after_first} calls brought new evidence. For {again} of {answerable} questions, "
         f"the agent found its first evidence only because it searched again. For {never}, no call brought any.",
+        "",
+        "## When should the agent stop?",
+        "",
+        "If it had to answer after some calls in a row that brought nothing new (a repeated, a failed or an empty one):",
+        "",
+        "| Idle calls in a row | Questions stopped | Calls saved | Useful calls lost | Questions that lose their first evidence |",
+        "|---:|---:|---:|---:|---:|",
+        *(f"| {n} | " + " | ".join(map(str, stopping_after(n, graded + graded_tools))) + " |" for n in (1, 2, 3)),
+        "",
+        "The app stops after two steps in a row (`MAX_IDLE_STEPS`). The rule was chosen on these same runs, and they were "
+        "made without it, so they do not prove that it helps with other questions.",
         "",
         "## Right and wrong answers to the document questions",
         "",

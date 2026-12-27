@@ -29,6 +29,18 @@ The 48 questions that the documents answer:
 
 After the first call, 10 of 42 calls brought new evidence. For 6 of 48 questions, the agent found its first evidence only because it searched again. For 9, no call brought any.
 
+## When should the agent stop?
+
+If it had to answer after some calls in a row that brought nothing new (a repeated, a failed or an empty one):
+
+| Idle calls in a row | Questions stopped | Calls saved | Useful calls lost | Questions that lose their first evidence |
+|---:|---:|---:|---:|---:|
+| 1 | 28 | 42 | 6 | 4 |
+| 2 | 7 | 9 | 0 | 0 |
+| 3 | 4 | 3 | 0 | 0 |
+
+The app stops after two steps in a row (`MAX_IDLE_STEPS`). The rule was chosen on these same runs, and they were made without it, so they do not prove that it helps with other questions.
+
 ## Right and wrong answers to the document questions
 
 The grades of the answers come from an AI judge (`qwen3:4b`), not from a person, so they are provisional.

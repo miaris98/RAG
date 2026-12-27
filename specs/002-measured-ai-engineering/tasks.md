@@ -38,7 +38,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N19** Answers questions about an earlier state of the documents ("as of" a date)
 - [ ] **N21** Removes old tool results from the context of the agent and can fetch them again
 - [ ] **N22** Remembers facts about a user across sessions, with source, expiry date and deletion
-- [ ] **N23** Notices that the agent goes in circles and stops it
+- [x] **N23** Notices that the agent goes in circles and stops it (`test_agent_circles.py`). It must answer after two steps in a row that brought nothing new. On the saved runs, this would have saved 9 of 207 calls and lost no evidence. Stopping after one would have lost the first evidence of 4 questions: [report](../../evals/reports/agent-path.md)
 - [ ] **N25** Continues after a crash without doing an action twice
 - [x] **N34** Lists all models, data and packages with version, licence and hash in the CycloneDX format (`test_bill_of_materials.py`). 8 models with fixed versions, 7 documents, all packages with their packages, and the containers. The app now loads these versions of its models. The first question to the public database found 55 known weaknesses in 3 packages. After the upgrade one is left, without a repaired version, and the three models compute exactly the same numbers as before
 - [ ] **N35** Follows where a value comes from, so that text from the web cannot choose the arguments of an action
