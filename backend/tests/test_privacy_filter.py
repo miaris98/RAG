@@ -1,5 +1,6 @@
 """The privacy filter must hide personal data, and must not damage a document that only talks about it."""
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -123,8 +124,9 @@ def test_full_anonymization_still_hides_names(label, value):
     assert value not in clean(f"{value} is mentioned here.", guard, pii_policy="full_anonymization")
 
 
+@pytest.mark.skipif(not importlib.util.find_spec("gliner"), reason="CI does not install the large model packages")
 def test_the_detector_works_with_the_installed_packages():
-    """It failed at the import for weeks, and the app went on without it and without a word."""
+    """It failed at the import with the pinned packages, and the app went on without it and without a word."""
     code = "from app.guardrails.security import _import_detector; print(_import_detector().__name__)"
     folder = Path(security.__file__).resolve().parents[2]
     result = subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=120)
