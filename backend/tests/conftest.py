@@ -11,3 +11,13 @@ os.environ["ZERO_TRUST_JWT_SECRET"] = secrets.token_hex(32)
 os.environ["MILVUS_PORT"] = "1"
 os.environ["ERASURES_DB"] = ":memory:"
 os.environ["ENABLE_GLINER_PII"] = "false"
+
+import pytest  # noqa: E402
+
+from app.security.zero_trust import zero_trust_auth  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def the_same_signing_key(monkeypatch):
+    """Some measurements use a key of their own. Without this, the tests after them would sign with the wrong one."""
+    monkeypatch.setattr(zero_trust_auth, "_secret", None)
