@@ -22,6 +22,7 @@ from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
 from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, of_length_one, stored_roles
+from app.retrieval.poisoning import limit_floods
 from app.retrieval.postprocessor import context_postprocessor
 from app.retrieval.reranker import CrossEncoderReranker, tokenize_content_words
 from app.retrieval.semantic_ids import compute_semantic_id, compute_shard_id
@@ -79,6 +80,10 @@ def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
     return dot / (norm_a * norm_b)
+
+
+Ranking = List[Tuple[str, float]]
+SPARE = 3  # the dense search asks for so many times more passages than it needs, to replace copies
 
 
 class Index(NamedTuple):
@@ -229,9 +234,9 @@ class HybridRetrievalEngine:
         authorized: Dict[str, ChunkRecord],
         tenant_id: str,
         milvus_can_filter: bool,
-    ) -> Tuple[List[List[Tuple[str, float]]], str]:
+    ) -> Tuple[List[Ranking], str]:
         """For each vector the most similar passages, and where they were searched."""
-        limit, found = settings.retrieval_top_k_dense, None
+        limit, found = SPARE * settings.retrieval_top_k_dense, None
         extra = authorized.keys() & self._stored.not_stored  # Milvus does not have these
         if milvus_can_filter:
             roles = {stored_roles(chk) for chk in authorized.values()}
@@ -244,6 +249,11 @@ class HybridRetrievalEngine:
                 {**hits, **self._similar_in_memory(index, vector, extra, limit)} for vector, hits in zip(vectors, found)
             ]
         return [sorted(hits.items(), key=lambda hit: hit[1], reverse=True)[:limit] for hits in found], where
+
+    @staticmethod
+    def _best(ranking: Ranking, authorized: Dict[str, ChunkRecord], limit: int) -> Ranking:
+        """The first ones, with at most two near-copies of the same text. Otherwise one person could fill all places."""
+        return limit_floods(ranking, text_of=lambda hit: authorized[hit[0]].content, limit=limit)
 
     def _authorized_chunk_ids(
         self,
@@ -381,7 +391,8 @@ class HybridRetrievalEngine:
                         milvus_can_filter=not semantic_id_prefix,  # it does not know the semantic ids
                     )
                 for ranking in rankings:
-                    for rank_idx, (cid, sim) in enumerate(ranking, start=1):
+                    best = self._best(ranking, authorized, settings.retrieval_top_k_dense)
+                    for rank_idx, (cid, sim) in enumerate(best, start=1):
                         if cid not in dense_ranks_per_chunk or rank_idx < dense_ranks_per_chunk[cid]:
                             dense_ranks_per_chunk[cid] = rank_idx
                         if cid not in dense_scores_per_chunk or sim > dense_scores_per_chunk[cid]:
@@ -404,9 +415,8 @@ class HybridRetrievalEngine:
                     if score > 0.0 and cid in authorized
                 ]
                 indexed_scores.sort(key=lambda x: x[1], reverse=True)
-                for rank_idx, (cid, b_score) in enumerate(
-                    indexed_scores[: settings.retrieval_top_k_sparse], start=1
-                ):
+                best = self._best(indexed_scores, authorized, settings.retrieval_top_k_sparse)
+                for rank_idx, (cid, b_score) in enumerate(best, start=1):
                     if cid not in sparse_ranks_per_chunk or rank_idx < sparse_ranks_per_chunk[cid]:
                         sparse_ranks_per_chunk[cid] = rank_idx
                     if cid not in sparse_scores_per_chunk or b_score > sparse_scores_per_chunk[cid]:
@@ -421,9 +431,10 @@ class HybridRetrievalEngine:
             graph_hits = entity_graph.score_chunks(
                 queries=clean_queries,
                 allowed_chunk_ids=set(authorized),
-                top_k=settings.retrieval_top_k_dense,
+                top_k=SPARE * settings.retrieval_top_k_dense,
             )
-            for rank_idx, (cid, g_score) in enumerate(graph_hits, start=1):
+            best = self._best(graph_hits, authorized, settings.retrieval_top_k_dense)
+            for rank_idx, (cid, g_score) in enumerate(best, start=1):
                 graph_ranks_per_chunk[cid] = rank_idx
                 graph_scores_per_chunk[cid] = g_score
         substage_latencies["entity_graph_ms"] = round((time.perf_counter() - t_graph) * 1000.0, 3)
@@ -539,7 +550,7 @@ class HybridRetrievalEngine:
         t_rerank = time.perf_counter()
         pruned_chunks: List[Dict[str, Any]] = []
         if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
-            pool = candidates[: max(top_k * 3, 12)]
+            pool = limit_floods(candidates, text_of=lambda c: c.content, limit=max(top_k * 3, 12))
             reranked = self._reranker.rerank(primary_query, pool, top_k=max(top_k * 2, top_k))
             reranked = context_postprocessor.apply_negation_adjustment(primary_query, reranked)
             final_chunks = context_postprocessor.select_mmr(reranked, top_k=top_k)

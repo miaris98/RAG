@@ -3,6 +3,6 @@
   "evidence_recall": 0.5833,
   "mrr": 0.5545,
   "ndcg": 0.4675,
-  "evidence_in_prompt": 0.6667,
+  "evidence_in_prompt": 0.6458,
   "access_leak": 0.0
 }
