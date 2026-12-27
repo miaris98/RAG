@@ -221,6 +221,16 @@ def test_without_the_setting_nothing_is_kept_and_a_date_is_refused(monkeypatch, 
         search(FIRST)
 
 
+def test_a_typo_is_corrected_with_the_words_of_that_time(monkeypatch):
+    monkeypatch.setattr(settings, "correct_typos", True)
+    change(10, JANUARY, content="Backups are kept in the basement.")
+    change(20, MARCH, content="Backups are kept in the penthouse.")
+    typed = "Are backups in the basemnt or in the penthuose?"
+    for as_of, right in ((FIRST, {"basemnt": "basement"}), (SECOND, {"penthuose": "penthouse"}), (None, {"penthuose": "penthouse"})):
+        search(as_of, question=typed)
+        assert retrieval_engine.get_last_funnel()["spelling_corrections"] == right
+
+
 # --- the date ---
 
 

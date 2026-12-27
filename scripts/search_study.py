@@ -2,8 +2,9 @@
 
   python scripts/search_study.py vectors    smaller vectors: memory against passages found (some minutes)
   python scripts/search_study.py weights    learned weights of the three searches (some minutes)
+  python scripts/search_study.py stability  typos, capitals and other forms of the same question (about half an hour)
 
-Both need the real embedding model and reranker. No language model runs, and nothing in the app
+All need the real embedding model and reranker. No language model runs, and nothing in the app
 changes: what is replaced, is replaced in this process only.
 """
 
@@ -168,12 +169,93 @@ def weights(args) -> int:
     return save("fusion-weights-dev.md", text)
 
 
+def stability(args) -> int:
+    version = prepare()
+    import time
+
+    from app.agent.graph import _build_initial_state
+    from app.agent.nodes import analyze_and_expand_query
+    from app.config import settings
+    from app.evaluation import stability as study
+    from app.evaluation.dataset import chunk_documents
+    from app.evaluation.scoring import score_retrieval
+    from app.retrieval import spelling
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.explain import SearchWatch
+    from app.retrieval.hybrid import retrieval_engine
+    from app.retrieval.reranker import tokenize_content_words
+
+    ModelRegistry._reranker = RememberingReranker(ModelRegistry.get_reranker())
+    questions, known, milliseconds = load_questions("dev"), {}, []
+    vocabulary = retrieval_engine._index.vocabulary
+    begin = time.perf_counter()
+    vocabulary.near("password", 1)
+    build_ms = (time.perf_counter() - begin) * 1000
+
+    def corrected(queries, corrections):
+        return [spelling.apply(query, corrections) for query in queries]
+
+    # Each way says what is searched, and which question the reranker reads
+    ways = {
+        "no correction": None,
+        "added, the reranker reads the original": lambda queries, corrections: (
+            list(dict.fromkeys([*queries, *corrected(queries, corrections)])), queries[0]
+        ),
+        "added, the reranker reads the corrected question": lambda queries, corrections: (
+            list(dict.fromkeys([*queries, *corrected(queries, corrections)])), corrected(queries, corrections)[0]
+        ),
+        "instead of the original": lambda queries, corrections: (
+            corrected(queries, corrections), corrected(queries, corrections)[0]
+        ),
+    }
+
+    def search(question, text: str, way: str) -> study.Found:
+        """Asks as the app does. Without a correction, all ways are the same search."""
+        if (question.id, text, way) in known:
+            return known[question.id, text, way]
+        state = _build_initial_state(experiment._query_input(version, question.model_copy(update={"question": text})))
+        state.update(analyze_and_expand_query(state))
+        settings.correct_typos = ways[way] is not None
+        spelling.with_corrections = ways[way] or usual_way
+        watch = SearchWatch()
+        found = retrieval_engine.retrieve(
+            state["expanded_queries"], top_k=experiment.TOP_K, user_roles=question.user_roles, watch=watch,
+            dense_weight=state["dense_weight"], sparse_weight=state["sparse_weight"],
+        )
+        if settings.correct_typos:
+            milliseconds.append(retrieval_engine.get_last_funnel()["substage_latencies_ms"]["spelling_ms"])
+        scores = score_retrieval(question, [chunk.parent_content for chunk in found], 1, experiment.TOP_K)
+        sections = tuple(chunk.parent_id or chunk.chunk_id for chunk in found)
+        result = study.Found(sections, scores["evidence_recall"], scores["mrr"], watch.corrections)
+        for other in [way] if watch.corrections else [name for name in ways if settings.correct_typos or name == way]:
+            known[question.id, text, other] = result
+        if len(known) % 100 < 4:
+            log(f"{len(known)} searches known")
+        return result
+
+    usual_way, usual_setting = spelling.with_corrections, settings.correct_typos
+    try:
+        result = study.measure([q for q in questions if q.expected == "answer" and q.evidence], search, list(ways))
+    finally:
+        spelling.with_corrections, settings.correct_typos = usual_way, usual_setting
+    documents = {name: [c.content for c in chunks] for name, chunks in chunk_documents(load_corpus()).items()}
+    extra = {
+        "passages": len(retrieval_engine._index.order), "words": len(vocabulary), "ms": milliseconds,
+        "build_ms": build_ms,
+        "held_out": study.words_of_new_documents(
+            documents, lambda passages: spelling.Vocabulary(range(len(passages)), passages), tokenize_content_words
+        ),
+    }
+    return save("question-stability-dev.md", study.stability_report(result, len(questions), study.SEEDS, extra))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     for function, help_text in (
         (vectors, "compare smaller vectors with the exact ones"),
         (weights, "learn the weights of the three searches with cross-validation"),
+        (stability, "ask the same questions with typos, in capitals and in other forms"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
     args = parser.parse_args()

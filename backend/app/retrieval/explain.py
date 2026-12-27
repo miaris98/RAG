@@ -54,6 +54,7 @@ class SearchWatch:
     pool_limit: int = 0
     reranked: List[Tuple[str, float]] = field(default_factory=list)
     threshold: float = 0.0
+    corrections: Dict[str, str] = field(default_factory=dict)  # typos, each with the word that was searched as well
 
     def saw(self, search: str, ranking: Ranking, kept: Ranking, limit: int) -> None:
         self.lists.setdefault(search, []).append(SearchList(list(ranking), list(kept), limit))
@@ -207,6 +208,7 @@ def explain_search(
         "retrieval_mode": mode,
         "top_k": top_k,
         "threshold": watch.threshold,
+        "spelling_corrections": watch.corrections,
         "searches": {search: search in watch.lists for search in SEARCHES},
         "stages": dict(Counter(passage["stage"] for passage in passages)),
         "passages": passages,

@@ -50,6 +50,8 @@ class RAGSettings:
     dense_weight: float = field(default_factory=lambda: float(os.getenv("DENSE_WEIGHT", "1.0")))
     sparse_weight: float = field(default_factory=lambda: float(os.getenv("SPARSE_WEIGHT", "1.0")))
     relevance_threshold: float = field(default_factory=lambda: float(os.getenv("RELEVANCE_THRESHOLD", "0.25")))
+    # Also searches with typing errors corrected, see retrieval/spelling.py and evals/reports/question-stability-dev.md
+    correct_typos: bool = field(default_factory=lambda: os.getenv("CORRECT_TYPOS", "false").lower() == "true")
 
     # Tool-calling agent. A run that reaches a limit stops and says so.
     agent_max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "6")))

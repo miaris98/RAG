@@ -49,7 +49,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 ### Query, Retrieval, Caching & Structured Output
 | Method | Path | Purpose |
 | :--- | :--- | :--- |
-| `POST` | `/retrieve` | Executes Pre-Filtered RBAC + Tri-Modal Hybrid Retrieval (with optional `semantic_id_prefix`) without LLM generation. |
+| `POST` | `/retrieve` | Executes Pre-Filtered RBAC + Tri-Modal Hybrid Retrieval (with optional `semantic_id_prefix`) without LLM generation. With `CORRECT_TYPOS=true`, `retrieval_funnel.spelling_corrections` shows which words were also searched in a corrected form. |
 | `POST` | `/retrieve/explain` | Says for a passage (`passage_id`) or each passage of a document (`document_id`) at which stage of the search it dropped out, with its ranks and scores. A forbidden passage gives the same `404` as an unknown one. |
 | `POST` | `/query-stream` | Streams live LangGraph node progression and final cited response via Server-Sent Events (`text/event-stream`). |
 | `POST` | `/submit-job` | Enqueues an asynchronous RAG query job into RabbitMQ (`rag_jobs`) with local thread fallback. |
