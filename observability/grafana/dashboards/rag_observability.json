@@ -147,6 +147,30 @@
       "targets": [
         { "expr": "60 * rate(rag_llm_tokens_total[5m])", "legendFormat": "{{kind}}", "refId": "A" }
       ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "1 is the full budget, and below 0 the goal is missed.",
+      "fieldConfig": { "defaults": { "unit": "percentunit", "max": 1 }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 43 },
+      "id": 12,
+      "title": "Goals of the Service: Budget Left for 30 Days",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rag:goal_budget_left:30d", "legendFormat": "{{goal}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "1 lasts exactly 30 days. An alert fires above 14.4.",
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 43 },
+      "id": 13,
+      "title": "How Fast the Budget Is Used Up (1 Hour)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rag:goal_burn:1h", "legendFormat": "{{goal}}", "refId": "A" }
+      ]
     }
   ],
   "refresh": "5s",

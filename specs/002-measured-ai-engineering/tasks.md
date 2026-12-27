@@ -28,7 +28,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N32** Hides marks in prompts and restricted documents, and raises an alarm if one appears in an answer
 - [ ] **N33** Tests the access rights with thousands of random tenants, roles and documents
 - [x] **N39** Keeps prompts in versioned files, with their hash in every trace and run (`test_prompts.py`). Eight prompts, moved without changing one character. Traces, runs and reports name the version and a fingerprint of each
-- [ ] **N44** Defines service goals with an error budget and alerts on how fast it is used up
+- [x] **N44** Defines service goals with an error budget and alerts on how fast it is used up (`test_service_goals.py`). In the real Prometheus engine, a complete outage raises an alert after 9 minutes, and five days with half of the allowed failures raise none
 
 ## Wave 3
 

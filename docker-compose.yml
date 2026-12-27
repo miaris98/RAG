@@ -178,7 +178,13 @@ services:
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./observability/service_goals.yml:/etc/prometheus/service_goals.yml:ro
       - ./observability/finetuning_alerts.yml:/etc/prometheus/finetuning_alerts.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=35d # the goals of the service look back 30 days
     depends_on:
       - fastapi-backend
     networks:
@@ -218,4 +224,5 @@ volumes:
   minio-data:
   ollama-data:
   grafana-data:
+  prometheus-data:
   huggingface-cache:

@@ -42,7 +42,7 @@ jobs:
       - name: Test the alert rules in the real Prometheus engine
         run: >-
           docker run --rm --entrypoint promtool -v "$PWD/observability:/work:ro" -w /work
-          prom/prometheus:v2.51.0 test rules alerts.test.yml finetuning_alerts.test.yml
+          prom/prometheus:v2.51.0 test rules alerts.test.yml service_goals.test.yml finetuning_alerts.test.yml
 
       - name: Run Retrieval Regression Gate on the NIST Corpus
         run: python scripts/evaluate.py gate

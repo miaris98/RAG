@@ -1,0 +1,73 @@
+# Alerts about the goals of the service (backend/app/observability/service_goals.py).
+#
+# A goal of 99 % leaves a budget of 1 % for 30 days. A burn of 1 uses it up in exactly 30 days, and a burn of 14.4 uses
+# 2 % of it in one hour. The pairs of windows and limits are the ones that Google recommends (SRE Workbook, "Alerting on
+# SLOs"): the long window shows that it matters, and the short one that it is still going on.
+# With few requests, a single failure looks like a high rate. So each alert needs a minimum number of them.
+# `service_goals.test.yml` checks it with `promtool test rules`.
+groups:
+  - name: rag-goal-burn
+    rules:
+      - record: rag:goal_burn:5m
+        expr: >-
+          sum by (goal) (rate(rag_goal_missed_total[5m])) / sum by (goal) (rate(rag_goal_requests_total[5m]))
+          / (1 - max by (goal) (rag_goal_target))
+
+      - record: rag:goal_burn:30m
+        expr: >-
+          sum by (goal) (rate(rag_goal_missed_total[30m])) / sum by (goal) (rate(rag_goal_requests_total[30m]))
+          / (1 - max by (goal) (rag_goal_target))
+
+      - record: rag:goal_burn:1h
+        expr: >-
+          sum by (goal) (rate(rag_goal_missed_total[1h])) / sum by (goal) (rate(rag_goal_requests_total[1h]))
+          / (1 - max by (goal) (rag_goal_target))
+
+      - record: rag:goal_burn:6h
+        expr: >-
+          sum by (goal) (rate(rag_goal_missed_total[6h])) / sum by (goal) (rate(rag_goal_requests_total[6h]))
+          / (1 - max by (goal) (rag_goal_target))
+
+      - record: rag:goal_burn:3d
+        expr: >-
+          sum by (goal) (rate(rag_goal_missed_total[3d])) / sum by (goal) (rate(rag_goal_requests_total[3d]))
+          / (1 - max by (goal) (rag_goal_target))
+
+      - record: rag:goal_burn:30d
+        expr: >-
+          sum by (goal) (rate(rag_goal_missed_total[30d])) / sum by (goal) (rate(rag_goal_requests_total[30d]))
+          / (1 - max by (goal) (rag_goal_target))
+
+      - record: rag:goal_budget_left:30d
+        expr: 1 - rag:goal_burn:30d
+
+  - name: rag-goals
+    rules:
+      - alert: RagGoalBurnsFast
+        expr: >-
+          (rag:goal_burn:1h > 14.4 and rag:goal_burn:5m > 14.4
+          and on (goal) sum by (goal) (increase(rag_goal_requests_total[1h])) >= 20)
+          or
+          (rag:goal_burn:6h > 6 and rag:goal_burn:30m > 6
+          and on (goal) sum by (goal) (increase(rag_goal_requests_total[6h])) >= 60)
+        labels:
+          severity: critical
+        annotations:
+          summary: "The goal {{ $labels.goal }} is missed far too often"
+          description: >-
+            The budget for 30 days is used up {{ $value | printf "%.0f" }} times too fast. For search_works and
+            answer_works, look at /health/resilience and at the model server. For the two about speed, check the traffic
+            and if somebody adds large documents. If it began after a change, undo the change first.
+
+      - alert: RagGoalBurnsSlowly
+        expr: >-
+          rag:goal_burn:3d > 1 and rag:goal_burn:6h > 1
+          and on (goal) sum by (goal) (increase(rag_goal_requests_total[3d])) >= 500
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The goal {{ $labels.goal }} will be missed if it goes on like this"
+          description: >-
+            The budget for 30 days is used up {{ $value | printf "%.1f" }} times too fast. Nobody has to get up at
+            night, but it needs work this week.

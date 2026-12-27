@@ -10,7 +10,7 @@ from app.config import settings
 from app.guardrails.security import guardrails
 from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
-from app.observability import otel
+from app.observability import otel, service_goals
 from app.observability.metrics import llm_circuit_breaker
 from app.prompts import prompt
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
@@ -288,6 +288,7 @@ def _build_extractive_fallback_answer(
     web_results: str,
 ) -> str:
     """Deterministic citation-grounded synthesis used when the local Ollama LLM is offline or unreachable."""
+    service_goals.note_fallback()
     if relevant_chunks:
         internal_lines = []
         for idx, chk in enumerate(relevant_chunks, start=1):

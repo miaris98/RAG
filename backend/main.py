@@ -57,6 +57,7 @@ from app.models import (
 from app.observability import otel, quality
 from app.observability.feedback import feedback_store
 from app.observability.metrics import metrics_collector
+from app.observability.service_goals import ServiceGoals
 from app.observability.tracing import trace_collector
 from app.resilience import (
     bulkhead_registry,
@@ -117,6 +118,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(APIGatewayMiddleware)
+app.add_middleware(ServiceGoals)
 app.add_route("/mcp", mcp_endpoint, include_in_schema=False)
 
 
