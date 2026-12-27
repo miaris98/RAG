@@ -5,9 +5,12 @@ with a real Milvus.
 """
 
 import json
+import re
+from operator import mul
 
 import pytest
 from api_client import signed_client
+from pymilvus import DataType
 
 import main
 from app.data.erasure import erase_document
@@ -15,40 +18,89 @@ from app.guardrails.audit import audit_logger
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import CDCEventRequest, DocumentInput
 from app.retrieval import milvus_copy
-from app.retrieval.hybrid import retrieval_engine
+from app.retrieval.hybrid import cosine_similarity, retrieval_engine
 from app.retrieval.milvus_copy import MilvusCopy
 
 
 class FakeMilvus:
     def __init__(self, fields=milvus_copy.FIELDS):
         self.up, self.fields, self.rows = True, fields, None
+        self.searches, self.lost = [], 0
+        self.index, self.metric, self.loaded, self.id_type = "IVF_FLAT", "IP", True, DataType.VARCHAR
 
-    def has_collection(self, name):
+    def create(self):
+        self.rows, self.id_type = {}, DataType.VARCHAR
+
+    def has_collection(self, name, timeout):
+        """No call may leave the timeout out: the client then waits for hours if Milvus hangs."""
         return self.rows is not None
 
-    def describe_collection(self, name):
-        return {"fields": [{"name": field} for field in self.fields]}
+    def describe_collection(self, name, timeout):
+        return {"fields": [{"name": field, "type": self.id_type} for field in self.fields]}
 
-    def drop_collection(self, name):
+    def drop_collection(self, name, timeout):
         self.rows = None
 
-    def upsert(self, collection_name, data):
+    def upsert(self, collection_name, data, timeout):
         for row in data:
+            assert self.id_type == DataType.VARCHAR, "Milvus refuses a text where it expects a number"
             assert set(row) == set(self.fields), "Milvus refuses unknown and missing fields"
             self.rows[row["id"]] = dict(row)
 
-    def query(self, collection_name, filter, output_fields, limit, consistency_level):
+    def query(self, collection_name, filter, output_fields, consistency_level, timeout, limit=None):
+        assert consistency_level == "Strong"
+        if output_fields == ["count(*)"]:
+            return [{"count(*)": len(self.rows)}]
         name, value = filter.split(" == ", 1)
-        assert name == "doc_id" and output_fields == ["id"] and consistency_level == "Strong"
+        assert name == "doc_id" and output_fields == ["id"]
         return [{"id": key} for key, row in self.rows.items() if row["doc_id"] == json.loads(value)][:limit]
 
-    def delete(self, collection_name, ids):
+    def list_indexes(self, collection_name, timeout):
+        return [self.index] if self.index else []
+
+    def describe_index(self, collection_name, index_name, timeout):
+        return {"index_type": self.index, "metric_type": self.metric}
+
+    def drop_index(self, collection_name, index_name, timeout):
+        assert not self.loaded, "Milvus refuses this while the collection is in use"
+        self.index = None
+
+    def create_index(self, collection_name, index_params, timeout):
+        [index] = [index.to_dict() for index in index_params]
+        self.index, self.metric = index["index_type"], index["metric_type"]
+
+    def release_collection(self, collection_name, timeout):
+        self.loaded = False
+
+    def load_collection(self, collection_name, timeout):
+        self.loaded = self.index is not None
+
+    def search(self, collection_name, data, filter, limit, timeout, **options):
+        """Knows exactly one form of filter, and like Milvus it returns nothing that the filter excludes.
+
+        An index looks at a part of the vectors only, so it can miss some (`lost`). With all groups it misses nothing.
+        """
+        assert options["search_params"]["metric_type"] == self.metric, "Milvus refuses another metric"
+        thorough = options["search_params"]["params"]["nprobe"] == milvus_copy.GROUPS
+        tenant, roles = re.fullmatch(r"tenant_id == (\".*\") and access_roles in (\[.*\])", filter).groups()
+        tenant, roles = json.loads(tenant), json.loads(roles)
+        allowed = [row for row in self.rows.values() if row["tenant_id"] == tenant and row["access_roles"] in roles]
+        found = []
+        for vector in data:
+            assert all(len(row["vector"]) == len(vector) for row in allowed), "Milvus refuses another dimension"
+            hits = [{"id": row["id"], "distance": sum(map(mul, vector, row["vector"]))} for row in allowed]
+            found.append(sorted(hits, key=lambda hit: -hit["distance"])[0 if thorough else self.lost :][:limit])
+        self.searches.append(found)
+        return found
+
+    def delete(self, collection_name, ids, timeout):
         """Milvus 2.3 deletes only by primary key, so it takes no filter here."""
         for key in ids:
             del self.rows[key]
 
-    def query_iterator(self, collection_name, batch_size, output_fields, **options):
+    def query_iterator(self, collection_name, batch_size, output_fields, timeout, **options):
         assert options["consistency_level"] == "Strong", "otherwise Milvus may still show what was just erased"
+        assert (self.index, self.metric) != ("IVF_FLAT", "COSINE"), "Milvus 2.3 does not return these vectors"
         rows = [{name: row[name] for name in output_fields} for row in self.rows.values()]
         parts = [rows[start : start + batch_size] for start in range(0, len(rows), batch_size)] + [[]]
 
@@ -70,7 +122,7 @@ def milvus(monkeypatch, tmp_path):
     fake = FakeMilvus()
     monkeypatch.setattr(MilvusCopy, "_reachable", staticmethod(lambda: fake.up))
     monkeypatch.setattr(MilvusCopy, "_client", lambda self: fake)
-    monkeypatch.setattr(MilvusCopy, "_create", lambda self, client, dimension: setattr(fake, "rows", {}))
+    monkeypatch.setattr(MilvusCopy, "_create", lambda self, client, dimension: fake.create())
     monkeypatch.setattr(milvus_copy, "RETRY_S", 0.0)
     fake.notes = tmp_path / "erasures.sqlite"
     restart(monkeypatch, fake)

@@ -6,7 +6,7 @@
 ---
 
 ## Article I — Pre-Filtered Multi-Tenant RBAC (Zero Recall Starvation, Zero Leakage)
-1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`.
+1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`. When Milvus does the dense search, tenant and roles MUST be part of the query itself, and the app MUST drop every hit that is not in its own list of allowed passages.
 2. Post-retrieval filtering is strictly prohibited because it risks both unauthorized data exposure and empty top-$K$ result sets (recall starvation).
 3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries. While an A/B test runs, they MUST also hold the variant, or the two variants would share answers.
 4. Peer agent requests arriving via Google A2A (`POST /a2a`) MUST enforce **Anti-Confused-Deputy role ceilings** (`PEER_AGENT_ROLE_CEILINGS`), intersecting requested roles with the peer's maximum permitted role ceiling and with the roles in its signed token. The name of the peer is the subject of that token.

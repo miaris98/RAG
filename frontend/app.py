@@ -329,13 +329,14 @@ def format_pipeline_trace_markdown(trace: Optional[Dict[str, Any]], tools: list)
     ]
 
     if funnel:
+        dense_where = f" ({funnel['dense_search_in']})" if funnel.get("dense_search_in") else ""  # milvus or memory
         lines.extend(
             [
                 "",
                 "#### 8-Stage Retrieval Candidate Funnel",
                 f"`Corpus: {funnel.get('total_corpus_chunks', 0)}` → "
                 f"`RBAC Authorized: {funnel.get('rbac_authorized_chunks', 0)}` → "
-                f"`Dense/BM25/Graph: {funnel.get('dense_candidates_count', 0)}/{funnel.get('sparse_candidates_count', 0)}/{funnel.get('graph_candidates_count', 0)}` → "
+                f"`Dense{dense_where}/BM25/Graph: {funnel.get('dense_candidates_count', 0)}/{funnel.get('sparse_candidates_count', 0)}/{funnel.get('graph_candidates_count', 0)}` → "
                 f"`RRF Pool: {funnel.get('rrf_fused_pool_count', 0)}` → "
                 f"`Parent Windows: {funnel.get('parent_promoted_count', 0)}` → "
                 f"`CRAG Relevant: {funnel.get('crag_relevant_count', 0)}` → "

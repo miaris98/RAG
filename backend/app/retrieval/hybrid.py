@@ -1,6 +1,6 @@
 """Tri-Modal Hybrid Retrieval Engine with Pre-Filtered RBAC:
 - Stage 0: Pre-Filtered Multi-Tenant & Role-Based Access Control (prevents recall starvation)
-- Stage 1A: Dense Vector Similarity Search (Milvus + Cosine ANN)
+- Stage 1A: Dense Vector Similarity Search (in Milvus, with the rights in the query; in memory if Milvus cannot)
 - Stage 1B: Sparse Lexical Search (BM25Okapi over technical/alphanumeric tokens)
 - Stage 1C: Entity Knowledge Graph 1-Hop Traversal (GraphRAG)
 - Stage 1D: Reciprocal Rank Fusion (RRF, k=60) + Parent-Child Small-to-Big Promotion
@@ -16,7 +16,7 @@ from app.config import settings
 from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
-from app.retrieval.milvus_copy import EVERYTHING, MilvusCopy
+from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, stored_roles
 from app.retrieval.postprocessor import context_postprocessor
 from app.retrieval.reranker import CrossEncoderReranker, tokenize_content_words
 from app.retrieval.semantic_ids import compute_semantic_id, compute_shard_id
@@ -144,7 +144,7 @@ class HybridRetrievalEngine:
                 self._register(chk, vec)
 
             self._rebuild_bm25()
-            self._stored.save(new_chunks, self._dense_vectors)
+            self._stored.save(zip(new_chunks, vectors))
             return len(new_chunks), skipped
 
     def _rebuild_bm25(self) -> None:
@@ -169,12 +169,50 @@ class HybridRetrievalEngine:
     def _load_stored_copy(self) -> None:
         """Every public method that looks at the documents calls this first, so none of them misses a stored one."""
         with self._lock:
-            chunks = [chunk for chunk in self._stored.catch_up() if chunk.chunk_id not in self._chunks_by_id]
-            if chunks:
-                vectors = ModelRegistry.get_embeddings().embed_documents([chunk.content for chunk in chunks])
-                for chunk, vector in zip(chunks, vectors):
+            stored = [one for one in self._stored.catch_up() if one[0].chunk_id not in self._chunks_by_id]
+            if stored:
+                for chunk, vector in self._with_vectors_of_this_model(stored):
                     self._register(chunk, vector)
                 self._rebuild_bm25()
+
+    def _with_vectors_of_this_model(self, stored: List[Stored]) -> List[Stored]:
+        """Somebody may have changed the embedding model. A sample shows it, and then all vectors are made again."""
+        embedder = ModelRegistry.get_embeddings()
+        sample = stored[:: max(1, len(stored) // SAMPLE)][:SAMPLE]
+        fresh = embedder.embed_documents([chunk.content for chunk, _ in sample])
+        if all(
+            # late chunking mixes the vector of the whole document into each passage
+            cosine_similarity(new, old) > (0.7 if chunk.metadata.get("late_chunking_applied") else 0.99)
+            for new, (chunk, old) in zip(fresh, sample)
+        ):
+            return stored
+        chunks = [chunk for chunk, _ in stored]
+        renewed = list(zip(chunks, embedder.embed_documents([chunk.content for chunk in chunks])))
+        if len(fresh[0]) == len(stored[0][1]):
+            self._stored.save(renewed)
+        else:
+            self._stored.refuse_vectors()
+        return renewed
+
+    def _dense_rankings(
+        self, vectors: List[List[float]], authorized: Set[str], tenant_id: str, milvus_can_filter: bool
+    ) -> Tuple[List[List[Tuple[str, float]]], str]:
+        """For each vector the most similar passages, and where they were searched."""
+
+        def in_memory(vector: List[float], ids: Set[str]) -> Dict[str, float]:
+            return {cid: cosine_similarity(vector, self._dense_vectors[cid]) for cid in self._chunk_order if cid in ids}
+
+        limit, found = settings.retrieval_top_k_dense, None
+        extra = authorized & self._stored.not_stored  # Milvus does not have these
+        if milvus_can_filter:
+            roles = {stored_roles(self._chunks_by_id[cid]) for cid in authorized}
+            found = self._stored.search(vectors, tenant_id, roles, authorized - extra, limit)
+        where = "memory" if found is None else "milvus"
+        if found is None:
+            found = [in_memory(vector, authorized) for vector in vectors]
+        elif extra:
+            found = [{**hits, **in_memory(vector, extra)} for vector, hits in zip(vectors, found)]
+        return [sorted(hits.items(), key=lambda hit: hit[1], reverse=True)[:limit] for hits in found], where
 
     def _authorized_chunk_ids(
         self,
@@ -293,6 +331,7 @@ class HybridRetrievalEngine:
             t_dense = time.perf_counter()
             dense_ranks_per_chunk: Dict[str, int] = {}
             dense_scores_per_chunk: Dict[str, float] = {}
+            dense_search_in = None
             if mode in ("dense", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank"):
                 from app.resilience import bulkhead_registry, chaos_controller
 
@@ -300,15 +339,14 @@ class HybridRetrievalEngine:
                     with bulkhead_registry.get("milvus_vector").slot(timeout_sec=0.2):
                         chaos_controller.maybe_inject("milvus")
                         embedder = ModelRegistry.get_embeddings()
-                        for q in clean_queries:
-                            q_vec = embedder.embed_query(q)
-                            scored = [
-                                (cid, cosine_similarity(q_vec, self._dense_vectors[cid]))
-                                for cid in self._chunk_order
-                                if cid in authorized_ids
-                            ]
-                            scored.sort(key=lambda x: x[1], reverse=True)
-                            for rank_idx, (cid, sim) in enumerate(scored[: settings.retrieval_top_k_dense], start=1):
+                        rankings, dense_search_in = self._dense_rankings(
+                            [embedder.embed_query(q) for q in clean_queries],
+                            authorized_ids,
+                            tenant_id,
+                            milvus_can_filter=not semantic_id_prefix,  # it does not know the semantic ids
+                        )
+                        for ranking in rankings:
+                            for rank_idx, (cid, sim) in enumerate(ranking, start=1):
                                 if cid not in dense_ranks_per_chunk or rank_idx < dense_ranks_per_chunk[cid]:
                                     dense_ranks_per_chunk[cid] = rank_idx
                                 if cid not in dense_scores_per_chunk or sim > dense_scores_per_chunk[cid]:
@@ -512,6 +550,7 @@ class HybridRetrievalEngine:
                 "pruned_shards_count": pruned_shards_count,
                 "semantic_clusters_hit": sorted({c.semantic_id for c in final_chunks if c.semantic_id}),
                 "dense_candidates_count": len(dense_ranks_per_chunk),
+                "dense_search_in": dense_search_in,
                 "sparse_candidates_count": len(sparse_ranks_per_chunk),
                 "graph_candidates_count": len(graph_ranks_per_chunk),
                 "rrf_fused_pool_count": raw_candidates_count,
@@ -640,6 +679,7 @@ class HybridRetrievalEngine:
             self._shard_index.clear()
             self._semantic_clusters.clear()
             self._bm25 = None
+            self._stored.forget()
             entity_graph.clear()
 
 

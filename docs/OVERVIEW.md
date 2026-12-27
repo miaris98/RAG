@@ -24,7 +24,7 @@ Implemented in [`backend/app/retrieval/hybrid.py`](../backend/app/retrieval/hybr
 - **What:**
   1. **Stage 0 Pre-Filtering:** Airbnb-style tenant shard routing (`shard_<tenant>_<0|1>` via SHA-256), optional 4-level Spotify Semantic ID prefix (`sem.<domain>.<topic>.c<00-15>` via domain lexicon + 4-bit LSH over the dense vector), and RBAC role intersection (`chunk_roles & caller_roles`).
   2. **Tri-Modal Scoring (`dense`, `sparse`, `hybrid_rrf`, `hybrid_rerank`, `hybrid_graph_rerank`):**
-     - **Dense:** Cosine similarity (`[-1.0, 1.0]`) on `384`-d embeddings, top `10`.
+     - **Dense:** Cosine similarity (`[-1.0, 1.0]`) on `384`-d embeddings, top `10`. It runs in Milvus with tenant and roles in the query, or in memory if Milvus is down.
      - **Sparse:** `PurePythonBM25Okapi` (`k1=1.5`, `b=0.75`, smoothed Robertson-Sparck Jones IDF) over `tokenize_content_words` (preserves technical tokens such as `err_ledger_9042`), top `10`.
      - **Entity Knowledge Graph:** 1-hop bipartite `Chunk <-> Entity` + `Entity <-> Entity` co-occurrence (`1.0` direct match + `0.35` neighbor propagation).
   3. **Fusion & Ranking Boosts:** Rank-based **RRF (`k=60`)** (`dense_weight=1.0`, `sparse_weight=1.0`, `graph_weight=0.85`) multiplied by **freshness decay** (`0.85 + 0.15 * exp(-0.004 * min(age_days, 365))`) and **version precedence** (`1.0 + 0.04 * min(version - 1, 10)`), followed by parent deduplication (`existing + 0.15 * sibling`).
@@ -50,10 +50,10 @@ Implemented in [`backend/app/retrieval/embeddings.py`](../backend/app/retrieval/
 
 Implemented in [`backend/app/retrieval/hybrid.py`](../backend/app/retrieval/hybrid.py) and [`docker-compose.yml`](../docker-compose.yml).
 
-- **What:** **Milvus Standalone (`v2.3.0`)** backed by **etcd (`v3.5.0`)**, **MinIO**, and **Attu (`v2.3.0`)** (`rag_documents` collection, `metric_type="COSINE"`, `auto_id=False`).
-- **How it operates in code:** `add_chunks` upserts vectors and RBAC metadata into Milvus when reachable, and `milvus_copy.py` loads all stored records after a restart and repeats erasures that Milvus missed; **live `retrieve()` computes `cosine_similarity(q_vec, self._dense_vectors[cid])` in-memory** over `authorized_ids`, falling back cleanly when Milvus is offline (`L2_LOCAL_HYBRID_FALLBACK`).
-- **Why:** Enables full Docker/Milvus persistence and Attu inspection while allowing zero-infra unit tests and local `.venv` demos to run identically.
-- **Tradeoffs:** In-memory cosine scan + `limit=100` hydration fits local/showcase corpora, whereas horizontal multi-replica scaling or >100k chunks requires pushing ANN vector search and boolean RBAC filter expressions directly into `MilvusClient.search(..., filter=...)` (plus Milvus 2.4+ Sparse/SPLADE vectors for distributed lexical search).
+- **What:** **Milvus Standalone (`v2.3.0`)** backed by **etcd (`v3.5.0`)**, **MinIO**, and **Attu (`v2.3.0`)** (`rag_documents` collection, index `IVF_FLAT` with `nlist=1024` and `nprobe=256`, `metric_type="IP"` on vectors of length 1, `auto_id=False`).
+- **How it operates in code:** `add_chunks` upserts vectors, texts and access rights into Milvus. `retrieve()` sends all versions of a question in one `MilvusClient.search` with the filter `tenant_id == ... and access_roles in [...]`. Every hit is checked once more against `authorized_ids`. If fewer passages come back than there should be, Milvus searches all groups of the index, and after that the memory answers. The memory also answers if Milvus is down or still has to erase something (`L2_LOCAL_HYBRID_FALLBACK`). After a restart, `milvus_copy.py` loads all stored passages with their vectors and repeats erasures that Milvus missed.
+- **Why:** The index and the filter are in the database, which can grow on its own and serve several API processes. The fallback keeps unit tests and local `.venv` demos free of infrastructure. `IVF_FLAT` was chosen by measurement: the default index (HNSW) lost most passages for callers with few rights ([numbers](BASELINE.md#dense-search-in-milvus)).
+- **Tradeoffs:** To miss nothing, the search looks at a quarter of the index groups, so its time still grows with the corpus. BM25, the entity graph and a copy of the passages are still in the memory of every API process. More replicas or millions of passages need them outside as well, for example with sparse vectors in Milvus 2.4+ or with OpenSearch.
 
 ---
 

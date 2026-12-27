@@ -1,4 +1,7 @@
-"""The copy of the index in Milvus. The search uses the index in memory; the copy only survives a restart.
+"""Milvus does the dense search, with the access rights in the query, and keeps the passages after a restart.
+
+The memory holds the same passages for the keyword search and the entity graph. It also does the dense search
+whenever Milvus cannot: if it is down, or still has to erase something.
 
 An erased document must disappear here too, even if Milvus is down at that moment. So every erasure is first noted
 in a small local file, and crossed out when Milvus has done it. The notes hold ids and no texts.
@@ -7,21 +10,48 @@ in a small local file, and crossed out when Milvus has done it. The notes hold i
 from __future__ import annotations
 
 import json
+import math
 import socket
 import sqlite3
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from app.config import settings
 from app.models import ChunkRecord
 
-RETRY_S = 60.0  # how often the app looks for a Milvus that did not answer
+RETRY_S = 15.0  # so long the app does not ask a Milvus that did not answer
+# Every call needs one of these. Without it, the client waits for hours if Milvus hangs.
+SEARCH_TIMEOUT_S = 2.0
+TIMEOUT_S = 10.0
 BATCH = 500
+# The index sorts the vectors into groups, and a search looks at the nearest ones. The index that Milvus would choose
+# by itself (HNSW) misses many passages, or all, if the caller may read only a few. docs/BASELINE.md has the numbers.
+INDEX, GROUPS, SEARCHED_GROUPS = "IVF_FLAT", 1024, 256
+# The product of two vectors of length 1 is their cosine similarity. With the metric COSINE, Milvus 2.3 does not return
+# the stored vectors once the index is ready, so the app would find no documents after a restart.
+METRIC = "IP"
+SAMPLE = 20  # so many stored vectors are compared with the embedding model after a start
 EVERYTHING = "*"
 SHORT, LONG = ("title", "source", "section", "access_roles"), ("content", "parent_content", "metadata")
-FIELDS = ("id", "vector", "doc_id", "parent_id", "tenant_id", *SHORT, *LONG)
+LENGTHS = {
+    **dict.fromkeys(("doc_id", "parent_id", "tenant_id"), 256),
+    **dict.fromkeys(SHORT, 1024),
+    **dict.fromkeys(LONG, 65535),
+}
+FIELDS = ("id", "vector", *LENGTHS)
+
+Stored = Tuple[ChunkRecord, List[float]]
+
+
+def stored_roles(chunk: ChunkRecord) -> str:
+    return ",".join(chunk.access_roles)
+
+
+def of_length_one(vector: List[float]) -> List[float]:
+    length = math.sqrt(sum(value * value for value in vector))
+    return vector if length == 0 or abs(length - 1) < 1e-6 else [value / length for value in vector]
 
 
 class MilvusCopy:
@@ -30,7 +60,11 @@ class MilvusCopy:
         self._notes_path = notes_path or settings.erasures_db
         self._notes: Optional[sqlite3.Connection] = None
         self._lock = threading.RLock()
+        self._connection: Any = None
         self._loaded = False
+        self._usable = True  # False if the stored vectors come from a model with another vector length
+        self._waiting: Dict[str, Stored] = {}  # added while Milvus was down
+        self._too_odd: Set[str] = set()  # passages that Milvus cannot hold
         self._next_try = 0.0
 
     # --- the connection ---
@@ -46,7 +80,7 @@ class MilvusCopy:
     def _client(self) -> Any:
         from pymilvus import MilvusClient
 
-        return MilvusClient(uri=f"http://{settings.milvus_host}:{settings.milvus_port}", timeout=10)
+        return MilvusClient(uri=f"http://{settings.milvus_host}:{settings.milvus_port}", timeout=TIMEOUT_S)
 
     def _create(self, client: Any, dimension: int) -> None:
         """Our chunk ids are texts, so the schema must say so. The short form of create_collection expects numbers."""
@@ -55,34 +89,70 @@ class MilvusCopy:
         schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
         schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=256)
         schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=dimension)
-        for names, length in ((("doc_id", "parent_id", "tenant_id"), 256), (SHORT, 1024), (LONG, 65535)):
-            for name in names:
-                schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=length)
-        index = client.prepare_index_params()
-        index.add_index(field_name="vector", index_type="AUTOINDEX", metric_type="COSINE")
-        client.create_collection(collection_name=settings.milvus_collection, schema=schema, index_params=index)
+        for name, length in LENGTHS.items():
+            schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=length)
+        client.create_collection(
+            collection_name=settings.milvus_collection,
+            schema=schema,
+            index_params=self._index_params(),
+            timeout=3 * TIMEOUT_S,
+        )
+
+    @staticmethod
+    def _index_params() -> Any:
+        from pymilvus import MilvusClient
+
+        params = MilvusClient.prepare_index_params()
+        params.add_index(field_name="vector", index_type=INDEX, metric_type=METRIC, params={"nlist": GROUPS})
+        return params
+
+    def _prepare(self, client: Any) -> bool:
+        """Makes a collection of an older version fit. False means that there is nothing to load."""
+        from pymilvus import DataType
+
+        name = settings.milvus_collection
+        if not client.has_collection(name, timeout=TIMEOUT_S):
+            return False
+        fields = client.describe_collection(name, timeout=TIMEOUT_S)["fields"]
+        if any(field["name"] == "id" and field["type"] != DataType.VARCHAR for field in fields):
+            # The first version made it with numbers as ids. Milvus refused every passage, so it must be empty
+            count = {"filter": "", "output_fields": ["count(*)"], "consistency_level": "Strong"}
+            if client.query(name, timeout=TIMEOUT_S, **count)[0]["count(*)"]:
+                raise ValueError(f"{name} holds data of another program. Set MILVUS_COLLECTION to another name.")
+            client.drop_collection(name, timeout=TIMEOUT_S)
+            return False
+        indexes = client.list_indexes(name, timeout=TIMEOUT_S)
+        kinds = [client.describe_index(name, index, timeout=TIMEOUT_S) for index in indexes]
+        if [(kind["index_type"], kind["metric_type"]) for kind in kinds] != [(INDEX, METRIC)]:  # the passages stay
+            client.release_collection(name, timeout=TIMEOUT_S)
+            for index in indexes:
+                client.drop_index(name, index, timeout=TIMEOUT_S)
+            client.create_index(name, self._index_params(), timeout=3 * TIMEOUT_S)
+        client.load_collection(name, timeout=3 * TIMEOUT_S)
+        return True
 
     @staticmethod
     def _fields(client: Any) -> List[str]:
         """A collection from before December 2026 has no field for the metadata."""
-        found = {field["name"] for field in client.describe_collection(settings.milvus_collection)["fields"]}
+        collection = client.describe_collection(settings.milvus_collection, timeout=TIMEOUT_S)
+        found = {field["name"] for field in collection["fields"]}
         return [name for name in FIELDS if name in found]
 
     def _use(self, action: Any) -> Any:
-        """Runs action(client). None means that Milvus did not answer or refused."""
-        self.connected = self._reachable()
-        if not self.connected:
+        """Runs action(client). None means that Milvus did not answer or refused. Then it is left alone for a while."""
+        if time.monotonic() < self._next_try:
             return None
-        try:
-            client = self._client()
+        if self._reachable():
             try:
-                return action(client)
-            finally:
-                client.close()
-        except Exception as error:
-            self.connected = False
-            print(f"[MilvusCopy] Milvus did not work, the index in memory goes on: {error}", file=sys.stderr)
-            return None
+                self._connection = self._connection or self._client()
+                self._connection.has_collection(settings.milvus_collection, timeout=SEARCH_TIMEOUT_S)  # it may hang
+                self.connected = True
+                return action(self._connection)
+            except Exception as error:
+                self._connection = None
+                print(f"[MilvusCopy] Milvus did not work, the memory helps out: {error}", file=sys.stderr)
+        self.connected, self._next_try = False, time.monotonic() + RETRY_S
+        return None
 
     # --- erasing ---
 
@@ -93,7 +163,7 @@ class MilvusCopy:
                 self._notes = sqlite3.connect(self._notes_path, check_same_thread=False)
                 self._notes.execute(table)
             except sqlite3.Error as error:  # such as a read-only disk, which must not stop the search
-                print(f"[MilvusCopy] open erasures are only remembered until the next restart: {error}", file=sys.stderr)
+                print(f"[MilvusCopy] open erasures are lost at the next restart: {error}", file=sys.stderr)
                 self._notes = sqlite3.connect(":memory:", check_same_thread=False)
                 self._notes.execute(table)
         return self._notes
@@ -104,13 +174,15 @@ class MilvusCopy:
     def _finish_erasures(self, client: Any) -> List[str]:
         done, collection = [], settings.milvus_collection
         for doc_id in self._open_erasures():
-            if client.has_collection(collection):
+            if client.has_collection(collection, timeout=TIMEOUT_S):
                 if doc_id == EVERYTHING:
-                    client.drop_collection(collection)
+                    client.drop_collection(collection, timeout=TIMEOUT_S)
+                    self._usable = True
                 else:  # json.dumps, so that no id can add its own conditions to the filter
                     rows = {"filter": f"doc_id == {json.dumps(doc_id)}", "output_fields": ["id"], "limit": BATCH}
-                    while found := client.query(collection, consistency_level="Strong", **rows):
-                        client.delete(collection, ids=[row["id"] for row in found])  # Milvus 2.3 knows no other way
+                    while found := client.query(collection, consistency_level="Strong", timeout=TIMEOUT_S, **rows):
+                        # Milvus 2.3 deletes only by id
+                        client.delete(collection, ids=[row["id"] for row in found], timeout=TIMEOUT_S)
             with self._db() as db:
                 db.execute("DELETE FROM erasures WHERE doc_id = ?", (doc_id,))
             done.append(doc_id)
@@ -130,68 +202,141 @@ class MilvusCopy:
         with self._lock:
             with self._db() as db:
                 db.execute("INSERT OR REPLACE INTO erasures VALUES (?, ?)", (doc_id, time.time()))
+            for key, (chunk, _) in list(self._waiting.items()):
+                if doc_id in (chunk.doc_id, EVERYTHING):
+                    del self._waiting[key]
             self._use(self._finish_erasures)
             return "waiting for Milvus" if doc_id in self._open_erasures() else "erased"
 
+    # --- searching ---
+
+    def search(
+        self, vectors: List[List[float]], tenant_id: str, roles: Iterable[str], allowed: Set[str], limit: int
+    ) -> Optional[List[Dict[str, float]]]:
+        """For each vector the best passages with their similarity. None means that the memory has to search.
+
+        `roles` holds the role lists that the caller may read, in the form of stored_roles(). Milvus filters while it
+        searches, so passages that the caller may not read cannot take the places of the others. `allowed` holds the
+        ids of the passages that remain. It checks the filter, and shows if the index missed something.
+        """
+
+        def ask(client: Any) -> Optional[List[Dict[str, float]]]:
+            for groups in (SEARCHED_GROUPS, GROUPS):
+                answers = client.search(
+                    settings.milvus_collection,
+                    data=[of_length_one(vector) for vector in vectors],
+                    # json.dumps, so that no name can add its own conditions to the filter
+                    filter=f"tenant_id == {json.dumps(tenant_id)} and access_roles in {json.dumps(sorted(roles))}",
+                    limit=limit,
+                    search_params={"metric_type": METRIC, "params": {"nprobe": groups}},
+                    # It sees what this program has just written. "Strong" also sees other programs, but takes 0.2 s
+                    consistency_level="Session",
+                    timeout=SEARCH_TIMEOUT_S,
+                )
+                found = [{hit["id"]: hit["distance"] for hit in hits if hit["id"] in allowed} for hits in answers]
+                if all(len(hits) >= min(limit, len(allowed)) for hits in found):
+                    return found
+            return None
+
+        with self._lock:
+            if not (self.connected and self._loaded and self._usable) or self._open_erasures():
+                return None
+            return self._use(ask)
+
+    @property
+    def not_stored(self) -> Set[str]:
+        """These passages are only in the memory, so a search in Milvus misses them."""
+        return self._too_odd | set(self._waiting)
+
     # --- storing and loading ---
 
-    def save(self, chunks: List[ChunkRecord], vectors: Dict[str, List[float]]) -> None:
-        def store(client: Any) -> None:
-            self._finish_late_erasures(client)  # first, or it would erase a document that was added again
-            if not client.has_collection(settings.milvus_collection):
-                self._create(client, len(vectors[chunks[0].chunk_id]))
-            fields = self._fields(client)
-            rows = [
-                {
-                    **chunk.model_dump(include={"doc_id", "parent_id", "tenant_id", *SHORT, "content", "parent_content"}),
-                    "id": chunk.chunk_id,
-                    "vector": vectors[chunk.chunk_id],
-                    "access_roles": ",".join(chunk.access_roles),
-                    "metadata": json.dumps(chunk.metadata, default=str),
-                }
-                for chunk in chunks
-            ]
-            client.upsert(settings.milvus_collection, data=[{name: row[name] for name in fields} for row in rows])
-
+    def save(self, stored: Iterable[Stored]) -> None:
         with self._lock:
-            self._use(store)
+            for chunk, vector in stored:
+                fits = all(len(str(text).encode("utf-8")) <= LENGTHS[name] for name, text in self._row(chunk).items())
+                if fits and not any("," in role for role in chunk.access_roles):
+                    self._waiting[chunk.chunk_id] = (chunk, vector)
+                else:
+                    self._too_odd.add(chunk.chunk_id)
+                    message = f"[MilvusCopy] Milvus cannot hold {chunk.chunk_id}. It is gone after a restart."
+                    print(message, file=sys.stderr)
+            if self._usable:
+                self._use(self._store_waiting)
 
-    def catch_up(self) -> List[ChunkRecord]:
-        """After a start, everything that Milvus holds. Later nothing, but it repeats erasures that Milvus missed."""
+    @staticmethod
+    def _row(chunk: ChunkRecord) -> Dict[str, str]:
+        texts = chunk.model_dump(include=set(LENGTHS) - {"access_roles", "metadata"})
+        return {**texts, "access_roles": stored_roles(chunk), "metadata": json.dumps(chunk.metadata, default=str)}
+
+    def _store_waiting(self, client: Any) -> None:
+        self._finish_late_erasures(client)  # first, or it would erase a document that was added again
+        waiting = list(self._waiting.items())
+        if waiting and not client.has_collection(settings.milvus_collection, timeout=TIMEOUT_S):
+            self._create(client, len(waiting[0][1][1]))
+        fields = self._fields(client) if waiting else []
+        for start in range(0, len(waiting), BATCH):
+            part = waiting[start : start + BATCH]
+            rows = [{"id": key, "vector": of_length_one(vec), **self._row(chunk)} for key, (chunk, vec) in part]
+            rows = [{name: row[name] for name in fields} for row in rows]
+            client.upsert(settings.milvus_collection, data=rows, timeout=TIMEOUT_S)
+            for key, _ in part:
+                del self._waiting[key]
+
+    def forget(self) -> None:
+        """The memory was cleared, so nothing is waiting any more. What Milvus holds stays."""
         with self._lock:
-            if (self._loaded and not self._open_erasures()) or time.monotonic() < self._next_try:
-                return []
-            self._next_try = time.monotonic() + RETRY_S
-            return self._use(self._catch_up) or []
+            self._waiting.clear()
+            self._too_odd.clear()
 
-    def _catch_up(self, client: Any) -> List[ChunkRecord]:
+    def refuse_vectors(self) -> None:
+        self._usable = False
+        print(
+            "[MilvusCopy] The vectors in Milvus come from another embedding model, so the memory does the search and "
+            "new documents are not stored. Clear the corpus and add the documents again to change that.",
+            file=sys.stderr,
+        )
+
+    def catch_up(self) -> List[Stored]:
+        """After a start, everything that Milvus holds. Later nothing, but it repeats what Milvus missed."""
+        with self._lock:
+            settled = self._loaded and self.connected and not self._waiting and not self._open_erasures()
+            return [] if settled else self._use(self._catch_up) or []
+
+    def _catch_up(self, client: Any) -> List[Stored]:
         try:
             self._finish_late_erasures(client)
         except Exception as error:  # it stays noted. The other documents must not wait for it
             print(f"[MilvusCopy] an erasure did not work yet: {error}", file=sys.stderr)
+            self._next_try = time.monotonic() + RETRY_S
         erased = set(self._open_erasures())
         rows: List[Dict[str, Any]] = []
-        if not self._loaded and EVERYTHING not in erased and client.has_collection(settings.milvus_collection):
+        if not self._loaded and EVERYTHING not in erased and self._prepare(client):
             parts = client.query_iterator(
                 settings.milvus_collection,
                 batch_size=BATCH,
-                output_fields=[name for name in self._fields(client) if name != "vector"],
+                output_fields=self._fields(client),
                 consistency_level="Strong",
+                timeout=TIMEOUT_S,
             )
             while part := parts.next():
                 rows.extend(part)
             parts.close()
         self._loaded = True
+        if self._usable and not erased:
+            self._store_waiting(client)
         return [
-            ChunkRecord(
-                **{name: row[name] for name in ("doc_id", "parent_id", "tenant_id", "title", "source", "section")},
-                chunk_id=row["id"],
-                access_roles=[role for role in row["access_roles"].split(",") if role],
-                content=row["content"],
-                parent_content=row["parent_content"],
-                chunk_index=number,
-                token_estimate=max(1, len(row["content"].split())),
-                metadata=json.loads(row.get("metadata") or "{}"),
+            (
+                ChunkRecord(
+                    **{name: row[name] for name in ("doc_id", "parent_id", "tenant_id", "title", "source", "section")},
+                    chunk_id=row["id"],
+                    access_roles=[role for role in row["access_roles"].split(",") if role],
+                    content=row["content"],
+                    parent_content=row["parent_content"],
+                    chunk_index=number,
+                    token_estimate=max(1, len(row["content"].split())),
+                    metadata=json.loads(row.get("metadata") or "{}"),
+                ),
+                [float(value) for value in row["vector"]],
             )
             for number, row in enumerate(rows)
             if row["doc_id"] not in erased

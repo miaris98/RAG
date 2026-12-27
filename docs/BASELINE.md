@@ -367,3 +367,55 @@ Until 2026-12-27, the web UI sent no user key, so its users could not join a tes
 I opened the real web UI three times in a real browser (Edge) with an empty profile, and restarted the web UI before the third visit. All three questions carried the same key, and all three ratings carried the id of their answer. A small program played the API there. A separate test uses the real API and checks what is stored.
 
 **What did not work:** In my first version the key was part of the page for questions. Gradio starts the content of a tab only when somebody opens it, so the key did not exist in time. My tests passed, and only the real browser showed it.
+
+## Dense search in Milvus
+
+Until 2026-12-27, a loop in Python compared the question with every vector in memory, and Milvus only kept a copy. Now Milvus does the dense search, with tenant and roles in the query. Checked with a real Milvus 2.3.0 on the same laptop.
+
+The 65 `dev` questions on 5,167 passages, with the finished index in use:
+
+| | Search in memory | Search in Milvus |
+| :-- | --: | --: |
+| Hit rate | 0.7917 | 0.7917 |
+| Evidence recall | 0.6979 | 0.6979 |
+| MRR | 0.7431 | 0.7431 |
+| All evidence in the prompt | 0.6875 | 0.6875 |
+| Forbidden documents returned | 0 | 0 |
+| Questions with other passages | | 0 of 65 |
+| Dense step, median | 636 ms | 41 ms |
+
+The answers do not get better, because the old search was exact. The dense step includes the embedding of the question. The reranker takes about 450 ms, so it is now the slowest step.
+
+### Why not the default index
+
+An index makes the search faster by looking at a part of the vectors. If a caller may read only a few passages, most of that part is forbidden, and too little is left. The table shows how many of the 10 best allowed passages were found.
+
+| Index | All allowed | 1 in 5 allowed |
+| :-- | --: | --: |
+| Default of Milvus (`AUTOINDEX`) | 0.926 | 0.340 |
+| `HNSW`, `ef` 200 | 0.995 | 0.658 |
+| `IVF_FLAT`, 64 of 1,024 groups | 0.997 | 0.939 |
+| `IVF_FLAT`, 256 of 1,024 groups (chosen) | 1.000 | 1.000 |
+
+With the default index, some questions got no passage at all. If fewer passages come back than there should be, the app now searches all groups, and after that the memory answers.
+
+### With 100,000 passages
+
+The vectors are the real ones, multiplied with a little noise, so this data is **synthetic**. Median for one question, without the embedding:
+
+| Passages the caller may read | Milvus | numpy in one process | Of the 10 best found in Milvus |
+| :-- | --: | --: | --: |
+| All | 42 ms | 5.3 ms | 1.000 |
+| 1 in 5 | 17 ms | 1.2 ms | 0.997 |
+| 1 in 100 | 8 ms | 0.2 ms | 0.997 |
+
+So at this size, Milvus is not the fastest way. The old loop was slow because it was written in Python. Milvus pays off when the vectors no longer fit into the memory of one process, or when several processes share them. More than 100,000 passages were not tested.
+
+### What went wrong on the way
+
+- **The first version lost passages.** It used the default index and the tests passed, because a stand-in for Milvus has no index. Only the 65 questions showed it.
+- **The second version would have lost everything after a restart.** With `IVF_FLAT` and the metric `COSINE`, Milvus 2.3 refuses to return the stored vectors as soon as the index is ready. My restart check had passed, because it ran within seconds, before the index was ready. Now the vectors are stored with length 1 and compared with `IP`, which gives the same ranking. The check waits until the index is really in use.
+- **A collection of the first version could hold nothing.** It was made with numbers as ids. The app now replaces it if it is empty, and leaves it alone if it is not.
+- **A Milvus that hangs stopped the whole app,** because the client waits without a limit. Now it costs one question 2 seconds, and Milvus is left alone for 15 seconds.
+
+What is still missing is in the [Known Gaps](../README.md#known-gaps).

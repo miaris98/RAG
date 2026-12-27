@@ -98,11 +98,11 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q42. How is role matching done?** A chunk's `access_roles` are intersected with the caller's `user_roles`, both lowercased. If `user_roles` is omitted, the code falls back to `public`, `engineering`, and `compliance`.
 
-- **Q43. Is the authorization filter applied inside Milvus?** No. `_authorized_chunk_ids` computes the allowed set in Python, and the scorers only consider those IDs. No filter expression is sent to Milvus at query time.
+- **Q43. Is the authorization filter applied inside Milvus?** Yes, for the dense search. The query holds `tenant_id == ... and access_roles in [...]`, so Milvus never ranks a passage that the caller may not read. The roles of a passage are stored as one text such as `engineering,public`, because Milvus 2.3 has no list type. The app therefore sends every stored combination that the caller may read. BM25 and the entity graph use the same set of allowed IDs in Python, and every hit from Milvus is checked against it again.
 
-- **Q44. Does dense search query Milvus?** No. It loops over the in-memory `_dense_vectors` dict and computes cosine similarity for each authorized chunk. Milvus is only written to (`upsert`) and read on first retrieval when the local registry is empty. **[Gap]**
+- **Q44. Does dense search query Milvus?** Yes, since December 2026. All versions of a question go to Milvus in one request. Before that, a Python loop compared every vector in memory. On 5,167 passages the dense step took 636 ms then and 41 ms now, with exactly the same passages for all 65 `dev` questions.
 
-- **Q45. So what does "Milvus offline" change?** Retrieval runs from memory either way. Milvus connectivity mainly changes the degradation label (`L2_LOCAL_HYBRID_FALLBACK` versus `L0`), so the "Milvus dense search" wording in the docs is inaccurate. **[Gap]**
+- **Q45. So what does "Milvus offline" change?** The memory answers. A hanging Milvus costs one question 2 seconds, then it is left alone for 15 seconds. New documents wait in memory and are stored when Milvus is back. The funnel in the web UI shows `Dense (milvus)` or `Dense (memory)`, and the degradation level becomes `L2_LOCAL_HYBRID_FALLBACK`.
 
 - **Q46. How is BM25 implemented?** `PurePythonBM25Okapi` uses smoothed IDF `log(1 + (N − df + 0.5) / (df + 0.5))` and k1=1.5, b=0.75. It scores by looping over every document.
 
@@ -128,11 +128,11 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q57. What happens when no chunk is authorized?** The funnel records zero authorized chunks and `retrieve()` returns an empty list. The CRAG gate then labels the result `insufficient_web_fallback`.
 
-- **Q58. How does the index recover after a restart?** The first call that looks at the documents loads all stored passages from Milvus and rebuilds the vectors, BM25 and the entity graph. Two bugs are fixed: the collection was created with number IDs, so Milvus rejected every write, and only 100 passages came back, so the others stayed in Milvus where nobody could see or erase them.
+- **Q58. How does the index recover after a restart?** The first call that looks at the documents loads all stored passages with their vectors from Milvus and rebuilds BM25 and the entity graph. A sample of 20 is embedded again. If the numbers differ, the model was changed, and all passages are embedded again. Three bugs are fixed: number IDs in the collection, so Milvus rejected every write; only 100 passages came back; and with the metric `COSINE`, Milvus 2.3 stops returning vectors as soon as the index is ready.
 
 - **Q59. What does that imply for GDPR erasure?** The copy must be erased as well, or a restart brings the document back, which it did until December 2026. Now the erasure is noted on disk first, done in Milvus, and then crossed out. If Milvus is down, it is repeated later, and until then the document is not loaded.
 
-- **Q60. Why is in-memory cosine search a problem at scale?** It is O(N) per query, with a Python function per candidate. It is fine for a demo corpus but is the reason dense search must move into Milvus, with the authorization filter pushed down, for real scale.
+- **Q60. Why is in-memory cosine search a problem at scale?** It is O(N) per question. My loop in Python needed 294 ms for 5,160 passages. With numpy it was 0.5 ms, and with 100,000 passages still only 5 ms, while Milvus took 42 ms. So the language was the problem and not the memory. Milvus pays off when the vectors no longer fit into one process, or when several processes share them.
 
 ---
 
@@ -396,15 +396,15 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q179. What is the Spec-Kit folder for?** `specs/001-staff-rag-platform` holds the spec, plan, data model, API contracts, and runbook, and `.specify/memory` holds the constitution with the invariants. A test (`test_docs_spec_kit_completeness`) checks those documents exist.
 
-- **Q180. How would you take this to real traffic?** Move the in-memory state (cache, audit, flags, rate limits, JWT replay) to Redis and PostgreSQL, push dense search into Milvus with a real filter, add a login that issues the tokens, then scale replicas behind the HPA.
+- **Q180. How would you take this to real traffic?** Move the in-memory state (cache, audit, flags, rate limits, JWT replay) to Redis and PostgreSQL, move the keyword search and the texts out of the API process as the dense search already is, add a login that issues the tokens, then scale replicas behind the HPA.
 
 ---
 
 ## 10. Known Gaps, Tradeoffs & Critique
 
-- **Q181. What is the most important correctness gap?** The dense path is a Python brute-force scan, not a Milvus search, so the Milvus architecture in the docs is aspirational. Moving dense search into a Milvus query with the authorization filter fixes both scale and accuracy of the docs. **[Gap]**
+- **Q181. What is the most important correctness gap?** Each API process has its own BM25 index, entity graph and list of passages. With two processes, a document added by one is not found by the other until it restarts. Dense search runs in Milvus, but it only returns passages that the process knows. **[Gap]**
 
-- **Q182. Where do the docs overstate the dense path?** The architecture doc and README say "Milvus dense search". The code writes to Milvus and reads it only to load the documents after a restart, while all query-time scoring is local. **[Gap]**
+- **Q182. Where do the docs overstate the dense path?** It does not any more. Until December 2026 the docs said "Milvus dense search" while a Python loop did the work. I moved the search instead of the wording. Now the web UI shows for each question where the dense search ran.
 
 - **Q183. What is wrong with the GDPR claim as written?** It was wrong: Milvus kept the vectors, and a restart brought the document back. A test with a real Milvus also showed that my first fix did not work there, because Milvus 2.3 deletes only by primary key, which my stand-in had not checked. The lesson is to test an erasure against the real store, after a real restart.
 
@@ -432,12 +432,12 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q195. Where is concurrency risk highest?** Shared mutable state with a global retrieval lock, the funnel telemetry, a full BM25 rebuild on every ingest, and the circuit breaker's unlimited probes. The global lock is the first throughput bottleneck. **[Gap]**
 
-- **Q196. How would you prioritize fixes?** Security and integrity first (server-side auth and roles, erasure in Milvus, the CRAG gate, the cache key), then scale (Milvus dense search, durable state, a shared rate limiter).
+- **Q196. How would you prioritize fixes?** Security and integrity came first (rights from a signed token, erasure in Milvus, the CRAG gate, the cache key), then the dense search in Milvus. Next are a login, then the keyword search and other state outside the process, and a shared rate limiter.
 
-- **Q197. Which doc statements are out of date?** The fixed chunk size (about 380 in the benchmark doc, 1000 in code), and the claims about Milvus dense search and atomic CDC. The README lists the most important ones under Known Gaps. **[Gap]**
+- **Q197. Which doc statements are out of date?** The fixed chunk size (about 380 in the benchmark doc, 1000 in code), and the claim about atomic CDC. The README lists the most important ones under Known Gaps. **[Gap]**
 
 - **Q198. What did graphify reveal about the design?** The graph (1,380 nodes, 2,554 edges, 103 communities) makes `QueryInput` and `execute_rag_pipeline()` the most-connected nodes, and it shows retrieval and security as the hubs. It was built at `872ccb0c`, before the upgrade, so run `graphify update .` before using it.
 
-- **Q199. What would a 30-day hardening plan contain?** Week 1: a login such as OpenID Connect that issues the tokens, and a way to withdraw a token. Week 2: dense search in Milvus with the tenant and role filter in the query. Week 3: a corrected cache key, a judge checked by people, and a route for questions that need the documents and the web. Week 4: durable audit and saga state, shared rate limits, an alert for latency, and CI on live containers.
+- **Q199. What would a 30-day hardening plan contain?** Week 1: a login such as OpenID Connect that issues the tokens, and a way to withdraw a token. Week 2: the keyword search and the texts outside the API process, so that several processes see the same documents. Week 3: a cache key with `top_k`, a judge checked by people, and a route for questions that need the documents and the web. Week 4: durable audit and saga state, shared rate limits, an alert for latency, and CI on live containers.
 
-- **Q200. How would you explain this project in two minutes?** A local-first RAG platform with pre-filtered RBAC, hybrid reranked retrieval, a fixed LangGraph pipeline, and a tool-calling agent that is measured against it. It has an MCP server, A/B tests, and drift monitoring. Be upfront that dense search is in-memory, the pipeline's endpoints lack auth, no person has checked the judge yet, and the A/B tests have only seen simulated users.
+- **Q200. How would you explain this project in two minutes?** A local-first RAG platform with rights from signed tokens, hybrid reranked retrieval (dense in Milvus, BM25, entity graph), a fixed LangGraph pipeline, and a tool-calling agent that is measured against it. It has an MCP server, A/B tests, and drift monitoring. Be upfront that BM25 and the graph live in the memory of each process, there is no login for people, no person has checked the judge yet, and the A/B tests have only seen simulated users.
