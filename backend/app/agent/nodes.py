@@ -128,6 +128,7 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
         user_roles=user_roles,
         dense_weight=float(state.get("dense_weight", settings.dense_weight)),
         sparse_weight=float(state.get("sparse_weight", settings.sparse_weight)),
+        as_of=state.get("as_of"),
     )
     if "relevance_threshold" in state:
         for chunk in chunks:
@@ -356,7 +357,8 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     from app.agent.sql_tool import sql_inventory_tool
     from app.retrieval.prefix_cache import prefix_cache
 
-    sql_result = sql_inventory_tool.maybe_answer_from_live_sql(query)
+    # The database only knows the present, so it cannot help with a question about the past
+    sql_result = None if state.get("as_of") else sql_inventory_tool.maybe_answer_from_live_sql(query)
     tools = list(state.get("tools_used") or [])
     if sql_result is not None:
         formatted_context_blocks.append(f"[Live SQL OpsBot DB]\n{sql_result['markdown']}")

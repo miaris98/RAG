@@ -202,7 +202,9 @@ def ingest_document_async(doc: DocumentInput, who: Caller = Depends(writer)):
 @app.delete("/documents/{doc_id}")
 def gdpr_erase_document(doc_id: str, who: Caller = Depends(writer)):
     """GDPR Article 17 Right-to-be-Forgotten: surgically deletes doc_id across all stores + logs audit."""
-    document = next((doc for doc in retrieval_engine.list_documents() if doc["doc_id"] == doc_id), None)
+    # Whoever may erase the current version may also erase an old one. Then all old versions go, and the current stays
+    listed = retrieval_engine.current_version_of(doc_id) or doc_id
+    document = next((doc for doc in retrieval_engine.list_documents() if doc["doc_id"] == listed), None)
     if document is None or not may_erase(document, who):  # the same answer, so that nobody learns what exists
         raise HTTPException(status_code=404, detail="This document does not exist.")
     result = erase_document(doc_id, str(document["tenant_id"]), list(who.roles), requested_by=f"api for {who.subject}")
@@ -464,6 +466,7 @@ def debug_retrieve(req: RetrieveDebugRequest, who: Caller = Depends(caller)):
         tenant_id=req.tenant_id,
         user_roles=req.user_roles,
         semantic_id_prefix=req.semantic_id_prefix,
+        as_of=req.as_of,
     )
     return {
         "query": req.query,
@@ -471,6 +474,7 @@ def debug_retrieve(req: RetrieveDebugRequest, who: Caller = Depends(caller)):
         "tenant_id": req.tenant_id,
         "user_roles": req.user_roles,
         "semantic_id_prefix": req.semantic_id_prefix,
+        "as_of": req.as_of,
         "count": len(chunks),
         "retrieval_funnel": retrieval_engine.get_last_funnel(),
         "results": [c.model_dump() for c in chunks],

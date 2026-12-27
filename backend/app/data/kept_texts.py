@@ -7,7 +7,7 @@ because most of them import the pipeline, and the erasure cannot import them bac
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Mapping
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from app.retrieval.hybrid import retrieval_engine
 
@@ -29,9 +29,15 @@ def documents_behind(trace: Mapping[str, Any]) -> Dict[str, str]:
     return {row["chunk_id"]: row["doc_id"] for row in rows if row.get("chunk_id") and row.get("doc_id")}
 
 
-def check(documents: Mapping[str, str]) -> None:
+def check(
+    documents: Mapping[str, str],
+    as_of: Optional[str] = None,
+    tenant_id: str = "default",
+    user_roles: Optional[List[str]] = None,
+) -> None:
     """Call this after keeping a text. A document that was erased while the model wrote has already been looked for in
     the stores, before this text was there. The check comes after the keeping, so that an erasure at this moment either
-    finds the text or is found here."""
-    for doc_id in {documents[chunk_id] for chunk_id in retrieval_engine.missing(documents)}:
+    finds the text or is found here. An answer about the past also needs its date and the rights of its reader."""
+    missing = retrieval_engine.missing(documents, as_of, tenant_id, user_roles)
+    for doc_id in {documents[chunk_id] for chunk_id in missing}:
         forget_document(doc_id)

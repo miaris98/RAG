@@ -13,16 +13,18 @@ made one after the other (`_writing`), and the searches only stop while the fini
 import math
 import threading
 import time
+from datetime import datetime
 from typing import Any, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import numpy as np
 
 from app.config import settings
-from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
+from app.models import ChunkRecord, RetrievalMode, RetrievedChunk, point_in_time
 from app.observability import otel
 from app.retrieval.embeddings import ModelRegistry
-from app.retrieval.entity_graph import entity_graph, extract_entities
+from app.retrieval.entity_graph import EntityKnowledgeGraph, entity_graph, extract_entities
 from app.retrieval.explain import SearchWatch
+from app.retrieval.history import DocumentHistory, Identity, NotInMilvus, Passage, identity_of, valid_from
 from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, of_length_one, stored_roles
 from app.retrieval.poisoning import limit_floods
 from app.retrieval.postprocessor import context_postprocessor
@@ -113,6 +115,9 @@ class HybridRetrievalEngine:
         self._stored = MilvusCopy()
         self._loaded_from: Optional[MilvusCopy] = None
         self._funnels = threading.local()
+        self._history = DocumentHistory()
+        self._graph = entity_graph
+        self._moment: Optional[float] = None  # set in an engine of the past, see _as_it_was
 
     def get_last_funnel(self) -> Dict[str, Any]:
         """The candidates and the times of the last retrieve() in this thread. Other threads may serve other tenants."""
@@ -313,14 +318,22 @@ class HybridRetrievalEngine:
         graph_weight: float = 0.85,
         semantic_id_prefix: Optional[str] = None,
         watch: Optional[SearchWatch] = None,
+        as_of: Optional[str] = None,
     ) -> List[RetrievedChunk]:
         """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking.
 
         `watch` writes down every step for an explanation. It changes nothing in the result.
+        `as_of` searches the documents as they were at that time, see history.py.
         """
         otel.note(gen_ai__retrieval__top_k=top_k)
         self._funnels.last = {}
         self._load_stored_copy(wait=False)
+        if as_of is not None:
+            return self._retrieve_as_of(
+                point_in_time(as_of), queries, tenant_id, user_roles, mode=mode, top_k=top_k,
+                promote_parents=promote_parents, dense_weight=dense_weight, sparse_weight=sparse_weight,
+                graph_weight=graph_weight, semantic_id_prefix=semantic_id_prefix, watch=watch,
+            )  # fmt: skip
         substage_latencies: Dict[str, float] = {}
         t_rbac = time.perf_counter()
         with self._lock:
@@ -446,7 +459,7 @@ class HybridRetrievalEngine:
         graph_ranks_per_chunk: Dict[str, int] = {}
         graph_scores_per_chunk: Dict[str, float] = {}
         if mode == "hybrid_graph_rerank":
-            graph_hits = entity_graph.score_chunks(
+            graph_hits = self._graph.score_chunks(
                 queries=clean_queries,
                 allowed_chunk_ids=set(authorized),
                 top_k=SPARE * settings.retrieval_top_k_dense,
@@ -471,7 +484,7 @@ class HybridRetrievalEngine:
 
         candidates: List[RetrievedChunk] = []
         rrf_k = settings.rrf_k
-        now_ts = time.time()
+        now_ts = self._moment or time.time()
         for cid in candidate_ids:
             record = authorized[cid]
             d_rank = dense_ranks_per_chunk.get(cid)
@@ -646,24 +659,94 @@ class HybridRetrievalEngine:
 
         return final_chunks
 
+    def _as_it_was(self, as_of: str, tenant_id: str, user_roles: Optional[List[str]]) -> "HybridRetrievalEngine":
+        """An engine of its own with the passages of that time. It has no index yet, see _retrieve_as_of.
+
+        An old version is only in it if the caller may read the current one. The search then also checks the readers
+        that the old version had itself.
+        """
+        past = HybridRetrievalEngine()
+        past._graph, past._stored, past._reranker = EntityKnowledgeGraph(), NotInMilvus(), self._reranker
+        past._loaded_from, past._moment = past._stored, datetime.fromisoformat(as_of).timestamp()
+        with self._lock:
+            index, records = self._index, dict(self._chunks_by_id)
+            allowed = self._authorized_chunk_ids(tenant_id, user_roles)[0]
+            forbidden = {identity_of(chk) for cid, chk in records.items() if cid not in allowed}
+            old = self._history.at(past._moment, {identity_of(chk) for chk in allowed.values()} - forbidden)
+        words = index.bm25.corpus_tokens if index.bm25 else []
+        current = [Passage(records[cid], index.vectors[row], words[row]) for row, cid in enumerate(index.order)]
+        for chk, vector, its_words in [one for one in current if valid_from(one.record) <= past._moment] + old:
+            if chk.chunk_id not in past._chunks_by_id:
+                past._chunks_by_id[chk.chunk_id] = chk
+                past._shard_index.setdefault(chk.shard_id, set()).add(chk.chunk_id)
+                past._dense_vectors[chk.chunk_id], past._words[chk.chunk_id] = vector, its_words
+        return past
+
+    def _retrieve_as_of(
+        self, as_of: str, queries: List[str], tenant_id: str, user_roles: Optional[List[str]], **options: Any
+    ) -> List[RetrievedChunk]:
+        """The index of that time is built for this one question, so this is slower than a normal search."""
+        past = self._as_it_was(as_of, tenant_id, user_roles)
+        past._index = past._index_of(list(past._chunks_by_id))
+        for chk in past._chunks_by_id.values():
+            past._graph.add_chunk(chk.chunk_id, chk.parent_content, chk.entities)
+        found = past.retrieve(queries, tenant_id=tenant_id, user_roles=user_roles, **options)
+        funnel = past.get_last_funnel()
+        pruned = funnel.get("pruned_chunks", [])
+        shown = [chunk.chunk_id for chunk in found] + [one["chunk_id"] for one in pruned]
+        gone = self.missing(shown, as_of, tenant_id, user_roles)  # a document can change during the search
+        pruned = [one for one in pruned if one["chunk_id"] not in gone]
+        kept_since = {"as_of": as_of, "history_since": self._history.since}
+        self._funnels.last = {**funnel, "pruned_chunks": pruned, **kept_since}
+        return [chunk for chunk in found if chunk.chunk_id not in gone]
+
+    def _identities(self, doc_id: str) -> Set[Identity]:
+        with self._lock:
+            found = {identity_of(chk) for chk in self._chunks_by_id.values() if chk.doc_id == doc_id}
+        return {identity for identity in found if identity}
+
+    def versions_of(self, doc_id: str) -> List[str]:
+        """This document, and the ids of its old versions."""
+        return sorted({doc_id, *(old.doc_id for old in self._history.related(doc_id, self._identities(doc_id)))})
+
+    def current_version_of(self, doc_id: str) -> Optional[str]:
+        """The document that took the place of this old version. None if `doc_id` is not an old version."""
+        with self._lock:
+            identities = {old.identity for old in self._history.versions if old.doc_id == doc_id}
+            if not identities or any(chk.doc_id == doc_id for chk in self._chunks_by_id.values()):
+                return None
+            return next((chk.doc_id for chk in self._chunks_by_id.values() if identity_of(chk) in identities), None)
+
     def find_doc_ids_by_external_id(self, external_id: str, tenant_id: str = "default") -> List[str]:
-        """Finds all active doc_ids matching a CDC external_id within a tenant namespace."""
+        """Finds all active doc_ids matching a CDC external_id within a tenant namespace.
+
+        If only old versions are left, it returns those, so that the source can still delete them.
+        """
         self._load_stored_copy()
         with self._lock:
-            return sorted(
-                {
-                    chk.doc_id
-                    for chk in self._chunks_by_id.values()
-                    if chk.tenant_id == tenant_id and chk.metadata.get("external_id") == external_id
-                }
-            )
+            active = {
+                chk.doc_id
+                for chk in self._chunks_by_id.values()
+                if chk.tenant_id == tenant_id and chk.metadata.get("external_id") == external_id
+            }
+            return sorted(active or {old.doc_id for old in self._history.related("", [(tenant_id, external_id)])})
 
     def delete_by_doc_id(self, doc_id: str) -> int:
         """GDPR Article 17 Surgical Erasure: removes all chunks of doc_id across Dense, BM25, Entity Graph, and Milvus."""
         return self.erase_document(doc_id)[0]
 
-    def missing(self, chunk_ids: Iterable[str]) -> List[str]:
-        """The passages that are no longer there."""
+    def missing(
+        self,
+        chunk_ids: Iterable[str],
+        as_of: Optional[str] = None,
+        tenant_id: str = "default",
+        user_roles: Optional[List[str]] = None,
+    ) -> List[str]:
+        """The passages that are no longer there. With `as_of`: that this reader no longer finds for that time."""
+        if as_of is not None:
+            past = self._as_it_was(as_of, tenant_id, user_roles)
+            visible = past._authorized_chunk_ids(tenant_id, user_roles)[0]
+            return [chunk_id for chunk_id in chunk_ids if chunk_id not in visible]
         with self._lock:
             return [chunk_id for chunk_id in chunk_ids if chunk_id not in self._chunks_by_id]
 
@@ -672,19 +755,30 @@ class HybridRetrievalEngine:
         with self._lock:
             return self._chunks_by_id.get(chunk.chunk_id) is chunk
 
-    def erase_document(self, doc_id: str) -> Tuple[int, str]:
-        """The number of passages, and if the copy in Milvus is erased or still waiting for Milvus."""
+    def erase_document(self, doc_id: str, keep_until: Optional[float] = None) -> Tuple[int, str]:
+        """The number of passages, and if the copy in Milvus is erased or still waiting for Milvus.
+
+        Its old versions go too. With `keep_until`, the document is replaced at that time and becomes an old version.
+        """
         with self._writing:
             self._load_stored_copy()
-            return self._remove_from_memory(doc_id), self._stored.erase(doc_id)
+            old = self._history.erase(doc_id, self._identities(doc_id)) if keep_until is None else 0
+            return old + self._remove_from_memory(doc_id, keep_until), self._stored.erase(doc_id)
 
-    def _remove_from_memory(self, doc_id: str) -> int:
+    def _remove_from_memory(self, doc_id: str, keep_until: Optional[float] = None) -> int:
         with self._writing:
             gone = {cid for cid, chk in self._chunks_by_id.items() if chk.doc_id == doc_id}
             if not gone:
                 return 0
             index = self._index_of([cid for cid in self._index.order if cid not in gone])
+            replaced = [
+                Passage(self._chunks_by_id[cid], self._dense_vectors[cid], self._words[cid])
+                for cid in self._index.order
+                if cid in gone
+            ]
             with self._lock:
+                if keep_until is not None:
+                    self._history.keep(replaced, keep_until)
                 for cid in gone:
                     chk = self._chunks_by_id.pop(cid)
                     for groups, name in ((self._shard_index, chk.shard_id), (self._semantic_clusters, chk.semantic_id)):
@@ -769,6 +863,7 @@ class HybridRetrievalEngine:
             self._words.clear()
             self._index = self._index_of([])
             self._stored.forget()
+            self._history.clear()
             entity_graph.clear()
 
 

@@ -1,7 +1,10 @@
 """Pydantic data contracts for ingestion, RBAC, hybrid/graph retrieval, agent traces, and evaluation."""
 
+from datetime import date, datetime, time, timezone
 from typing import Annotated, Any, Dict, List, Literal, Optional, Sequence
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
+
+from app.config import settings
 
 
 ChunkingStrategy = Literal["parent_child", "contextual_recursive", "fixed"]
@@ -17,6 +20,30 @@ def at_least_one_reader(roles: Sequence[str]) -> List[str]:
 
 
 Readers = Annotated[List[str], AfterValidator(at_least_one_reader)]
+
+
+def point_in_time(text: Optional[str]) -> Optional[str]:
+    """One spelling for each moment, in UTC. A date means its last moment, and today means now."""
+    if text is None:
+        return None
+    if not settings.document_history:
+        raise ValueError("This server keeps no old versions, so as_of does not work without DOCUMENT_HISTORY=true.")
+    now = datetime.now(timezone.utc)
+    try:
+        try:
+            day = date.fromisoformat(text)
+            moment = now if day == now.date() else datetime.combine(day, time.max, timezone.utc)
+        except ValueError:
+            moment = datetime.fromisoformat(text)
+            moment = moment.replace(tzinfo=moment.tzinfo or timezone.utc).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValueError("as_of must be a date or time in ISO 8601, such as 2026-03-31T09:00:00Z.") from None
+    if moment > now:
+        raise ValueError("as_of lies in the future, and nobody knows the documents of the future.")
+    return moment.isoformat()
+
+
+AsOf = Annotated[Optional[str], AfterValidator(point_in_time)]
 
 
 class DocumentInput(BaseModel):
@@ -206,6 +233,11 @@ class QueryInput(BaseModel):
         description="A stable id of the user, for A/B tests only. Send a pseudonym, not a name. Without it, the "
         "question takes part in no test.",
     )
+    as_of: AsOf = Field(
+        default=None,
+        description="Answer from the documents as they were at this time, in ISO 8601, such as 2026-03-31 (the end of "
+        "that day in UTC) or 2026-03-31T09:00:00+02:00. Needs DOCUMENT_HISTORY=true. Without it: the current versions.",
+    )
     max_retries: int = Field(
         default=1,
         ge=0,
@@ -226,6 +258,11 @@ class RetrieveDebugRequest(BaseModel):
         default=None,
         description="Optional Spotify-style hierarchical Semantic ID prefix filter (e.g. 'sem.payments').",
     )
+    as_of: AsOf = Field(
+        default=None,
+        description="Answer from the documents as they were at this time, in ISO 8601, such as 2026-03-31 (the end of "
+        "that day in UTC) or 2026-03-31T09:00:00+02:00. Needs DOCUMENT_HISTORY=true. Without it: the current versions.",
+    )
 
 
 class PipelineTrace(BaseModel):
@@ -238,6 +275,7 @@ class PipelineTrace(BaseModel):
     retrieval_mode: str = "hybrid_graph_rerank"
     tenant_id: str = "default"
     user_roles: List[str] = Field(default_factory=list)
+    as_of: Optional[str] = Field(default=None, description="The answer holds for this time. Null: for now.")
     cache_hit: bool = False
     guardrail_flags: List[str] = Field(default_factory=list)
     candidates_retrieved_count: int = 0

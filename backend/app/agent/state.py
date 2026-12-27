@@ -1,6 +1,6 @@
 """Typed state schema for the LangGraph CRAG + Self-RAG workflow."""
 
-from typing import Any, Dict, List, TypedDict
+from typing import Any, Dict, List, Optional, TypedDict
 
 
 class RAGGraphState(TypedDict, total=False):
@@ -12,6 +12,7 @@ class RAGGraphState(TypedDict, total=False):
     top_k: int
     tenant_id: str
     user_roles: List[str]
+    as_of: Optional[str]  # the documents as they were at this time, None for now
     enable_query_expansion: bool
     enable_web_search: bool
     enable_self_rag: bool

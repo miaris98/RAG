@@ -81,8 +81,9 @@ def _build_initial_state(query_input: QueryInput, visit: Optional[Visit] = None)
         "top_k": query_input.top_k,
         "tenant_id": query_input.tenant_id,
         "user_roles": query_input.user_roles,
+        "as_of": query_input.as_of,
         "enable_query_expansion": query_input.enable_query_expansion,
-        "enable_web_search": query_input.enable_web_search,
+        "enable_web_search": query_input.enable_web_search and not query_input.as_of,  # the web only knows today
         "enable_self_rag": query_input.enable_self_rag,
         "enable_guardrails": query_input.enable_guardrails,
         "session_id": query_input.session_id or "",
@@ -140,6 +141,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         retrieval_mode=query_input.retrieval_mode,
         tenant_id=query_input.tenant_id,
         user_roles=list(query_input.user_roles),
+        as_of=query_input.as_of,
         cache_hit=False,
         guardrail_flags=[*(final_state.get("guardrail_flags") or []), *leak_flags, *link_flags],
         candidates_retrieved_count=len(retrieved_models),
@@ -186,7 +188,7 @@ def _record_observability_and_audit(
         guardrail_flags=trace.get("guardrail_flags", []),
     )
     cost.cost_counter.record(query_input.tenant_id, trace)
-    if query_input.session_id:
+    if query_input.session_id and not query_input.as_of:  # or names from the past get into the next questions
         behind = set(kept_texts.documents_behind(trace).values())
         conversation_memory.record_turn(query_input.session_id, query_input.text, output["answer"], behind)
 
@@ -194,7 +196,9 @@ def _record_observability_and_audit(
     chunk_ids = [c["chunk_id"] for c in trace.get("retrieved_chunks", []) if c.get("chunk_id")]
     trace_id = trace_collector.record_trace(query_input, output)
     trace["trace_id"] = trace_id
-    kept_texts.check(kept_texts.documents_behind(trace))
+    kept_texts.check(
+        kept_texts.documents_behind(trace), query_input.as_of, query_input.tenant_id, query_input.user_roles
+    )
     record(visit, output)
     quality.quality_monitor.observe(query_input.text, output)
     audit_logger.log_event(
@@ -231,10 +235,12 @@ def _save_in_cache(
         response_payload=output,
         doc_ids=set(filter(None, documents.values())),
         variant=visit.cache_scope if visit else "",
+        as_of=query_input.as_of,
     )
     # A document that was erased while the model wrote has already been looked for in the cache, before this answer was
     # there. The check comes after the saving, so that an erasure at this moment finds the answer or is found here.
-    for chunk_id in retrieval_engine.missing(documents):
+    reader = (query_input.tenant_id, query_input.user_roles)
+    for chunk_id in retrieval_engine.missing(documents, query_input.as_of, *reader):
         semantic_cache.invalidate_by_doc_id(documents[chunk_id])
 
 
@@ -250,9 +256,11 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     t_start = time.perf_counter()
 
     # 0. Vetted Golden Labeled-Query Sidecar (Block / Instacart pattern)
-    vetted = labeled_query_store.lookup(
-        query_input.text, tenant_id=query_input.tenant_id, user_roles=query_input.user_roles
-    )
+    vetted = None
+    if not query_input.as_of:  # somebody checked these answers for today
+        vetted = labeled_query_store.lookup(
+            query_input.text, tenant_id=query_input.tenant_id, user_roles=query_input.user_roles
+        )
     if vetted is not None:
         ms = round((time.perf_counter() - t_start) * 1000.0, 2)
         trace = PipelineTrace(
@@ -279,6 +287,7 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             retrieval_mode=query_input.retrieval_mode,
             enable_web_search=query_input.enable_web_search,
             variant=visit.cache_scope if visit else "",
+            as_of=query_input.as_of,
         )
         if cached is not None:
             cache_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -321,6 +330,7 @@ def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
             retrieval_mode=query_input.retrieval_mode,
             enable_web_search=query_input.enable_web_search,
             variant=visit.cache_scope if visit else "",
+            as_of=query_input.as_of,
         )
         if cached is not None:
             cache_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
