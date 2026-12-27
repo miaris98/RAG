@@ -4,7 +4,10 @@ import time
 from api_client import signed_client
 
 from main import app
+from app.config import settings
+from app.models import QueryInput
 from app.retrieval.hybrid import retrieval_engine
+from app.worker import consumer
 
 
 client = signed_client(app)
@@ -166,3 +169,33 @@ def test_user_feedback_loop_api_and_prometheus_metrics():
     assert 'rag_user_feedback_total{rating="up"}' in prom.text
     assert 'rag_user_feedback_total{rating="down"}' in prom.text
     assert "rag_user_satisfaction_rate" in prom.text
+
+
+def test_a_change_without_content_leaves_the_current_version_alone():
+    """It deleted the document first and refused the event afterwards, so the document was lost."""
+    event = {"external_id": "page-without-text", "title": "Lunch", "content": "Soup is served at noon in the canteen."}
+    client = signed_client(app)
+    doc_id = client.post("/ingest/cdc", json=event).json()["doc_id"]
+    assert client.post("/ingest/cdc", json={**event, "content": "  "}).status_code == 400
+    assert doc_id in {document["doc_id"] for document in retrieval_engine.list_documents()}
+    assert client.post("/ingest/cdc", json={"external_id": event["external_id"], "action": "delete"}).status_code == 200
+
+
+def test_a_job_keeps_every_field_of_the_question(monkeypatch):
+    """The session, the user of an A/B test and the number of retries got lost on the way to the worker."""
+    monkeypatch.setattr(settings, "document_history", True)
+    asked = QueryInput(
+        text="q", retrieval_mode="dense", top_k=7, tenant_id="acme", user_roles=["hr"], enable_query_expansion=False,
+        enable_web_search=False, enable_self_rag=False, enable_semantic_cache=False, enable_guardrails=False,
+        session_id="s1", user_key="u1", as_of="2026-03-10", max_retries=2,
+    )  # fmt: skip
+    assert set(QueryInput.model_fields) == asked.model_fields_set, "a new field belongs in this test"
+    answered = []
+    monkeypatch.setattr(consumer, "pika", None)
+    monkeypatch.setattr(consumer, "execute_rag_pipeline", lambda query: answered.append(query) or {"answer": "", "tools": [], "trace": {}})
+    job_id = consumer.enqueue_rag_job(asked)["job_id"]
+    for _ in range(100):
+        if consumer.JOBS[job_id]["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.05)
+    assert answered == [asked]

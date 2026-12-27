@@ -343,10 +343,11 @@ def test_another_tenant_sees_nothing_of_the_past(three_versions):
     assert "77" in texts(FIRST, tenant_id="other") and "77" not in texts(FIRST)
 
 
-def test_if_the_current_version_is_missing_nobody_reads_the_old_ones(three_versions):
-    """An event without content fails after it has removed the current version, so nothing says who may read it."""
-    with pytest.raises(ValueError, match="non-empty"):
-        change(0, "2026-07-01", content=" ")
+def test_if_the_current_version_is_missing_nobody_reads_the_old_ones(three_versions, monkeypatch):
+    """The new version fails after the current one was removed, so nothing says who may read it."""
+    with monkeypatch.context() as failing, pytest.raises(OSError):
+        failing.setattr(ingestion_pipeline, "ingest", lambda *_: (_ for _ in ()).throw(OSError("the model is missing")))
+        change(0, "2026-07-01")
     assert search(FIRST) == [] == search()
     delete()
     assert retrieval_engine._history.versions == ()

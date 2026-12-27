@@ -69,21 +69,7 @@ def process_rag_job(query_payload: Dict[str, Any], job_id: str) -> None:
 def enqueue_rag_job(query_input: QueryInput, owner: Any = None) -> Dict[str, Any]:
     """Publishes a RAG query job to RabbitMQ, or falls back to a background thread if broker is offline."""
     job_id = str(uuid.uuid4())
-    payload = {
-        "job_id": job_id,
-        "prompt": query_input.text,
-        "text": query_input.text,
-        "retrieval_mode": query_input.retrieval_mode,
-        "top_k": query_input.top_k,
-        "tenant_id": query_input.tenant_id,
-        "user_roles": query_input.user_roles,
-        "enable_query_expansion": query_input.enable_query_expansion,
-        "enable_web_search": query_input.enable_web_search,
-        "enable_self_rag": query_input.enable_self_rag,
-        "enable_semantic_cache": query_input.enable_semantic_cache,
-        "enable_guardrails": query_input.enable_guardrails,
-        "as_of": query_input.as_of,
-    }
+    payload = {**query_input.model_dump(mode="json"), "job_id": job_id}
 
     with _JOBS_LOCK:
         JOBS[job_id] = {

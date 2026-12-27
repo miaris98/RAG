@@ -219,6 +219,8 @@ class IngestionPipeline:
 
     def process_cdc_event(self, event: CDCEventRequest) -> dict:
         """Shopify/Notion-style incremental CDC handler: atomically supersedes or deletes by external_id."""
+        if event.action == "upsert" and not (event.content or "").strip():
+            raise ValueError("CDC upsert requires non-empty content.")  # before the current version is removed
         superseded_doc_ids = retrieval_engine.find_doc_ids_by_external_id(
             external_id=event.external_id, tenant_id=event.tenant_id
         )
@@ -249,9 +251,6 @@ class IngestionPipeline:
                 "invalidated_cache_entries": invalidated_cache,
                 "corpus_stats": retrieval_engine.stats(),
             }
-
-        if not event.content or not event.content.strip():
-            raise ValueError("CDC upsert requires non-empty content.")
 
         merged_meta = dict(event.metadata or {})
         merged_meta["external_id"] = event.external_id
