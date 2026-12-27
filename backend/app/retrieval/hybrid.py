@@ -11,6 +11,7 @@ made one after the other (`_writing`), and the searches only stop while the fini
 """
 
 import math
+import re
 import threading
 import time
 from typing import Any, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
@@ -20,6 +21,7 @@ import numpy as np
 from app.config import settings
 from app.models import ChunkRecord, RetrievalMode, RetrievedChunk
 from app.observability import otel
+from app.retrieval import spelling
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import entity_graph, extract_entities
 from app.retrieval.explain import SearchWatch
@@ -95,6 +97,7 @@ class Index(NamedTuple):
     bm25: Optional[PurePythonBM25Okapi]
     rows: Dict[str, int]
     vectors: np.ndarray  # one row of length 1 for each passage in `order`
+    vocabulary: spelling.Vocabulary
 
 
 class HybridRetrievalEngine:
@@ -167,12 +170,14 @@ class HybridRetrievalEngine:
 
     def _index_of(self, order: List[str]) -> Index:
         if not order:
-            return Index([], None, {}, np.empty((0, 0), dtype=np.float32))
+            return Index([], None, {}, np.empty((0, 0), dtype=np.float32), spelling.Vocabulary([], []))
+        words = [self._words[cid] for cid in order]
         return Index(
             order,
-            PurePythonBM25Okapi([self._words[cid] for cid in order]),
+            PurePythonBM25Okapi(words),
             {cid: row for row, cid in enumerate(order)},
             np.stack([self._dense_vectors[cid] for cid in order]),
+            spelling.Vocabulary(order, words),
         )
 
     def _take_in(self, stored: List[Stored]) -> None:
@@ -347,6 +352,7 @@ class HybridRetrievalEngine:
                 "crag_relevant_count": 0,
                 "mmr_selected_count": 0,
                 "pruned_chunks": [],
+                "spelling_corrections": {},
                 "substage_latencies_ms": {},
             }
             return []
@@ -366,6 +372,7 @@ class HybridRetrievalEngine:
                 "crag_relevant_count": 0,
                 "mmr_selected_count": 0,
                 "pruned_chunks": [],
+                "spelling_corrections": {},
                 "substage_latencies_ms": substage_latencies,
             }
             return []
@@ -374,6 +381,14 @@ class HybridRetrievalEngine:
         if not clean_queries:
             return []
         primary_query = clean_queries[0]
+
+        corrections: Dict[str, str] = {}
+        if settings.correct_typos:
+            t_spelling = time.perf_counter()
+            corrections = index.vocabulary.corrections(clean_queries, authorized)
+            if corrections:
+                clean_queries, primary_query = spelling.with_corrections(clean_queries, corrections)
+            substage_latencies["spelling_ms"] = round((time.perf_counter() - t_spelling) * 1000.0, 3)
 
         query_terms_set = set(tokenize_content_words(" ".join(clean_queries)))
         query_entities_set = set()
@@ -624,6 +639,11 @@ class HybridRetrievalEngine:
             gone = {cid for cid in candidate_ids if self._chunks_by_id.get(cid) is not authorized[cid]}
         final_chunks = [c for c in final_chunks if c.chunk_id not in gone]
         pruned_chunks = [c for c in pruned_chunks if c["chunk_id"] not in gone]
+        corrections = index.vocabulary.still_right(
+            corrections, authorized, lambda cid: self.is_unchanged(authorized[cid])
+        )
+        if watch is not None:
+            watch.corrections = corrections
 
         self._funnels.last = {
             "total_corpus_chunks": total_corpus,
@@ -641,10 +661,18 @@ class HybridRetrievalEngine:
             "crag_relevant_count": sum(1 for c in final_chunks if c.is_relevant),
             "mmr_selected_count": len(final_chunks),
             "pruned_chunks": pruned_chunks[:5],
+            "spelling_corrections": self._corrections_to_keep(corrections, final_chunks),
             "substage_latencies_ms": substage_latencies,
         }
 
         return final_chunks
+
+    @staticmethod
+    def _corrections_to_keep(corrections: Dict[str, str], found: List[RetrievedChunk]) -> Dict[str, Optional[str]]:
+        """Traces keep this, and an erasure only finds them by the documents of their passages. So a word that stands in
+        none of these passages is left out (None)."""
+        words = {word for chunk in found for word in re.findall(r"[a-z]+", chunk.content.lower())}
+        return {typed: word if word in words else None for typed, word in corrections.items()}
 
     def find_doc_ids_by_external_id(self, external_id: str, tenant_id: str = "default") -> List[str]:
         """Finds all active doc_ids matching a CDC external_id within a tenant namespace."""
