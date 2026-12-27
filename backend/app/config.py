@@ -104,6 +104,9 @@ class RAGSettings:
         default_factory=lambda: os.getenv("CLEAN_ANSWER_LINKS", "true").lower() != "false"
     )
 
+    # Hidden marks that raise an alarm if a prompt or a restricted document leaks, see guardrails/canary.py.
+    canary_marks: bool = field(default_factory=lambda: os.getenv("CANARY_MARKS", "false").lower() == "true")
+
     @property
     def llm_api_base(self) -> str:
         """Resolves the OpenAI-compatible base URL from LLM_API_BASE or OLLAMA_BASE_URL."""

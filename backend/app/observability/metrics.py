@@ -178,6 +178,7 @@ class MetricsCollector:
                 f'rag_circuit_breaker_open{{service="ollama_llm"}} {llm_open}',
                 f'rag_circuit_breaker_open{{service="duckduckgo_web"}} {web_open}',
             ]
+        from app.guardrails import canary
         from app.observability import cost, quality, service_goals
         from app.observability.feedback import feedback_store
         from app.resilience.patterns import bulkhead_registry
@@ -216,7 +217,7 @@ class MetricsCollector:
         for bh_name, bh_stat in bh.items():
             lines.append(f'rag_bulkhead_rejected_total{{pool="{bh_name}"}} {bh_stat["total_rejected"]}')
         lines.extend(quality.quality_monitor.prometheus_lines() + service_goals.goal_counter.prometheus_lines())
-        lines.extend(cost.cost_counter.prometheus_lines())
+        lines.extend(cost.cost_counter.prometheus_lines() + canary.prometheus_lines())
         return "\n".join(lines) + "\n"
 
 

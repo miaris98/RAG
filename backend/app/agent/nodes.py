@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 from app.agent import web_tool
 from app.agent.state import RAGGraphState
 from app.config import settings
+from app.guardrails import canary
 from app.guardrails.security import guardrails
 from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
@@ -362,7 +363,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         user_query=query,
         web_results=web_results,
     )
-    full_prompt = prompt_bundle["full_prompt"]
+    full_prompt = canary.mark_prompt(prompt_bundle["full_prompt"], relevant_chunks)
     tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them
     uncounted_calls = state.get("uncounted_calls", 0)
 

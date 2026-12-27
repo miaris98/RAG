@@ -19,6 +19,7 @@ from app.agent.nodes import (
 from app.agent.state import RAGGraphState
 from app.config import settings
 from app.experiments.assignment import Visit, enter, record
+from app.guardrails import canary
 from app.guardrails.audit import audit_logger
 from app.guardrails.output_links import clean_links, hosts_for_the_log, known_addresses
 from app.memory.conversation import conversation_memory
@@ -118,10 +119,15 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
     retrieved_raw = final_state.get("retrieved_chunks") or []
     relevant_raw = final_state.get("relevant_chunks") or []
     citations_raw = final_state.get("citations") or []
+    checked, leak_flags = canary.check_answer(
+        final_state.get("final_answer", ""), relevant_raw, query_input.tenant_id, query_input.user_roles
+    )
+    if leak_flags:
+        retrieved_raw = relevant_raw = citations_raw = []
     retrieved_models = [RetrievedChunk(**c) for c in retrieved_raw]
     # Both the normal and the streamed answer pass here, before the cache and the session memory store it.
     answer, link_flags = remove_unknown_links(
-        final_state.get("final_answer", ""), relevant_raw, [final_state.get("web_results") or ""],
+        checked, relevant_raw, [final_state.get("web_results") or ""],
         query_input.tenant_id, query_input.user_roles,
     )
     citation_models = [CitationItem(**c) for c in citations_raw]
@@ -134,7 +140,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         tenant_id=query_input.tenant_id,
         user_roles=list(query_input.user_roles),
         cache_hit=False,
-        guardrail_flags=[*(final_state.get("guardrail_flags") or []), *link_flags],
+        guardrail_flags=[*(final_state.get("guardrail_flags") or []), *leak_flags, *link_flags],
         candidates_retrieved_count=len(retrieved_models),
         relevant_chunks_count=len(relevant_raw),
         crag_decision=final_state.get("crag_decision", "sufficient"),
@@ -153,7 +159,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         ),
         prompts=in_use("pipeline_answer"),
         retrieved_chunks=retrieved_models,
-        retrieval_funnel=final_state.get("retrieval_funnel") or {},
+        retrieval_funnel={} if leak_flags else final_state.get("retrieval_funnel") or {},
         citations=citation_models,
         web_search_triggered=bool(final_state.get("web_search_triggered", False)),
         web_snippets_preview=(final_state.get("web_results") or "")[:350],
@@ -210,6 +216,8 @@ def _save_in_cache(
     """Keeps the answer for the next person with the same question and the same rights."""
     if not query_input.enable_semantic_cache or query_input.session_id:
         return
+    if canary.LEAK in output["trace"]["guardrail_flags"]:
+        return  # the next person may get a proper answer
     documents = {passage["chunk_id"]: passage.get("doc_id") for passage in passages}
     semantic_cache.store(
         query=query_input.text,
