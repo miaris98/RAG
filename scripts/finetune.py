@@ -391,7 +391,7 @@ def prompted_command(args) -> int:
 
 
 def results(args) -> int:
-    from finetuning.results import dev_grades, table
+    from finetuning.results import dev_grades, public_record, table
 
     _, hashes = load_sets()
     rows = table(dev_grades(home_dir(), hashes["dev"]), "fitted rule", "untuned")
@@ -400,6 +400,11 @@ def results(args) -> int:
         for name in ("minus_fitted rule", "minus_untuned"):
             if name in row:
                 log(f"    {name.replace('_', ' ')}: {row[name]['difference']:+} ({row[name]['low']:+} to {row[name]['high']:+})")
+    if args.save:
+        file = ROOT / "evals" / "finetuning" / "results.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(public_record(home_dir(), hashes["dev"]), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        log(f"Saved {file.relative_to(ROOT)}")
     return 0
 
 
@@ -461,7 +466,9 @@ def main() -> int:
     larger = commands.add_parser("prompted", help="grade the dev questions with a larger model that is only prompted")
     larger.add_argument("model", help="a model on the Ollama server, for example qwen3:4b")
     larger.set_defaults(run=prompted_command)
-    commands.add_parser("results", help="compare all graders on the dev questions").set_defaults(run=results)
+    compared = commands.add_parser("results", help="compare all graders on the dev questions")
+    compared.add_argument("--save", action="store_true", help="also write the public record into evals/finetuning")
+    compared.set_defaults(run=results)
     commands.add_parser("pause", help="save a checkpoint and stop the newest run").set_defaults(run=pause)
     commands.add_parser("monitor", help="serve the state of the newest run for Prometheus").set_defaults(run=monitor)
     args = parser.parse_args()

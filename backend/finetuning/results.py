@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence
 
 from finetuning.grading import compare, interval, macro_f1, scores
-from finetuning.telemetry import read_lines
+from finetuning.telemetry import read_lines, summary
 
 
 def dev_grades(home: Path, dev_hash: str) -> Dict[str, List[Dict[str, Any]]]:
@@ -25,8 +25,9 @@ def dev_grades(home: Path, dev_hash: str) -> Dict[str, List[Dict[str, Any]]]:
                 tuned = [row for row in rows if row["set"] == "dev" and row["epoch"] == best]
                 found[f"tuned {name}, seed {manifest['seed']}"] = tuned
         elif manifest["kind"] == "eval" and name == "rule":
-            for kind in ("current", "fitted"):
-                found[f"{kind} rule"] = [row for row in rows if row["set"] == f"dev {kind}"]
+            found["current rule"] = [row for row in rows if row["set"] == "dev current"]
+            fitted = [row for row in rows if row["set"] == "dev fitted"]
+            found["fitted rule"] = max(found.get("fitted rule", fitted), fitted, key=macro_f1)  # the strongest opponent
         elif manifest["kind"] == "eval" and name.startswith("prompted-"):
             found[name.replace("prompted-", "prompted ", 1)] = [row for row in rows if row["set"] == "dev"]
     order = ("current", "fitted", "prompted", "untuned", "tuned")
@@ -45,3 +46,18 @@ def table(grades: Mapping[str, Sequence[Dict[str, Any]]], *opponents: str) -> Li
             row["median_ms"] = times[len(times) // 2]
         result.append(row)
     return result
+
+
+def public_record(home: Path, dev_hash: str) -> Dict[str, Any]:
+    """What goes into the repository: each finished training, every grade on the dev questions and the table."""
+    folders = sorted((home / "runs").glob("*/manifest.json"))
+    runs = [summary(file.parent) for file in folders if json.loads(file.read_text(encoding="utf-8"))["kind"] in ("grader", "reranker")]
+    grades = dev_grades(home, dev_hash)
+    return {
+        "runs": sorted(
+            (run for run in runs if run["status"] == "finished"), key=lambda run: (run["kind"], run["name"], run["seed"], run["started"])
+        ),
+        "labels": {row["id"]: row["label"] for row in next(iter(grades.values()), [])},
+        "grades": {name: {row["id"]: row["predicted"] for row in rows} for name, rows in grades.items()},
+        "table": table(grades, "current rule", "untuned"),
+    }

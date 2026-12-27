@@ -120,3 +120,34 @@ def test_the_newest_run_replaces_an_older_one_with_the_same_name(tmp_path):
     save_run(tmp_path, "prompted-qwen", "eval", 0, "h", {("dev", None): graded(["partial"] * 12)}, started="1")
     save_run(tmp_path, "prompted-qwen", "eval", 0, "h", {("dev", None): graded(["sufficient"] * 12)}, started="2")
     assert {row["predicted"] for row in dev_grades(tmp_path, "h")["prompted qwen"]} == {"sufficient"}
+
+
+def test_the_public_record_holds_every_run_and_every_grade_but_no_paths(tmp_path):
+    from finetuning.results import public_record
+
+    right, wrong = graded(["sufficient", "partial", "insufficient"] * 4), graded(["sufficient"] * 12)
+    epochs = {("dev", 0): wrong, ("dev", 1): right}
+    for seed in (0, 1):
+        save_run(tmp_path, "trial", "grader", seed, "h", epochs, {"best_epoch": 1}, adapter=str(tmp_path / "adapter"))
+    save_run(tmp_path, "trial", "grader", 2, "h", epochs, status="running")
+    save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): wrong})
+    save_run(tmp_path, "lora", "reranker", 0, "x", {}, validation_mrr=[0.8, 0.7])
+    record = public_record(tmp_path, "h")
+    assert [(run["kind"], run["name"], run["seed"]) for run in record["runs"]] == [
+        ("grader", "trial", 0), ("grader", "trial", 1), ("reranker", "lora", 0),
+    ]  # fmt: skip
+    assert record["grades"]["tuned trial, seed 1"] == {row["id"]: row["predicted"] for row in right}
+    assert record["labels"] == {row["id"]: row["label"] for row in right}
+    assert {row["grader"] for row in record["table"]} == set(record["grades"])
+    text = json.dumps(record)
+    assert str(tmp_path) not in text and tmp_path.name not in text, "no folder of this computer"
+
+
+def test_the_strongest_fit_of_the_rule_stays_the_opponent(tmp_path):
+    """Fitted to the second dataset, the rule got worse. The tuned model must still beat the better one."""
+    from finetuning.results import dev_grades
+
+    right, wrong = graded(["sufficient", "partial", "insufficient"] * 4), graded(["sufficient"] * 12)
+    save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): right}, started="1")
+    save_run(tmp_path, "rule", "eval", 0, "h", {("dev current", None): wrong, ("dev fitted", None): wrong}, started="2")
+    assert [row["predicted"] for row in dev_grades(tmp_path, "h")["fitted rule"]] == [row["predicted"] for row in right]
