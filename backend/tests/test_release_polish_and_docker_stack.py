@@ -36,6 +36,13 @@ def test_docker_compose_hardened_with_healthcheck_and_zero_trust_secret():
         assert required in compose_text, f"docker-compose.yml missing '{required}'"
 
 
+def test_every_declared_volume_is_used():
+    """Milvus had none, although one was declared. Recreating its container then lost the newest documents."""
+    services, volumes = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8").split("\nvolumes:\n")
+    names = [line.strip().rstrip(":") for line in volumes.splitlines() if line.startswith("  ") and line.endswith(":")]
+    assert "milvus-data" in names and [name for name in names if f"- {name}:/" not in services] == []
+
+
 def test_ci_workflow_validates_frontend_app_compilation():
     ci_text = (REPO_ROOT / ".github" / "workflows" / "edd.yml").read_text(encoding="utf-8")
     assert "frontend/app.py" in ci_text, ".github/workflows/edd.yml missing frontend/app.py smoke check"

@@ -417,5 +417,6 @@ So at this size, Milvus is not the fastest way. The old loop was slow because it
 - **The second version would have lost everything after a restart.** With `IVF_FLAT` and the metric `COSINE`, Milvus 2.3 refuses to return the stored vectors as soon as the index is ready. My restart check had passed, because it ran within seconds, before the index was ready. Now the vectors are stored with length 1 and compared with `IP`, which gives the same ranking. The check waits until the index is really in use.
 - **A collection of the first version could hold nothing.** It was made with numbers as ids. The app now replaces it if it is empty, and leaves it alone if it is not.
 - **A Milvus that hangs stopped the whole app,** because the client waits without a limit. Now it costs one question 2 seconds, and Milvus is left alone for 15 seconds.
+- **Recreating the Milvus container lost the newest documents.** `docker-compose.yml` declared a volume for it but did not use it. Of 50 passages stored just before, 0 were left without the volume and 50 with it.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).

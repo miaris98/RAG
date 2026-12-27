@@ -64,6 +64,8 @@ services:
       - minio
     ports:
       - "127.0.0.1:19530:19530"
+    volumes:
+      - milvus-data:/var/lib/milvus
     networks:
       - rag-network
 
