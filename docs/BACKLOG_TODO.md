@@ -32,4 +32,4 @@
 
 ## Fine-Tuning Experiments
 
-- [ ] **Test the fine-tuning techniques listed in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md)** (weight-update methods, training objectives and common claims, all on one shared task).
+- [ ] **Test the fine-tuning techniques listed in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md)** (weight-update methods, training objectives and common claims, all on one shared task). The first stage is done, and no tuned model was adopted.

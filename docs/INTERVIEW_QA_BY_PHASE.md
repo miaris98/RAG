@@ -180,6 +180,50 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 
 ---
 
+## Phase 4: Fine-Tuning
+
+### 1. What is QLoRA, and why did you need it?
+
+**Answer:** "LoRA leaves the model as it is and trains small extra matrices next to its layers. QLoRA does the same, but loads the frozen model in 4 bits instead of 16. I needed it because my laptop GPU has 4 gigabytes. My model has 1.6 billion parameters. I trained 19 million values, about 1.2 percent. Even so, only one example at a time fitted into memory. So I added up the gradients of 8 examples before each update, and recalculated some values instead of storing them. The peak was 3.2 gigabytes, and one run took about 85 minutes. The adapter is a small file, so I can go back to the original model at any time."
+
+**Evidence:** `CONFIG` and `make_trainer` in [grader.py](../backend/finetuning/grader.py), [model card](FINE_TUNING_MODEL_CARD.md)
+
+**Likely follow-up:** *What does the 4-bit format cost in quality?* I did not measure it. For that I would train a smaller model with LoRA and with QLoRA and compare them. It is on my list as W3b.
+
+### 2. How can a fine-tuned model look good for the wrong reason?
+
+**Answer:** "By learning a shortcut in the data. My first grader found all 9 partly answered questions, and I first thought that was great. But it called every question with two parts partly answered, whatever the passages said. In my training data, 58 percent of the two-part questions had that label, and no other question did. So counting parts was easier than reading. I found it by looking at single predictions. Then I built the data so that each question appears with all its possible labels, so the question alone says nothing. I removed two more shortcuts: the questions repeated words from the documents, and only examples with evidence had an inserted passage."
+
+**Evidence:** `balance` and `choose_decoys` in [data.py](../backend/finetuning/data.py), [three shortcuts](FINE_TUNING.md#three-shortcuts-in-the-first-training-data)
+
+**Likely follow-up:** *Did the score go up after the fix?* No, the mean went from 0.49 for the one shortcut run to 0.45. But the first number was not real. Accuracy rose from 52 to 56 percent.
+
+### 3. Your tuned model beats the untuned one. Why don't you use it?
+
+**Answer:** "Because the untuned model is the weakest opponent. Training raised macro-F1 from 0.28 to 0.45, and that gain is clear. But the simple rule in my app already has 0.40 and costs nothing, and the difference is not clear. Two larger models reached 0.51 and 0.56 with a prompt alone. The smaller of the two also writes the answers in my tests, so it could do both jobs. The tuned model would add memory, time and maintenance without a proven gain. I kept the rule and wrote the result down as a no."
+
+**Evidence:** [Phase 4 results](BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora), `seed_means` in [results.py](../backend/finetuning/results.py)
+
+**Likely follow-up:** *Then why not switch to the larger model?* It is the best of six variants on 65 questions, so part of its lead can be luck. And with web search on, the grade does not change what my pipeline does. I would first make the grade matter, and then confirm the gain once on the held-out questions.
+
+### 4. How do you know that your measurement is right?
+
+**Answer:** "I distrust it until something independent agrees. Here that found two mistakes. First, I loaded the saved model again and graded the same questions. Three or four of 65 grades changed. The reason was rounding: in 16 bits, two labels often had exactly the same score, and then the first label in my list won. That had helped my model, 0.49 instead of 0.45. Second, one of the larger models never used one of the three labels, which looked wrong. It was my reply format. With JSON instead of one bare word, it went from 0.21 to 0.56. Without these two checks, I would have reported a win for my own model."
+
+**Evidence:** `exact_scores` in [grader.py](../backend/finetuning/grader.py), `test_the_scores_of_the_labels_are_not_rounded` in [test_phase4_training.py](../backend/tests/test_phase4_training.py), `FORMATS` in [prompted.py](../backend/finetuning/prompted.py)
+
+**Likely follow-up:** *Why three seeds?* The seed only changes the order of the examples and the random start values, but my runs reached 0.38, 0.44 and 0.54. One run would have told me almost nothing.
+
+### 5. When would you fine-tune, and when not?
+
+**Answer:** "I fine-tune for a behaviour that I can show with many good examples, and only after a prompt and a simple rule have failed. I don't fine-tune for facts, because they change, and retrieval can show its source. My reranker is a good example of when not to do it. I trained it with hard negatives, passages that rank high but do not hold the answer. It got worse in 6 of 6 runs. The original had learned from hundreds of thousands of real searches, and I had a few hundred artificial ones. So before another method, I would collect better data: real questions, labelled by a person."
+
+**Evidence:** [reranker results](BASELINE.md#the-reranker), [reranker.py](../backend/finetuning/reranker.py), [experiment list](FINE_TUNING_TODO.md)
+
+**Likely follow-up:** *What if you had a bigger GPU?* I could train a larger model, or more seeds in the same time. But that does not fix artificial questions, so I would spend the first money on data.
+
+---
+
 ## Phase 5: A/B Tests, Causal Analysis and Monitoring
 
 ### 1. How do you plan an A/B test for a RAG system?

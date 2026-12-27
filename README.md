@@ -42,6 +42,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.
 - **An MCP client can answer the confirmation by itself.** The server asks before it adds or erases a document, but it cannot check that a person clicked. Give write roles only to clients that you trust.
 - **The CRAG grade does not change the route.** Web search runs whenever it is enabled, whatever the grade.
+- **The app uses no fine-tuned model.** A grader and a reranker were trained with QLoRA and LoRA, but neither earned its place ([results](docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)).
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
 - **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. The web UI does not send a user key, so only callers of the API can take part. One test can run at a time.

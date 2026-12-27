@@ -150,6 +150,12 @@ Phase 3 made the tools available to other AI programs through MCP:
 - **The rights do not depend on the client:** A client that claims a role gets an error, a reader does not see the tools that change something, and an erasure needs a yes to exactly that document.
 - **The lesson to tell:** My first comparison said that MCP changed 12 of 26 answers. The real cause was the order of the runs: whichever way ran first met a model server that still held another prompt. A fair control showed no difference, except one that was real: the SDK adds words to error messages, and the model reads them.
 
+Phase 4 trained two small models on a laptop GPU, and neither is used:
+
+- **The grader learned, but not enough:** QLoRA raised macro-F1 from 0.28 to 0.45, the mean of three seeds. The current rule has 0.40, and the difference is not clear. A larger model reached 0.56 without any training.
+- **The reranker got worse:** The original beat every LoRA run.
+- **The lesson to tell:** The training was the easy part. Three times, the first number was wrong: the model had learned shortcuts in my data, rounded scores favoured it, and the reply format treated its strongest opponent unfairly.
+
 Phase 5 added A/B tests, a study of biased logs, and monitoring. **All its traffic is simulated:**
 
 - **The statistics hold:** Tests without any real difference show one in 6 % of the cases, as expected, and in 20 % if somebody looks ten times.
@@ -161,7 +167,7 @@ Phase 5 added A/B tests, a study of biased logs, and monitoring. **All its traff
 
 ## 7. Upgrade Plan
 
-Phases 0, 2, 3 and 5 are done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Phase 4 has not started. Describe it as a plan, not as a feature.
+Phases 0, 2, 3, 4 and 5 are done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Phase 4 ended with a no: the app uses no tuned model. Describe it as an experiment, not as a feature.
 
 | Phase | Status | Goal |
 | :--- | :--- | :--- |
@@ -169,5 +175,5 @@ Phases 0, 2, 3 and 5 are done. Phase 1 is done except for one step: a person sti
 | **1. Evals** | Judge check open | Compare two versions with one command, on 110 questions about real documents ([evaluation set](../evals/README.md)). |
 | **2. LangGraph agent** | Done | An agent that chooses its tools, with limits, saved sessions and human approval, compared with the pipeline by question type ([results](BASELINE.md#phase-2-agent-compared-with-the-pipeline)). |
 | **3. MCP server** | Done | A server that MCP clients can connect to, tested with real clients and with attempts to gain more roles ([results](BASELINE.md#phase-3-mcp-server)). |
-| **4. LoRA/QLoRA** | On hold | Fine-tune small models and compare them with the untuned ones ([experiment list](FINE_TUNING_TODO.md)). |
+| **4. LoRA/QLoRA** | Done, no model adopted | Fine-tune two small models and compare them with simple rules and larger prompted models ([results](BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)). |
 | **5. A/B tests and monitoring** | Done, with simulated traffic | A/B tests with a written plan, a comparison of three causal estimates, and monitoring with an alert for drift ([results](BASELINE.md#phase-5-ab-tests-causal-analysis-and-monitoring)). |
