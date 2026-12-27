@@ -60,7 +60,8 @@ def run_path(version: str, split: str, retrieval_only: bool) -> Path:
 def full_runs() -> dict:
     """All saved runs with answers, by a short name such as dev/baseline."""
     paths = sorted((EVALS_DIR / "runs").glob("*/*.json"))
-    return {f"{p.parent.name}/{p.stem}": load_run(p) for p in paths if not p.stem.endswith(".retrieval")}
+    runs = {f"{p.parent.name}/{p.stem}": load_run(p) for p in paths if not p.stem.endswith(".retrieval")}
+    return {name: run for name, run in runs.items() if "records" in run}  # the load test saves its results here too
 
 
 def all_questions() -> dict:

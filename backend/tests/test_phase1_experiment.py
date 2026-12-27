@@ -535,3 +535,15 @@ def test_answers_can_be_labelled_after_a_question_was_rejected(tmp_path):
     kept = {"sf-901": QUESTIONS["sf-901"]}
     label_answers(runs, kept, tmp_path / "answers.jsonl", 2, ask=lambda _: next(replies), show=lambda _: None)
     assert [label["id"] for label in read_labels(tmp_path / "answers.jsonl")] == ["sf-901"]
+
+
+def test_the_saved_answers_of_this_repository_can_be_labelled(tmp_path):
+    """Other results lie next to the saved answers, such as those of the load test. They stopped the command once."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import evaluate
+
+    runs, shown = evaluate.full_runs(), []
+    assert {"dev/baseline", "dev/agent", "tools/baseline"} <= set(runs)
+    label_answers(runs, evaluate.all_questions(), tmp_path / "answers.jsonl", 50, ask=lambda _: "q", show=shown.append)
+    assert "Answer 1 of 50" in shown[0]
+    assert read_labels(tmp_path / "answers.jsonl") == []
