@@ -86,8 +86,8 @@ def effects(monkeypatch):
         changed.extend(["added"] if result[0] else [])
         return result
 
-    def counted_erase(doc_id):
-        result = erase(doc_id)
+    def counted_erase(*args):
+        result = erase(*args)
         changed.extend(["erased"] if result[0] else [])
         return result
 

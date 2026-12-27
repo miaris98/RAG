@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from app.agent.sessions import agent_sessions, person_key
@@ -13,17 +14,28 @@ from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.semantic_cache import semantic_cache
 
 
-def remove_everywhere(doc_id: str) -> Dict[str, Any]:
-    """Removes a document and all texts that quote it. Every way to erase or replace a document uses this function."""
-    agent_sessions.note_erasure(doc_id)  # on the disk, so that a crash cannot leave a session that quotes the document
-    chunks, stored_copy = retrieval_engine.erase_document(doc_id)  # before the other stores, see kept_texts.check
-    cached = semantic_cache.invalidate_by_doc_id(doc_id)
+def remove_everywhere(doc_id: str, keep_until: Optional[float] = None) -> Dict[str, Any]:
+    """Removes a document and all texts that quote it. Every way to erase or replace a document uses this function.
+
+    Its old versions go too. With `keep_until`, the document is only replaced, and its passages move to the history.
+    The texts that quote an old version go in both cases, because the new version may have other readers.
+    """
+    versions = retrieval_engine.versions_of(doc_id)
+    for version in versions:
+        agent_sessions.note_erasure(version)  # on the disk, so that a crash leaves no session that quotes it
+    # Before the other stores, see kept_texts.check
+    chunks, stored_copy = retrieval_engine.erase_document(doc_id, keep_until)
+    cached = sum(semantic_cache.invalidate_by_doc_id(version) for version in versions)
     cqrs_read_model.remove_document(doc_id)
+    sessions = sum(agent_sessions.forget_document(version) for version in versions)
+    kept: Counter = Counter()
+    for version in versions:
+        kept.update(kept_texts.forget_document(version))
     return {
         "chunks_deleted": chunks,
         "cache_evicted": cached,
-        "agent_sessions_deleted": agent_sessions.forget_document(doc_id),
-        "kept_texts_deleted": kept_texts.forget_document(doc_id),
+        "agent_sessions_deleted": sessions,
+        "kept_texts_deleted": dict(kept),
         "stored_copy": stored_copy,
     }
 

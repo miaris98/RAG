@@ -3,6 +3,7 @@
 import time
 from typing import Callable, Dict, List, Optional
 
+from app.config import settings
 from app.data.cqrs import cqrs_read_model
 from app.data.erasure import remove_everywhere
 from app.guardrails.audit import audit_logger
@@ -223,8 +224,10 @@ class IngestionPipeline:
         )
         deleted_chunks = 0
         invalidated_cache = 0
+        changed_at = event.updated_at if event.updated_at is not None else time.time()
+        keep = settings.document_history and event.action == "upsert"  # what the source deletes has no history
         for old_id in superseded_doc_ids:
-            removed = remove_everywhere(old_id)
+            removed = remove_everywhere(old_id, keep_until=changed_at if keep else None)
             deleted_chunks += removed["chunks_deleted"]
             invalidated_cache += removed["cache_evicted"]
 
@@ -261,7 +264,7 @@ class IngestionPipeline:
                 tenant_id=event.tenant_id,
                 access_roles=event.access_roles,
                 version=event.version,
-                updated_at=event.updated_at,
+                updated_at=changed_at,
                 enable_contextual_enrichment=event.enable_contextual_enrichment,
                 metadata=merged_meta,
             )

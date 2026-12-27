@@ -49,7 +49,8 @@ def process_rag_job(query_payload: Dict[str, Any], job_id: str) -> None:
                     "completed_at": time.time(),
                 }
             )
-        kept_texts.check(kept_texts.documents_behind(output["trace"]))
+        documents = kept_texts.documents_behind(output["trace"])
+        kept_texts.check(documents, query_input.as_of, query_input.tenant_id, query_input.user_roles)
         print(f"[Worker] Job {job_id} Completed. Tools: {output['tools']}")
     except Exception as exc:
         with _JOBS_LOCK:
@@ -81,6 +82,7 @@ def enqueue_rag_job(query_input: QueryInput, owner: Any = None) -> Dict[str, Any
         "enable_self_rag": query_input.enable_self_rag,
         "enable_semantic_cache": query_input.enable_semantic_cache,
         "enable_guardrails": query_input.enable_guardrails,
+        "as_of": query_input.as_of,
     }
 
     with _JOBS_LOCK:

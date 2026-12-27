@@ -114,6 +114,7 @@ Scaling the corpus from 3 sample documents to **103 documents (`322` chunks)** i
 - **Design:** Keyed by `external_id`, atomically supersedes prior versions, evicts stale Semantic Cache entries, updates CQRS, and logs `cdc_upsert` / `cdc_delete`.
 - **Measured Result:** Full upsert + delete roundtrip completed in **`120.48 ms`**.
 - **Why:** Avoids expensive full-corpus re-indexing when source docs change in Notion/Confluence/Shopify.
+- **Earlier versions (optional):** with `DOCUMENT_HISTORY=true` a replaced version leaves the index and moves to a list in memory (`backend/app/retrieval/history.py`). A question with `as_of` searches a small index that is built from the versions of that date. Normal questions give exactly the same results as without the list, and a test compares all of them. The price is a slower search for questions with a date, and the list is empty again after a restart.
 
 ---
 

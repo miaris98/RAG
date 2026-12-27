@@ -46,9 +46,9 @@ class EntityKnowledgeGraph:
         self._entity_to_chunks: Dict[str, Set[str]] = defaultdict(set)
         self._chunk_to_entities: Dict[str, Set[str]] = defaultdict(set)
 
-    def add_chunk(self, chunk_id: str, text: str) -> List[str]:
-        """Extracts entities from chunk text and registers 1-hop co-occurrence edges."""
-        ents = extract_entities(text)
+    def add_chunk(self, chunk_id: str, text: str, known: Optional[List[str]] = None) -> List[str]:
+        """Extracts entities from chunk text and registers 1-hop co-occurrence edges. `known`: found before."""
+        ents = extract_entities(text) if known is None else known
         with self._lock:
             for ent in ents:
                 self._entity_to_chunks[ent].add(chunk_id)

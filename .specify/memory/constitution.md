@@ -8,7 +8,7 @@
 ## Article I — Pre-Filtered Multi-Tenant RBAC (Zero Recall Starvation, Zero Leakage)
 1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`. When Milvus does the dense search, tenant and roles MUST be part of the query itself, and the app MUST drop every hit that is not in its own list of allowed passages.
 2. Post-retrieval filtering is strictly prohibited because it risks both unauthorized data exposure and empty top-$K$ result sets (recall starvation).
-3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries. While an A/B test runs, they MUST also hold the variant, or the two variants would share answers.
+3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries. While an A/B test runs, they MUST also hold the variant, or the two variants would share answers. For a question about an earlier date, they MUST hold that date.
 4. Peer agent requests arriving via Google A2A (`POST /a2a`) MUST enforce **Anti-Confused-Deputy role ceilings** (`PEER_AGENT_ROLE_CEILINGS`), intersecting requested roles with the peer's maximum permitted role ceiling and with the roles in its signed token. The name of the peer is the subject of that token.
 5. In the HTTP API, name, tenant and roles MUST come only from a signed `X-Service-Token` (`backend/app/security/access.py`). A caller without one is an anonymous reader of public documents in the tenant `default`. A request MAY ask for fewer rights than its token holds; asking for more MUST fail with `403`.
 6. Every endpoint MUST either ask for one of the checks in `access.py` or be listed in `OPEN_TO_EVERYBODY`. A test compares both, so a new endpoint fails until somebody decides who may call it.
@@ -21,7 +21,7 @@
 ## Article III — Idempotent, Structure-Aware Ingestion
 1. All child chunks MUST use deterministic SHA-256 content-addressable IDs (`chk_<hash>`) so re-ingestion is 100% idempotent with zero duplicate vector poisoning.
 2. Chunking MUST preserve Markdown tables, fenced code blocks (never mistaking `#` comments inside code fences for Markdown headers), Python AST / polyglot symbol names, and parent-child context windows.
-3. Change Data Capture (`POST /ingest/cdc`) MUST supersede prior document versions cleanly and evict stale semantic cache entries.
+3. Change Data Capture (`POST /ingest/cdc`) MUST supersede prior document versions cleanly and evict stale semantic cache entries. Old versions are only kept if the operator turns on `DOCUMENT_HISTORY`. Even then, they MUST NOT change the answer to a normal question.
 4. An erased or replaced document MUST NOT come back. Every erasure MUST reach the copy in Milvus (`backend/app/retrieval/milvus_copy.py`), and one that Milvus could not do MUST be noted on disk and repeated.
 
 ## Article IV — Zero Trust, Secret Hygiene & Tamper-Evident Auditing

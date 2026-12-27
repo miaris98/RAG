@@ -74,7 +74,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q32. How are PDFs parsed?** `extract_structured_markdown_from_pdf` tries `pypdf` first and rebuilds whitespace- or pipe-aligned tables as Markdown. A regex over PDF text operators is the fallback for simple, uncompressed files.
 
-- **Q33. What does the CDC endpoint do?** `POST /ingest/cdc` takes events keyed by `external_id`. `process_cdc_event` deletes existing versions for that ID from retrieval, cache, CQRS, and saved agent sessions, then indexes the new version (or stops, for a delete action).
+- **Q33. What does the CDC endpoint do?** `POST /ingest/cdc` takes events keyed by `external_id`. `process_cdc_event` deletes existing versions for that ID from retrieval, cache, CQRS, and saved agent sessions, then indexes the new version (or stops, for a delete action). With `DOCUMENT_HISTORY=true` the old version moves to a list in memory (`retrieval/history.py`), and only questions with `as_of` find it.
 
 - **Q34. Is CDC atomic?** No. The superseded versions are deleted before the new one is indexed, with no rollback if indexing fails. The docs call it "atomic version precedence", which overstates the code. **[Gap]**
 

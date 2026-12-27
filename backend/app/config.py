@@ -108,6 +108,12 @@ class RAGSettings:
         default_factory=lambda: os.getenv("CLEAN_ANSWER_LINKS", "true").lower() != "false"
     )
 
+    # Keeps replaced versions of documents for questions with `as_of`, see retrieval/history.py. Off by default: a text
+    # that somebody has corrected or taken back should not stay readable unless the operator wants that.
+    document_history: bool = field(
+        default_factory=lambda: os.getenv("DOCUMENT_HISTORY", "false").lower() == "true"
+    )
+
     # Hidden marks that raise an alarm if a prompt or a restricted document leaks, see guardrails/canary.py.
     canary_marks: bool = field(default_factory=lambda: os.getenv("CANARY_MARKS", "false").lower() == "true")
 
