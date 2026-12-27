@@ -10,46 +10,11 @@ from typing import Any, Callable, Dict, List
 from app.evaluation.dataset import Question
 from app.evaluation.experiment import hash_text, reference_hash
 from app.evaluation.scoring import judged_scores, model_text
+from app.prompts import prompt
 
 JUDGE_MODEL = "qwen3:4b"  # a different model family than the one that writes the answers
 CONTENT_LABELS = ("correct", "wrong", "refused")
 SUPPORT_LABELS = ("supported", "unsupported")
-
-CONTENT_PROMPT = """You grade the answer of a question-answering system. Compare it with the reference answer.
-
-Choose one label:
-- "correct": the answer gives everything that the question asks for and the reference answer states, in any wording, and nothing in it contradicts the reference answer. Extra correct details are fine.
-- "wrong": something that the question asks for is missing or different from the reference answer.
-- "refused": the answer says that the documents do not contain the information or that it cannot answer, and it gives no answer of its own.
-
-Ignore style, length, headings and remarks about internet search results.
-
-QUESTION:
-{question}
-
-REFERENCE ANSWER:
-{reference}
-
-ANSWER TO GRADE:
-{answer}
-
-First give a short reason of one or two sentences. Then give the label."""
-
-SUPPORT_PROMPT = """You check whether an answer is supported by the passages that the system was given.
-
-Choose one label:
-- "supported": the passages say or clearly imply every fact in the answer. The words may differ, as long as the meaning is the same.
-- "unsupported": the answer holds at least one fact that the passages do not give, or that contradicts them.
-
-It does not matter whether the answer is helpful or complete. Ignore headings and remarks about internet search results.
-
-PASSAGES:
-{passages}
-
-ANSWER TO CHECK:
-{answer}
-
-First give a short reason of one or two sentences: name a fact that the passages do not give, or say that there is none. Then give the label."""
 
 
 def ask_ollama(prompt: str, labels, base_url: str, model: str = JUDGE_MODEL) -> Dict[str, str]:
@@ -79,12 +44,16 @@ def ask_ollama(prompt: str, labels, base_url: str, model: str = JUDGE_MODEL) -> 
 
 def judge_hash() -> str:
     """Changes with the judge model or its instructions, so that grades of two judges never mix."""
-    return hash_text(JUDGE_MODEL, CONTENT_PROMPT, SUPPORT_PROMPT)
+    return hash_text(JUDGE_MODEL, prompt("judge_content").text, prompt("judge_support").text)
 
 
 def needs_grade(record: Dict[str, Any]) -> bool:
     """An answer without the language model is only copied text. It counts as wrong and needs no judge."""
     return not record["model_failed"] and record.get("judge", {}).get("judged_by") != judge_hash()
+
+
+def support_prompt(passages: List[str], answer: str) -> str:
+    return prompt("judge_support").fill(passages="\n\n---\n\n".join(passages), answer=answer)
 
 
 def text_to_grade(answer: str) -> str:
@@ -107,7 +76,7 @@ def _grade(
 ) -> None:
     answer = text_to_grade(record["answer"])
     content = ask(
-        CONTENT_PROMPT.format(question=question.question, reference=question.reference_answer, answer=answer),
+        prompt("judge_content").fill(question=question.question, reference=question.reference_answer, answer=answer),
         CONTENT_LABELS,
     )
     judge = {"content": content["label"], "content_reason": content["reason"], "support": None, "support_reason": ""}
@@ -115,7 +84,7 @@ def _grade(
     if content["label"] != "refused":
         if passages:
             try:
-                support = ask(SUPPORT_PROMPT.format(passages="\n\n---\n\n".join(passages), answer=answer), SUPPORT_LABELS)
+                support = ask(support_prompt(passages, answer), SUPPORT_LABELS)
                 judge.update(support=support["label"], support_reason=support["reason"])
             except ValueError:  # cut off. The first grade is complete, so it stays.
                 log(f"WARNING: no usable support grade for {record['id']}")

@@ -27,7 +27,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N28** Tests every risk of the OWASP list for agents (ASI01 to ASI10) with real attacks
 - [ ] **N32** Hides marks in prompts and restricted documents, and raises an alarm if one appears in an answer
 - [ ] **N33** Tests the access rights with thousands of random tenants, roles and documents
-- [ ] **N39** Keeps prompts in versioned files, with their hash in every trace and run
+- [x] **N39** Keeps prompts in versioned files, with their hash in every trace and run (`test_prompts.py`). Eight prompts, moved without changing one character. Traces, runs and reports name the version and a fingerprint of each
 - [ ] **N44** Defines service goals with an error budget and alerts on how fast it is used up
 
 ## Wave 3

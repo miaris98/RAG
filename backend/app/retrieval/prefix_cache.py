@@ -7,20 +7,7 @@ import hashlib
 import threading
 from typing import Any, Dict, List
 
-
-CANONICAL_SYSTEM_PREFIX = """You are a Staff-level Production RAG Assistant operating under strict grounding and citation rules.
-
-CRITICAL INSTRUCTIONS:
-1. Structure your response with these exact three sections:
-   ### According to internal documents:
-   - If VERIFIED INTERNAL DOCUMENT CHUNKS is 'NO_RELEVANT_INTERNAL_DOCUMENTS_FOUND', state clearly: "My internal documents do not contain relevant information for this query."
-   - Otherwise, answer using ONLY facts stated in the verified chunks and cite every claim inline using `[Doc 1]`, `[Doc 2]`, etc. Prioritize internal documents as authoritative truth even if they conflict with public internet results.
-
-   ### According to the internet:
-   - Summarize the external internet search findings concisely.
-
-   ### Comparison:
-   - Explicitly highlight any conflict, version difference, or agreement between the internal documents and the internet."""
+from app.prompts import prompt
 
 
 class SharedPrefixPromptCache:
@@ -39,7 +26,6 @@ class SharedPrefixPromptCache:
         context_blocks: List[str],
         user_query: str,
         web_results: str = "External web search was not executed.",
-        system_prefix: str = CANONICAL_SYSTEM_PREFIX,
     ) -> Dict[str, Any]:
         """Assembles a KV-cache-friendly prompt (shared static prefix first, dynamic query suffix last)."""
         internal_context_str = (
@@ -47,15 +33,9 @@ class SharedPrefixPromptCache:
             if context_blocks
             else "NO_RELEVANT_INTERNAL_DOCUMENTS_FOUND"
         )
-        shared_prefix = (
-            f"{system_prefix}\n\n"
-            f"VERIFIED INTERNAL DOCUMENT CHUNKS (Post-Hybrid RRF & Cross-Encoder Reranking):\n"
-            f"{internal_context_str}"
-        )
-        dynamic_suffix = (
-            f"\n\nEXTERNAL INTERNET SEARCH RESULTS:\n{web_results}\n\n"
-            f"USER QUESTION:\n{user_query}\n"
-        )
+        before, after = prompt("pipeline_answer").text.split("{documents}")
+        shared_prefix = before + internal_context_str
+        dynamic_suffix = after.format(web_results=web_results, question=user_query)
         prefix_hash = hashlib.sha256(shared_prefix.encode("utf-8")).hexdigest()[:16]
         prefix_tokens = max(1, int(len(shared_prefix.split()) * 1.3))
 

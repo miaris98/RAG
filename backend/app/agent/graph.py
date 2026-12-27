@@ -26,6 +26,7 @@ from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
 from app.observability import cost, otel, quality
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
+from app.prompts import in_use
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.semantic_cache import semantic_cache
@@ -150,6 +151,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         **cost.cost_for_trace(
             final_state.get("tokens_in", 0), final_state.get("tokens_out", 0), final_state.get("uncounted_calls", 0)
         ),
+        prompts=in_use("pipeline_answer"),
         retrieved_chunks=retrieved_models,
         retrieval_funnel=final_state.get("retrieval_funnel") or {},
         citations=citation_models,

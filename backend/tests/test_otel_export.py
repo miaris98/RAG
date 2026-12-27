@@ -89,6 +89,7 @@ def test_the_pipeline_sends_its_search_and_its_model_call(received, model, docum
     assert spans[chat].kind == spans[chat].SPAN_KIND_CLIENT
     assert (asked["gen_ai.provider.name"], asked["gen_ai.request.model"]) == ("ollama", settings.llm_model)
     assert asked["gen_ai.usage.input_tokens"] > 0 and asked["gen_ai.usage.output_tokens"] > 0
+    assert asked["gen_ai.prompt.name"] == "pipeline_answer" and asked["gen_ai.prompt.version"].startswith("v")
     assert (asked["server.address"], asked["server.port"]) == ("127.0.0.1", 11434)
 
 

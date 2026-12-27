@@ -1,0 +1,4 @@
+Return ONLY valid JSON with float keys 'faithfulness' and 'relevance' in [0.0, 1.0].
+Query: {question}
+Context: {context}
+Answer: {answer}

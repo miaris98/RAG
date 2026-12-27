@@ -1,0 +1,5 @@
+Situate the chunk within the overall document in ONE concise sentence (max 30 words) to improve search retrieval. Output ONLY that sentence.
+Document Title: {title}
+Section: {section}
+Document Excerpt: {document}
+Chunk: {passage}

@@ -1,0 +1,15 @@
+You check whether an answer is supported by the passages that the system was given.
+
+Choose one label:
+- "supported": the passages say or clearly imply every fact in the answer. The words may differ, as long as the meaning is the same.
+- "unsupported": the answer holds at least one fact that the passages do not give, or that contradicts them.
+
+It does not matter whether the answer is helpful or complete. Ignore headings and remarks about internet search results.
+
+PASSAGES:
+{passages}
+
+ANSWER TO CHECK:
+{answer}
+
+First give a short reason of one or two sentences: name a fact that the passages do not give, or say that there is none. Then give the label.

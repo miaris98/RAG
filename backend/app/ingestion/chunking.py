@@ -60,6 +60,7 @@ except ImportError:
 from app.config import settings
 from app.models import ChunkRecord, ChunkingStrategy
 from app.observability.metrics import CircuitBreaker
+from app.prompts import prompt
 
 
 contextualizer_breaker = CircuitBreaker(
@@ -184,19 +185,15 @@ def generate_contextual_prefix(
     llm_summary = ""
 
     if use_llm and contextualizer_breaker.allow_request():
-        prompt = (
-            "Situate the chunk within the overall document in ONE concise sentence (max 30 words) "
-            "to improve search retrieval. Output ONLY that sentence.\n"
-            f"Document Title: {title}\nSection: {section}\n"
-            f"Document Excerpt: {full_doc_text[:1000]}\n"
-            f"Chunk: {(chunk_text or full_doc_text)[:500]}"
+        question = prompt("passage_context").fill(
+            title=title, section=section, document=full_doc_text[:1000], passage=(chunk_text or full_doc_text)[:500]
         )
         try:
             resp = requests.post(
                 f"{settings.llm_api_base.rstrip('/')}/chat/completions",
                 json={
                     "model": settings.llm_model,
-                    "messages": [{"role": "user", "content": prompt}],
+                    "messages": [{"role": "user", "content": question}],
                     "temperature": 0.0,
                 },
                 timeout=2.0,

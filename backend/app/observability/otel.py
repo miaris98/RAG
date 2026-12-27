@@ -18,6 +18,7 @@ from opentelemetry import trace
 from opentelemetry.trace import Span, SpanKind, StatusCode
 
 from app.config import settings
+from app.prompts import Prompt
 
 Step = TypeVar("Step")
 _tracer: trace.Tracer = trace.NoOpTracer()
@@ -81,7 +82,7 @@ def _dotted(attributes: Dict[str, Any]) -> Dict[str, Any]:
 # --- the steps that the conventions know ---
 
 
-def chat():
+def chat(prompt: Prompt):
     """One question to the language model, with all its retries."""
     server = urlsplit(settings.llm_api_base)
     return span(
@@ -90,6 +91,8 @@ def chat():
         SpanKind.CLIENT,
         gen_ai__provider__name=_provider_of(server.hostname or "", server.port),
         gen_ai__request__model=settings.llm_model,
+        gen_ai__prompt__name=prompt.name,
+        gen_ai__prompt__version=prompt.id,
         gen_ai__request__temperature=settings.llm_temperature,
         server__address=server.hostname,
         server__port=server.port or (443 if server.scheme == "https" else 80),

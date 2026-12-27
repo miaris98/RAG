@@ -29,7 +29,7 @@ SUBSTAGE_SPAN_NAMES: Dict[str, str] = {
 }
 
 
-COST_FIELDS = ("llm_model", "tokens_in", "tokens_out", "cost", "cost_currency")
+MODEL_FIELDS = ("llm_model", "prompts", "tokens_in", "tokens_out", "cost", "cost_currency")
 
 
 def _render_waterfall_markdown(spans: List[Dict[str, Any]], total_ms: float) -> str:
@@ -92,7 +92,7 @@ class TraceCollector:
                         "crag_decision": trace_record["crag_decision"],
                         "faithfulness_score": trace_record["faithfulness_score"],
                         "total_latency_ms": trace_record["total_latency_ms"],
-                        **{field: trace_record.get(field) for field in COST_FIELDS},
+                        **{field: trace_record.get(field) for field in MODEL_FIELDS},
                     },
                     "tags": [trace_record["retrieval_mode"], trace_record["query_route"]],
                 },
@@ -280,7 +280,7 @@ class TraceCollector:
             "retrieval_funnel": funnel,
             "citations": trace_data.get("citations") or [],
             "total_latency_ms": total_ms,
-            **{field: trace_data.get(field) for field in COST_FIELDS},
+            **{field: trace_data.get(field) for field in MODEL_FIELDS},
             "spans": spans,
             "waterfall_markdown": waterfall_md,
             "langfuse_status": "local_trace_store",

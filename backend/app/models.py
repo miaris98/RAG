@@ -245,6 +245,7 @@ class PipelineTrace(BaseModel):
     llm_model: str = ""
     cost: Optional[float] = Field(default=None, description="Price of the tokens. Null if it is not known.")
     cost_currency: str = ""
+    prompts: Dict[str, str] = Field(default_factory=dict, description="Version and fingerprint of each prompt.")
     experiment: Optional[Dict[str, str]] = None
     retrieved_chunks: List[RetrievedChunk] = Field(default_factory=list)
     retrieval_funnel: Dict[str, Any] = Field(default_factory=dict)

@@ -1,0 +1,50 @@
+{
+  "agent_last_step": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "64ea264e"
+    }
+  },
+  "agent_reminder": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "7505a1f6"
+    }
+  },
+  "agent_rules": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "a372da3c"
+    }
+  },
+  "judge_content": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "f4413018"
+    }
+  },
+  "judge_support": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "19bd30ac"
+    }
+  },
+  "passage_context": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "f5b4851e"
+    }
+  },
+  "pipeline_answer": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "d1eda634"
+    }
+  },
+  "quick_judge": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "7c32e82d"
+    }
+  }
+}

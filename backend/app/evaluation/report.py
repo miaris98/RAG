@@ -83,6 +83,16 @@ def _by_type(a: List[Dict[str, Any]], b: List[Dict[str, Any]], value: Any, group
     return ["", "| Type | Questions | A right | B right | B − A | B is |", "|---|---:|---:|---:|---|---|", *rows] if rows else []
 
 
+def _changed_prompts(a: Optional[Dict[str, str]], b: Optional[Dict[str, str]]) -> List[str]:
+    if a is None and b is None:
+        return []
+    if a is None or b is None:
+        return ["", f"**Note: {'A' if a is None else 'B'} did not record its prompts, so a change in them would not show.**"]
+    changed = [name for name in sorted(a.keys() | b.keys()) if a.get(name) != b.get(name)]
+    rows = [f"| Prompt `{name}` | {a.get(name, 'none')} | {b.get(name, 'none')} |" for name in changed]
+    return ["", "**The prompts differ:**", "", "| | A | B |", "|---|---|---|", *rows] if rows else []
+
+
 def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[str, Any]] = None) -> str:
     """`agreement` is the result of labelling.measure_agreement, if a person has labelled answers."""
     ids_a, ids_b = [[r["id"] for r in run["records"]] for run in (a, b)]
@@ -114,6 +124,7 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
     for key, label in (("corpus_hash", "documents"), ("questions_hash", "questions")):
         if env_a[key] != env_b[key]:
             lines += ["", f"**Warning: the {label} changed between the two runs, so they cannot be compared.**"]
+    lines += _changed_prompts(env_a.get("prompts"), env_b.get("prompts"))
     if env_a["pipeline_hash"] != env_b["pipeline_hash"]:
         lines += ["", "**Note: the pipeline code changed between the two runs, so a difference can come from it too.**"]
 

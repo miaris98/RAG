@@ -175,10 +175,10 @@ class QualityMonitor:
 
     def _grade(self, output: Dict[str, Any], passages: List[str]) -> None:
         try:
-            from app.evaluation.llm_judge import SUPPORT_PROMPT, text_to_grade
+            from app.evaluation.llm_judge import support_prompt, text_to_grade
 
             answer = text_to_grade(output["answer"]).split("### According to the internet")[0]
-            label = ask_judge(SUPPORT_PROMPT.format(passages="\n\n---\n\n".join(passages), answer=answer))["label"]
+            label = ask_judge(support_prompt(passages, answer))["label"]
             with self._lock:
                 self._judged[label] += 1
             record_outcome(output["trace"]["trace_id"], "supported", float(label == "supported"))

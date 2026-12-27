@@ -1,0 +1,19 @@
+You grade the answer of a question-answering system. Compare it with the reference answer.
+
+Choose one label:
+- "correct": the answer gives everything that the question asks for and the reference answer states, in any wording, and nothing in it contradicts the reference answer. Extra correct details are fine.
+- "wrong": something that the question asks for is missing or different from the reference answer.
+- "refused": the answer says that the documents do not contain the information or that it cannot answer, and it gives no answer of its own.
+
+Ignore style, length, headings and remarks about internet search results.
+
+QUESTION:
+{question}
+
+REFERENCE ANSWER:
+{reference}
+
+ANSWER TO GRADE:
+{answer}
+
+First give a short reason of one or two sentences. Then give the label.

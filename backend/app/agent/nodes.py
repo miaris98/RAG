@@ -12,6 +12,7 @@ from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
 from app.observability import otel
 from app.observability.metrics import llm_circuit_breaker
+from app.prompts import prompt
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
@@ -360,7 +361,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         user_query=query,
         web_results=web_results,
     )
-    prompt = prompt_bundle["full_prompt"]
+    full_prompt = prompt_bundle["full_prompt"]
     tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them
     uncounted_calls = state.get("uncounted_calls", 0)
 
@@ -374,7 +375,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     chaos_controller.maybe_inject("ollama")
                     llm = ModelRegistry.get_llm()
                     uncounted_calls += 1  # until the numbers are here: a call that breaks off may cost money too
-                    response = llm.invoke(prompt)
+                    response = llm.invoke(full_prompt)
                     otel.note_reply(response)
                     usage = getattr(response, "usage_metadata", None) or {}
                     if usage.get("input_tokens") and usage.get("output_tokens") is not None:
@@ -383,7 +384,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     tokens_out += usage.get("output_tokens", 0)
                     return str(response.content).strip()
 
-            with otel.chat():
+            with otel.chat(prompt("pipeline_answer")):
                 draft = retry_with_backoff(
                     _invoke_llm,
                     max_attempts=2,

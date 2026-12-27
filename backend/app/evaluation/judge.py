@@ -10,6 +10,7 @@ import requests
 
 from app.config import settings
 from app.observability.metrics import CircuitBreaker
+from app.prompts import prompt
 from app.retrieval.reranker import tokenize_content_words
 
 
@@ -256,16 +257,13 @@ class RAGJudgeEvaluator:
     def _try_ollama_judge(self, query: str, answer: str, context: str) -> Dict[str, float] | None:
         if not judge_llm_breaker.allow_request():
             return None
-        prompt = (
-            "Return ONLY valid JSON with float keys 'faithfulness' and 'relevance' in [0.0, 1.0].\n"
-            f"Query: {query}\nContext: {context[:1200]}\nAnswer: {answer[:800]}"
-        )
+        question = prompt("quick_judge").fill(question=query, context=context[:1200], answer=answer[:800])
         try:
             resp = requests.post(
                 f"{settings.llm_api_base.rstrip('/')}/chat/completions",
                 json={
                     "model": settings.llm_model,
-                    "messages": [{"role": "user", "content": prompt}],
+                    "messages": [{"role": "user", "content": question}],
                     "temperature": 0.0,
                 },
                 timeout=3.0,

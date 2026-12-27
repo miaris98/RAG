@@ -29,6 +29,7 @@ from app.evaluation.dataset import (
     questions_hash,
 )
 from app.evaluation.scoring import judged_scores, score_answer, score_retrieval
+from app.prompts import in_use
 
 APP_DIR = Path(__file__).resolve().parents[1]
 TOP_K = 5
@@ -530,7 +531,8 @@ def _hash_files(paths) -> str:
 
 def pipeline_hash() -> str:
     """Changes when any code of the app changes, apart from this evaluation package."""
-    return _hash_files(p for p in APP_DIR.rglob("*.py") if "evaluation" not in p.relative_to(APP_DIR).parts)
+    files = [p for p in APP_DIR.rglob("*.py") if "evaluation" not in p.relative_to(APP_DIR).parts]
+    return _hash_files([*files, *APP_DIR.glob("prompts/*.txt"), APP_DIR / "prompts" / "versions.json"])
 
 
 def corpus_hash(folder: Path = EVALS_DIR / "corpus") -> str:
@@ -551,6 +553,7 @@ def describe_environment(questions: List[Question]) -> Dict[str, Any]:
         "commit": git("rev-parse", "--short", "HEAD"),
         "uncommitted_pipeline_files": git("diff", "--name-only", "HEAD", "--", ".", ":!evaluation").splitlines(),
         "pipeline_hash": pipeline_hash(),
+        "prompts": in_use(),
         "corpus_hash": corpus_hash(),
         "questions_hash": questions_hash(questions),
         "python": platform.python_version(),

@@ -112,6 +112,8 @@ services:
       - JUDGE_SAMPLE_RATE=${JUDGE_SAMPLE_RATE:-0}
       - MODEL_PRICES_FILE=${MODEL_PRICES_FILE:-} # as the container sees it: backend/ is /app there
       - CLEAN_ANSWER_LINKS=${CLEAN_ANSWER_LINKS:-}
+      - PROMPT_VERSIONS=${PROMPT_VERSIONS:-}
+      - CANARY_MARKS=${CANARY_MARKS:-}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     healthcheck:
