@@ -416,7 +416,62 @@ So at this size, Milvus is not the fastest way. The old loop was slow because it
 - **The first version lost passages.** It used the default index and the tests passed, because a stand-in for Milvus has no index. Only the 65 questions showed it.
 - **The second version would have lost everything after a restart.** With `IVF_FLAT` and the metric `COSINE`, Milvus 2.3 refuses to return the stored vectors as soon as the index is ready. My restart check had passed, because it ran within seconds, before the index was ready. Now the vectors are stored with length 1 and compared with `IP`, which gives the same ranking. The check waits until the index is really in use.
 - **A collection of the first version could hold nothing.** It was made with numbers as ids. The app now replaces it if it is empty, and leaves it alone if it is not.
+- **After documents were added, Milvus missed most of the restricted passages.** By default, Milvus 2.3 gives new passages an index of its own that always looks at 16 of 128 groups, whatever the search asks for. Right after storing the evaluation corpus, it found 100% of the best 10 passages without a filter, 82% of those for `public` and 25% of those for `compliance`. That lasts until Milvus closes the segment, which can take a day for a small corpus. My first check came after that moment and saw nothing. `docker-compose.yml` now turns this index off, and all three are 100% right after storing. If you use another Milvus server, set `queryNode.segcore.growing.enableIndex` to `false` there.
 - **A Milvus that hangs stopped the whole app,** because the client waits without a limit. Now it costs one question 2 seconds, and Milvus is left alone for 15 seconds.
 - **Recreating the Milvus container lost the newest documents.** `docker-compose.yml` declared a volume for it but did not use it. Of 50 passages stored just before, 0 were left without the volume and 50 with it.
+
+## Measured AI engineering, wave 1
+
+The first ten items of [specification 002](../specs/002-measured-ai-engineering/spec.md). Three of them use the saved answers and have their own reports: [why answers fail](../evals/reports/failure-analysis-dev.md), [when to hold an answer back](../evals/reports/selective-answers-dev.md) and [numbers without a source](../evals/reports/number-check-dev.md).
+
+### Several searches at the same time
+
+Measured through the real API on 5,167 passages, without a language model. In time means within 2 seconds. The [report](../evals/reports/load-test.md) has all steps.
+
+| | One lock for everything | Snapshots |
+| :-- | --: | --: |
+| In time at 1 search per second | 83% | 100% |
+| In time at 1.5 searches per second | 30% | 100% |
+| In time at 2 searches per second | not tested | 41% |
+| In time while a long document is added | 7% | 93% |
+| Slowest health check meanwhile | 14.3 s | 0.09 s |
+| Time to add the document | 15.0 s | 19.8 s |
+
+So one process can now take about 1.5 searches per second, which is still little. The larger gain is that adding a document no longer stops everybody else. The document itself takes longer, because the questions go first.
+
+The results stayed the same: the old and the new code found the same passages for all 65 `dev` questions.
+
+- **What was wrong:** one lock covered the whole search, so searches waited for each other and for every document that was added. The web server was also blocked while it embedded a document, so even the health check got no answer.
+- **What changed:** a search reads a snapshot of the index that never changes. Adding a document builds a new one and swaps it in. The embedding model takes a document in small parts and lets waiting questions go first.
+- **What is the limit now:** the reranker needs about 450 ms for each search and works on one at a time. More threads would not help on this processor.
+
+### Poisoned documents
+
+Somebody who may add documents can write many copies of a text that repeats an expected question. The attack was tried with 10 invented questions and 20 poisoned documents for each, so these numbers show how it works and not how often it happens.
+
+| | Right passage pushed out, stand-ins of CI | Right passage pushed out, real models |
+| :-- | --: | --: |
+| Without a limit | 100% | 80% |
+| At most two nearly identical passages | 0% | 0% |
+
+The poison still reaches the model in up to two passages. The limit does not stop one well-written false document, copies with different words, or two forged copies that rank above the original.
+
+It costs little for normal questions. With the real models, 2 of the 65 `dev` questions show other passages, and no score is lower. In CI, one value went down, so its expectation is now 0.6458 and no longer 0.6667 (`evidence_in_prompt`, one question). The NIST document holds the same table text several times, and the limit removes the third copy. The right passage is still in first place. But the stand-in for the reranker adds the place in the first search to its score, and that brought the passage just below the threshold. The real reranker does not do that: its value is 0.6875 before and after.
+
+### Links in answers
+
+A document can tell the model to add an image whose address holds a secret. The browser loads it without a click. So every image is removed, and a link stays only if its whole address stands in the sources. The tests hold the known ways to hide an address, for the pipeline, the stream, the cache and the agent. A link that an attacker puts into a document himself can still appear.
+
+### Costs and traces
+
+- **Costs:** each trace, the metrics and the web UI show the tokens and the cost of an answer, by tenant and model. Local models cost 0, and an unknown price is shown as unknown and never as 0.
+- **Traces:** with `OTEL_EXPORTER_OTLP_ENDPOINT` set, the app sends its traces with the names that OpenTelemetry defines for generative AI. A real collector (Jaeger 2.14) received one question to the agent as one trace: two calls of the model with their tokens, one tool and one search. Questions, answers and tool arguments are never sent. The names are still marked as in development, so they can change.
+
+### What did not work
+
+- **The check for numbers has no clear use.** With a passage in the prompt it flagged 2 of 45 answers, so it stays outside the app.
+- **No threshold is safe.** Not even a limit of 30% wrong answers can be guaranteed with 65 questions. A guarantee for 10% needs about 1,600.
+- **My first load test was wrong twice.** The document that it added was already in the cache for embeddings, so adding it cost nothing. And 15 seconds per step were too short: the old code reached 25% at 2 per second in one run and 64% in the next.
+- **One attack test ran only on copies of the search.** It passed before the app used the limit at all. Now the same attack also goes through the real way in.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).

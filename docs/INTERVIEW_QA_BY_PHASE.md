@@ -265,3 +265,47 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** [quality.py](../backend/app/observability/quality.py), [alerts.yml](../observability/alerts.yml), `test_injected_drift_triggers_the_alert` in [test_phase5_monitoring.py](../backend/tests/test_phase5_monitoring.py), [drift-simulation.md](../evals/reports/drift-simulation.md)
 
 **Likely follow-up:** *What happens after a restart?* The reference is saved in a file. Otherwise the drifted traffic would become the new normal, and the alert would disappear. The file holds no question and no single vector, because a vector can reveal its text.
+
+---
+
+## Specification 002, Wave 1: Measured AI Engineering
+
+### 1. What would you fix first in your RAG system?
+
+**Answer:** "The search, and I can show why. I took the 65 saved answers and gave every wrong one exactly one cause: the first stage that failed. 29 answers are wrong by the grades of an AI judge. In 20 of them, evidence was missing before the model started to write. With all evidence in the prompt, 21 of 24 answers are right. With a part missing, it is 4 of 24. So a bigger language model would fix little. The grades come from a model and no person has checked them yet, so I trust the order of the causes more than the exact numbers."
+
+**Evidence:** [failure-analysis-dev.md](../evals/reports/failure-analysis-dev.md), [failures.py](../backend/app/evaluation/failures.py)
+
+**Likely follow-up:** *Why only one cause per answer?* Because later stages cannot repair an earlier one. If the passage was never found, it says nothing about the model that it answered wrongly.
+
+### 2. How did you choose the threshold for refusing to answer?
+
+**Answer:** "It was a guess, and I tested if I can do better. I wanted a threshold with a guarantee: at most 10 percent wrong answers, with 90 percent certainty. The method tests every threshold with an exact binomial limit and corrects for testing many. The result was that no threshold is safe, not even for 30 percent. The signal itself is useful: the most confident answers are wrong less often. But 65 questions are too few for a proof. I calculated that it needs about 1,600. So I kept the old value and wrote down that it has no guarantee. That is a result too, because now I know what a better one would cost."
+
+**Evidence:** [selective-answers-dev.md](../evals/reports/selective-answers-dev.md), [selective.py](../backend/app/evaluation/selective.py)
+
+**Likely follow-up:** *How do you know that the method is right?* A simulation with known error rates. The guarantee must hold in at least as many runs as promised.
+
+### 3. How much traffic can it take, and what limited it?
+
+**Answer:** "One process takes about 1.5 searches per second on my laptop, if every answer must come within 2 seconds. At 2 per second only 41 percent are in time. Before my change it was worse: 30 percent at 1.5. One lock covered the whole search, so all searches waited for each other. The worst case was a new document. While it was embedded, only 7 percent of the searches came in time, and the health check took 14 seconds, so a cluster could have restarted the server. Now each search reads a snapshot that never changes, and a new document is swapped in when it is ready. With that, 93 percent are in time and the health check takes 0.1 seconds. The next limit is the reranker with about 450 milliseconds per search. More threads do not help there. I would need a graphics card, a smaller model or more processes."
+
+**Evidence:** [load-test.md](../evals/reports/load-test.md), [hybrid.py](../backend/app/retrieval/hybrid.py), [test_parallel_searches.py](../backend/tests/test_parallel_searches.py)
+
+**Likely follow-up:** *Why do you start requests at planned times?* Because real users do not wait for each other. A test that sends the next request after the last answer slows down together with the server and hides the problem. So I also count the waiting from the planned start.
+
+### 4. Can somebody poison your documents?
+
+**Answer:** "Yes, and I tried it. With 20 copies of a text that repeats the question, the right passage was pushed out for 8 of 10 invented questions with the real models. Now at most two nearly identical passages may stay in each ranking, and the right passage was never pushed out again. But this is a limit and not a detector. One false document that is written well looks like any other, and reworded copies get past it. I have a test that shows this hole. So the more important question is who may add documents. The limit also cost me one question in CI, and I wrote down why before I lowered the expected value."
+
+**Evidence:** [poisoning.py](../backend/app/retrieval/poisoning.py), [test_poisoning.py](../backend/tests/test_poisoning.py), [BASELINE.md](BASELINE.md#poisoned-documents)
+
+**Likely follow-up:** *Why two copies and not one?* With one, a new version of a document could hide the old one, and a single forged copy could replace the original.
+
+### 5. How do you monitor an LLM app without storing what people ask?
+
+**Answer:** "Each question gives one trace: the search, every call of the model and every tool, with times, tokens and cost. The names follow the OpenTelemetry conventions for generative AI, so any tool that knows them can read my traces. The conventions allow questions and answers only if somebody turns them on, and I left that out. Error messages stay out as well, because they often quote the question. A test starts a small receiver, asks a question with a name in it, and checks that no such text is in the bytes that arrive. An unknown price is shown as unknown and never as 0, because a zero would hide a bill."
+
+**Evidence:** [otel.py](../backend/app/observability/otel.py), [test_otel_export.py](../backend/tests/test_otel_export.py), [cost.py](../backend/app/observability/cost.py)
+
+**Likely follow-up:** *What if the receiver is down?* The traces leave in the background, so no answer waits. The app drops them after a while.

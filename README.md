@@ -37,7 +37,7 @@ flowchart LR
 Found by a code review in December 2026 and not fixed yet. Where another section of this README says otherwise, this list is correct.
 
 - **Only the dense search runs in Milvus.** The keyword search, the entity graph and a copy of all passages are in the memory of every API process. So the memory of one process still limits the size of the corpus, and a document added by one process is found by another one only after its restart.
-- **One API process does one search at a time.** A lock covers the whole search, including the reranker.
+- **One API process takes only about 1.5 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). The reranker is the limit, because it works on one search at a time.
 - **Erasing has limits.** It covers the search, the caches, the saved agent sessions and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later, and backups and logs of other programs are not covered.
 - **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory.
 - **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
@@ -52,6 +52,9 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions.
 - **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself is down, no message comes.
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
+- **Somebody who may add documents can still mislead the app.** Many copies of one text no longer fill the search result. But one well-written false document, or many reworded ones, still get in ([measured](docs/BASELINE.md#poisoned-documents)).
+- **Costs are only as good as your price list.** Local models count as free, although power and hardware are not. Without a price, or if a call broke off, the cost is shown as unknown. Only the calls that write the answer count, not the judge.
+- **Your own Milvus server needs one setting.** Without `queryNode.segcore.growing.enableIndex: false`, it misses new passages for up to a day. `docker-compose.yml` sets it.
 - **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
 
 ---
@@ -136,7 +139,7 @@ docker-compose down
 ```
 
 ### API Keys (Optional)
-The default setup runs local models and needs no key. For a hosted model or Langfuse, copy `.env.example` to `.env` and fill in only what you need. Git ignores `.env`. Docker Compose reads it by itself. In fast local mode, add `--env-file ..\.env` to the `uvicorn` command.
+The default setup runs local models and needs no key. For a hosted model, Langfuse or another tool for traces (`OTEL_EXPORTER_OTLP_ENDPOINT`), copy `.env.example` to `.env` and fill in only what you need. Git ignores `.env`. Docker Compose reads it by itself. In fast local mode, add `--env-file ..\.env` to the `uvicorn` command.
 
 Before you commit, install [gitleaks](https://github.com/gitleaks/gitleaks/releases) and turn on the scan that stops commits with keys in them:
 ```powershell
@@ -398,9 +401,9 @@ RAG/
 │   │   ├── retrieval/             # Singleton models, Entity Graph, Hybrid RRF + Freshness Decay, Reranker, MMR, Cache
 │   │   ├── a2a/                   # Google A2A Protocol Agent Card + JSON-RPC 2.0 / SSE + Anti-Confused-Deputy RBAC
 │   │   ├── agent/                 # Fixed LangGraph pipeline (`graph.py`), tool-calling agent (`tool_agent.py`), subagents, SQL & Structured JSON
-│   │   ├── guardrails/            # PII & Injection Guardrails + SHA-256 Tamper-Evident Audit Trail
+│   │   ├── guardrails/            # PII & Injection Guardrails, links in answers + SHA-256 Tamper-Evident Audit Trail
 │   │   ├── memory/                # Multi-turn session memory & pronoun coreference resolution
-│   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore + quality and drift monitor
+│   │   ├── observability/         # Langfuse-compatible TraceCollector + Prometheus + Circuit Breakers + FeedbackStore + quality and drift monitor, cost per answer, OpenTelemetry export
 │   │   ├── experiments/           # A/B tests: plans, assignment, storage, statistics and simulations
 │   │   ├── evaluation/            # Question set, experiment runner, LLM judge, labels and reports; also the older 5-mode ablation
 │   │   └── worker/                # RabbitMQ async query & ingestion workers with thread fallback
@@ -414,6 +417,7 @@ RAG/
 ├── scripts/evaluate.py            # Compare versions, review questions, label answers, CI gate
 ├── scripts/analyse.py             # Why answers fail, when to hold them back, numbers without a source
 ├── scripts/experiment.py          # Plan and read A/B tests, simulations
+├── scripts/load_test.py           # How many searches per second one API process can take
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md
 │   ├── INTERVIEW_QA_BY_PHASE.md

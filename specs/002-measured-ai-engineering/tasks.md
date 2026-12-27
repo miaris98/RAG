@@ -10,12 +10,12 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [x] **N02** Draws how many answers are right if the app refuses the uncertain ones (risk and coverage) (`test_selective_answers.py`). All three signals beat a random order, by 0.17 to 0.23: [report](../../evals/reports/selective-answers-dev.md)
 - [x] **N03** Chooses the refusal threshold with a guarantee on the error rate, or says that the data is too small for one (`test_selective_answers.py`). No threshold is safe, not even for 30 % wrong answers. A proof for 10 % needs about 1,600 questions
 - [x] **N36** Checks that every number, date and id in an answer stands in its passages (`test_number_check.py`). No clear use: with a passage in the prompt it flagged 2 of 45 answers. It stays outside the app: [report](../../evals/reports/number-check-dev.md)
-- [ ] **N45** Loads the API with independent arrivals and finds the point where it breaks
-- [ ] **N46** Lets several searches run at the same time
-- [ ] **N30** Attacks the search with poisoned documents and limits their effect
-- [ ] **N31** Removes links and images from answers that could carry data to a stranger
-- [ ] **N41** Exports traces with the names of OpenTelemetry for generative AI
-- [ ] **N42** Counts the cost of each question, by tenant and model
+- [x] **N45** Loads the API with independent arrivals and finds the point where it breaks (`test_load_measurement.py`). One process takes about 1.5 searches per second in time, and at 2 per second only 41% arrive in time: [report](../../evals/reports/load-test.md)
+- [x] **N46** Lets several searches run at the same time (`test_parallel_searches.py`). In time at 1.5 per second: 30% before and 100% after. While a document is added: 7% before and 93% after. The same passages for all 65 questions
+- [x] **N30** Attacks the search with poisoned documents and limits their effect (`test_poisoning.py`). 20 copies pushed out the right passage for 80% of 10 invented questions, and for none with the limit. It stops no single false document: [result](../../docs/BASELINE.md#poisoned-documents)
+- [x] **N31** Removes links and images from answers that could carry data to a stranger (`test_output_links.py`). Images never stay, and a link stays only if its whole address is in the sources
+- [x] **N41** Exports traces with the names of OpenTelemetry for generative AI (`test_otel_export.py`). Jaeger received the traces of the pipeline and the agent with models, tokens and tools, and no text
+- [x] **N42** Counts the cost of each question, by tenant and model (`test_cost.py`). Tokens and cost in the trace, the metrics and the web UI. An unknown price is shown as unknown
 
 ## Wave 2
 

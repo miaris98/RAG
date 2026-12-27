@@ -124,7 +124,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q55. Is the funnel telemetry safe under concurrency?** No. It is stored on the shared engine as `_last_funnel` and read in a separate call after `retrieve()` returns, so concurrent queries can swap each other's telemetry. **[Gap]**
 
-- **Q56. Can retrievals run in parallel?** Not in the engine. `retrieve()` holds one global `RLock` for its whole body, so in-process retrievals are serialized, which limits throughput under load. **[Gap]**
+- **Q56. Can retrievals run in parallel?** Yes. Each search reads one unchangeable snapshot of the index, and adding a document builds a new one and swaps it in. A lock is held only for the swap and for reading the rights. Each model still runs one batch at a time, and questions go before documents. Until 2026-12-27 one lock covered the whole search ([before and after](../evals/reports/load-test.md)).
 
 - **Q57. What happens when no chunk is authorized?** The funnel records zero authorized chunks and `retrieve()` returns an empty list. The CRAG gate then labels the result `insufficient_web_fallback`.
 
@@ -430,7 +430,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q194. Why is the retrieval funnel valuable?** Each stage count shows where evidence was lost (RBAC, scoring, pruning, MMR), which is the most useful debugging view for a RAG system. It also needs the concurrency fix described in Q55.
 
-- **Q195. Where is concurrency risk highest?** Shared mutable state with a global retrieval lock, the funnel telemetry, a full BM25 rebuild on every ingest, and the circuit breaker's unlimited probes. The global lock is the first throughput bottleneck. **[Gap]**
+- **Q195. Where is concurrency risk highest?** In the state that every API process keeps for itself: the BM25 index that is built again for every new document, the rate limits, and the circuit breaker's unlimited probes. The first throughput bottleneck is the reranker, because it runs one batch at a time. **[Gap]**
 
 - **Q196. How would you prioritize fixes?** Security and integrity came first (rights from a signed token, erasure in Milvus, the CRAG gate, the cache key), then the dense search in Milvus. Next are a login, then the keyword search and other state outside the process, and a shared rate limiter.
 

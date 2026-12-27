@@ -94,7 +94,7 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 
 Say these before the interviewer finds them. They follow the Known Gaps list in the [README](../README.md#known-gaps). None are fixed yet.
 
-- **Only the dense search runs in Milvus.** BM25, the entity graph and a copy of all passages are in the memory of every API process, and one process does one search at a time ([hybrid.py](../backend/app/retrieval/hybrid.py)).
+- **Only the dense search runs in Milvus.** BM25, the entity graph and a copy of all passages are in the memory of every API process, and one process can take only a few searches per second ([measured](../evals/reports/load-test.md), [hybrid.py](../backend/app/retrieval/hybrid.py)).
 - **Erasing has limits.** It reaches every store of the app and the copy in Milvus, but Milvus removes the bytes from its files only later, and backups are not covered ([erasure.py](../backend/app/data/erasure.py)).
 - **There is no login for people.** The API trusts only signed tokens, but whoever holds the signing key can sign any role. The web UI does that for its user, so it is open to the local computer only.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
