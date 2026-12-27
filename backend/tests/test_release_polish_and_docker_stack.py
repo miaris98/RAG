@@ -43,6 +43,13 @@ def test_every_declared_volume_is_used():
     assert "milvus-data" in names and [name for name in names if f"- {name}:/" not in services] == []
 
 
+def test_new_passages_are_searched_exactly():
+    """By default, Milvus 2.3 gives new passages an index that always looks at 16 of 128 groups. It then found only a
+    quarter of the best passages for a role that may read few."""
+    milvus = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8").split("container_name: milvus-standalone")[1]
+    assert 'QUERYNODE_SEGCORE_GROWING_ENABLEINDEX: "false"' in milvus.split("depends_on")[0]
+
+
 def test_ci_workflow_validates_frontend_app_compilation():
     ci_text = (REPO_ROOT / ".github" / "workflows" / "edd.yml").read_text(encoding="utf-8")
     assert "frontend/app.py" in ci_text, ".github/workflows/edd.yml missing frontend/app.py smoke check"
