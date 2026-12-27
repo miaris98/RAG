@@ -162,7 +162,7 @@ class QueryInput(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20, description="Number of final chunks to pass to generation.")
     tenant_id: str = Field(default="default", description="Multi-tenant isolation namespace.")
     user_roles: List[str] = Field(
-        default_factory=lambda: ["public", "engineering", "compliance"],
+        default_factory=lambda: ["public"],
         description="Caller RBAC roles used for pre-filtered retrieval.",
     )
     enable_query_expansion: bool = Field(
@@ -210,7 +210,7 @@ class RetrieveDebugRequest(BaseModel):
     retrieval_mode: RetrievalMode = "hybrid_graph_rerank"
     top_k: int = Field(default=5, ge=1, le=20)
     tenant_id: str = "default"
-    user_roles: List[str] = Field(default_factory=lambda: ["public", "engineering", "compliance"])
+    user_roles: List[str] = Field(default_factory=lambda: ["public"])
     semantic_id_prefix: Optional[str] = Field(
         default=None,
         description="Optional Spotify-style hierarchical Semantic ID prefix filter (e.g. 'sem.payments').",
@@ -285,7 +285,7 @@ class StructuredQueryRequest(BaseModel):
     retrieval_mode: RetrievalMode = Field(default="hybrid_graph_rerank")
     top_k: int = Field(default=5, ge=1, le=20)
     tenant_id: str = Field(default="default")
-    user_roles: List[str] = Field(default_factory=lambda: ["public", "engineering", "compliance"])
+    user_roles: List[str] = Field(default_factory=lambda: ["public"])
 
 
 class StructuredQueryResponse(BaseModel):
@@ -314,7 +314,7 @@ class PrewarmCacheRequest(BaseModel):
         max_length=50,
     )
     tenant_id: str = Field(default="default")
-    user_roles: List[str] = Field(default_factory=lambda: ["public", "engineering"])
+    user_roles: List[str] = Field(default_factory=lambda: ["public"])
     retrieval_mode: RetrievalMode = Field(default="hybrid_graph_rerank")
     top_k: int = Field(default=5, ge=1, le=20)
 
@@ -350,7 +350,7 @@ class OrchestrateRequest(BaseModel):
 
     query: str = Field(..., min_length=1, max_length=2000)
     tenant_id: str = Field(default="default")
-    user_roles: List[str] = Field(default_factory=lambda: ["public", "engineering", "compliance"])
+    user_roles: List[str] = Field(default_factory=lambda: ["public"])
     retrieval_mode: RetrievalMode = Field(default="hybrid_graph_rerank")
     top_k: int = Field(default=5, ge=1, le=20)
     enable_web_search: bool = Field(default=False)

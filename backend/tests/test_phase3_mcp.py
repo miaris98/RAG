@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
+from api_client import signed_client
 from fastapi.testclient import TestClient
 from mcp import Client, StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
@@ -134,14 +135,14 @@ def test_a_public_or_short_signing_key_lets_nobody_in(url, monkeypatch):
         forger = ZeroTrustTokenAuthority(key)
         with pytest.raises(ZeroTrustError):
             forger.issue_token("eve", MCP_AUDIENCE, ["admin"])
-        monkeypatch.setattr(forger, "_refuse_weak_key", lambda audience: None)  # an attacker has their own code
+        monkeypatch.setattr(forger, "_key", lambda: forger._secret)  # an attacker has their own code
         assert post(url, forger.issue_token("eve", MCP_AUDIENCE, ["admin"])) == 401
 
 
-def test_the_open_token_endpoint_does_not_sign_mcp_tokens():
+def test_the_token_endpoint_does_not_sign_mcp_tokens():
     import main
 
-    answer = TestClient(main.app).post("/security/token", json={"subject": "eve", "audience": MCP_AUDIENCE, "roles": ["admin"]})
+    answer = signed_client(main.app, "admin").post("/security/token", json={"subject": "eve", "audience": MCP_AUDIENCE, "roles": ["admin"]})
     assert answer.status_code == 403
     assert "token" not in answer.json()
 

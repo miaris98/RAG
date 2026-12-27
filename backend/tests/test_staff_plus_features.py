@@ -8,7 +8,7 @@
 """
 
 import json
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.agent.graph import execute_rag_pipeline
@@ -20,7 +20,7 @@ from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.semantic_cache import semantic_cache
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_rbac_prefiltering_prevents_unauthorized_access_and_recall_starvation():

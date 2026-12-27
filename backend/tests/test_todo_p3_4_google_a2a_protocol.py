@@ -1,14 +1,15 @@
 """TDD tests for P3.4: Google A2A Protocol (Agent Card, JSON-RPC 2.0 lifecycle, SSE streaming & Anti-Confused-Deputy RBAC)."""
 
 import json
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.pipeline import ingestion_pipeline
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app, subject="peer-ops-agent")
+support_bot = signed_client(app, subject="peer-support-bot")
 
 
 def test_a2a_agent_card_discovery_endpoint_advertises_skills_and_capabilities():
@@ -118,7 +119,7 @@ def test_a2a_anti_confused_deputy_prevents_peer_agent_privilege_escalation():
     retrieval_engine.clear()
     ingestion_pipeline.ingest_sample_corpus(strategy="parent_child")
 
-    resp = client.post(
+    resp = support_bot.post(
         "/a2a",
         headers={"X-Peer-Agent-Id": "peer-support-bot"},
         json={

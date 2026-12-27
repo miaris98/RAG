@@ -5,7 +5,7 @@ import json
 import random
 
 import pytest
-from fastapi.testclient import TestClient
+from api_client import signed_client
 from test_phase1_experiment import DOCUMENTS, clean_pipeline, fresh_circuit_breaker  # noqa: F401
 
 from app.agent import graph
@@ -204,7 +204,7 @@ def test_visits_and_outcomes_are_stored_without_the_text_or_the_name(pipeline):
     assert visit["variant"] == "control" and visit["trace_id"] == trace["trace_id"]
     assert set(visit["outcomes"]) == {"latency_ms", "refused", "tokens"}
 
-    client = TestClient(main.app)
+    client = signed_client(main.app)
     for rating in ("down", "up"):
         client.post("/feedback", json={"rating": rating, "query": QUESTION, "trace_id": trace["trace_id"]})
     client.post("/feedback", json={"rating": "up", "query": QUESTION, "trace_id": "unknown"})

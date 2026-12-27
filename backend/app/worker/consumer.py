@@ -63,7 +63,7 @@ def process_rag_job(query_payload: Dict[str, Any], job_id: str) -> None:
         print(f"[Worker] Job {job_id} Failed: {exc}")
 
 
-def enqueue_rag_job(query_input: QueryInput) -> Dict[str, Any]:
+def enqueue_rag_job(query_input: QueryInput, owner: Any = None) -> Dict[str, Any]:
     """Publishes a RAG query job to RabbitMQ, or falls back to a background thread if broker is offline."""
     job_id = str(uuid.uuid4())
     payload = {
@@ -89,6 +89,7 @@ def enqueue_rag_job(query_input: QueryInput) -> Dict[str, Any]:
             "tools": [],
             "trace": None,
             "created_at": time.time(),
+            "owner": owner,
         }
 
     try:
@@ -141,23 +142,25 @@ def process_ingestion_job(doc_payload: Dict[str, Any], job_id: str) -> None:
             JOBS[job_id].update({"status": "failed", "result": str(exc), "completed_at": time.time()})
 
 
-def enqueue_ingestion_job(doc_input: DocumentInput) -> Dict[str, Any]:
+def enqueue_ingestion_job(doc_input: DocumentInput, owner: Any = None) -> Dict[str, Any]:
     """Queues an async document ingestion job (RabbitMQ or local thread fallback)."""
     job_id = str(uuid.uuid4())
     payload = doc_input.model_dump()
     with _JOBS_LOCK:
-        JOBS[job_id] = {"job_id": job_id, "status": "queued", "result": None, "created_at": time.time()}
+        JOBS[job_id] = {"job_id": job_id, "status": "queued", "result": None, "created_at": time.time(), "owner": owner}
 
     t = threading.Thread(target=process_ingestion_job, args=(payload, job_id), daemon=True)
     t.start()
     return {"job_id": job_id, "status": "queued", "broker": "async_ingestion_worker"}
 
 
-def get_job_state(job_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieves the current state and telemetry of a job by ID."""
+def get_job_state(job_id: str, owner: Any = None) -> Optional[Dict[str, Any]]:
+    """The state of a job, for the caller who started it. The answer may quote documents that others may not read."""
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
-        return dict(job) if job is not None else None
+        if job is None or job.get("owner") != owner:
+            return None
+        return {key: value for key, value in job.items() if key != "owner"}
 
 
 def consume_messages_forever() -> None:

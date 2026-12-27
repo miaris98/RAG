@@ -1,6 +1,6 @@
 """TDD tests for P3.3: Parallel Specialist Subagents, least-privilege scoping, and Supervisor Orchestration."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.pipeline import ingestion_pipeline
@@ -8,7 +8,7 @@ from app.observability.tracing import trace_collector
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_list_registered_specialist_subagents_and_least_privilege_scopes():

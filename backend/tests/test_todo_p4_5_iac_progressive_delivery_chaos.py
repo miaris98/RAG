@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import pytest
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.observability.metrics import llm_circuit_breaker
@@ -57,7 +57,7 @@ def test_progressive_delivery_canary_feature_flags_and_blue_green_header():
 
     # HTTP endpoints + Blue-Green X-Release-Track header via APIGatewayMiddleware
     original_track = feature_flags.active_release_track
-    client = TestClient(app)
+    client = signed_client(app)
     llm_circuit_breaker.record_success()
     try:
         res_set = client.post(
@@ -86,7 +86,7 @@ def test_chaos_engineering_fault_injector_triggers_resilience_and_resets_cleanly
     from app.resilience.chaos import ChaosInjectedError, chaos_controller
     from app.resilience.patterns import retry_with_backoff
 
-    client = TestClient(app)
+    client = signed_client(app)
     llm_circuit_breaker.record_success()
     try:
         # Enable controlled 100% failure chaos on ollama target

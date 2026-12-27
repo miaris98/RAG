@@ -152,6 +152,7 @@ def run_ablation_benchmark(req: EvaluationRequest) -> Dict[str, Any]:
                     top_k=req.top_k,
                     enable_web_search=False,
                     enable_semantic_cache=False,
+                    user_roles=["public", "engineering", "compliance"],
                     max_retries=0,
                 )
             )

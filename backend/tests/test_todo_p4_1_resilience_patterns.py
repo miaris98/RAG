@@ -2,7 +2,7 @@
 
 import threading
 import time
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.observability.metrics import llm_circuit_breaker
@@ -15,7 +15,7 @@ from app.resilience.patterns import (
 )
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_retry_with_exponential_backoff_and_jitter_recovers_transient_faults():

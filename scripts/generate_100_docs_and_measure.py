@@ -13,6 +13,13 @@ import time
 from typing import Any, Dict, List
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "frontend"))
+from signing import signer  # noqa: E402
+
+EVERYTHING = ("public", "engineering", "compliance", "admin")
+http = requests.Session()
+http.auth = signer(*EVERYTHING)
+
 
 def _build_minimal_pdf_bytes(title: str, lines: List[str]) -> bytes:
     """Builds a valid multi-line single/multi-page PDF using pure Python (no external PDF writer needed)."""
@@ -76,8 +83,8 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
     else:
         raise RuntimeError(f"Backend {base_url} did not become ready.")
     # 1. Reset corpus for clean 100-doc measurement
-    requests.delete(f"{base_url}/corpus", timeout=15).raise_for_status()
-    seed_res = requests.post(f"{base_url}/ingest-sample", timeout=60).json()
+    http.delete(f"{base_url}/corpus", timeout=15).raise_for_status()
+    seed_res = http.post(f"{base_url}/ingest-sample", timeout=60).json()
 
     domains = [
         ("payments", ["public", "engineering"], "ERR_LEDGER_9042", "aegis-ctl raft resync --force-quorum"),
@@ -112,7 +119,7 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
 
         t0 = time.perf_counter()
         with pdf_path.open("rb") as fh:
-            resp = requests.post(
+            resp = http.post(
                 f"{base_url}/ingest/pdf",
                 files={"file": (pdf_path.name, fh, "application/pdf")},
                 data={
@@ -158,7 +165,7 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
             f"and verify Prometheus `rag_bulkhead_saturation_ratio` and MinIO `a-bucket` segment health.\n"
         )
         t0 = time.perf_counter()
-        resp = requests.post(
+        resp = http.post(
             f"{base_url}/ingest",
             json={
                 "content": content,
@@ -171,6 +178,7 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
                 "enable_contextual_enrichment": (strat != "fixed"),
                 "enable_late_chunking": (strat == "parent_child"),
             },
+            auth=signer(*EVERYTHING, tenant=tenant),
             timeout=30,
         )
         resp.raise_for_status()
@@ -194,12 +202,12 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
         "tenant_id": "default",
         "access_roles": ["public", "engineering"],
     }
-    d1 = requests.post(f"{base_url}/ingest", json=dup_payload, timeout=15).json()
-    d2 = requests.post(f"{base_url}/ingest", json=dup_payload, timeout=15).json()
+    d1 = http.post(f"{base_url}/ingest", json=dup_payload, timeout=15).json()
+    d2 = http.post(f"{base_url}/ingest", json=dup_payload, timeout=15).json()
 
     # 5. Measure CDC upsert & delete
     t_cdc = time.perf_counter()
-    cdc_up = requests.post(
+    cdc_up = http.post(
         f"{base_url}/ingest/cdc",
         json={
             "external_id": "bench-cdc-001",
@@ -212,7 +220,7 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
         },
         timeout=15,
     ).json()
-    cdc_del = requests.post(
+    cdc_del = http.post(
         f"{base_url}/ingest/cdc",
         json={
             "external_id": "bench-cdc-001",
@@ -227,7 +235,7 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
 
     # 6. Run 5-Mode Retrieval Ablation + Judge on the 100+ doc corpus
     t_eval = time.perf_counter()
-    eval_res = requests.post(
+    eval_res = http.post(
         f"{base_url}/evaluate",
         json={
             "top_k": 5,
@@ -251,15 +259,15 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
         "enable_semantic_cache": True,
     }
     t_cold = time.perf_counter()
-    requests.post(f"{base_url}/query-stream", json=q_body, timeout=30)
+    http.post(f"{base_url}/query-stream", json=q_body, timeout=30)
     cold_query_ms = round((time.perf_counter() - t_cold) * 1000.0, 2)
 
     t_warm = time.perf_counter()
-    r_warm = requests.post(f"{base_url}/query-stream", json=q_body, timeout=30)
+    r_warm = http.post(f"{base_url}/query-stream", json=q_body, timeout=30)
     warm_cache_ms = round((time.perf_counter() - t_warm) * 1000.0, 2)
 
     t_struct = time.perf_counter()
-    struct_res = requests.post(
+    struct_res = http.post(
         f"{base_url}/query-structured",
         json={
             "text": "ERR_LEDGER_9042 quorum drift timeout",
@@ -279,7 +287,7 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
     struct_ms = round((time.perf_counter() - t_struct) * 1000.0, 2)
 
     t_sql = time.perf_counter()
-    sql_res = requests.post(
+    sql_res = http.post(
         f"{base_url}/inventory/sql-query",
         json={"sql": "SELECT service_name, region, status, p95_latency_ms FROM service_inventory ORDER BY service_name"},
         timeout=10,
@@ -287,25 +295,25 @@ def generate_and_measure(base_url: str, pdf_dir: Path, total_docs: int = 100) ->
     sql_ms = round((time.perf_counter() - t_sql) * 1000.0, 2)
 
     t_jwt = time.perf_counter()
-    tok = requests.post(
+    tok = http.post(
         f"{base_url}/security/token",
         json={"subject": "bench-worker", "audience": "rag-gateway-api", "roles": ["public"], "ttl_sec": 120.0},
         timeout=10,
     ).json()["token"]
-    ver1 = requests.post(f"{base_url}/security/verify", headers={"X-Service-Token": f"Bearer {tok}"}, timeout=10)
-    ver2 = requests.post(f"{base_url}/security/verify", headers={"X-Service-Token": tok}, timeout=10)
+    ver1 = http.post(f"{base_url}/security/verify", headers={"X-Service-Token": f"Bearer {tok}"}, timeout=10)
+    ver2 = http.post(f"{base_url}/security/verify", headers={"X-Service-Token": tok}, timeout=10)
     jwt_ms = round((time.perf_counter() - t_jwt) * 1000.0, 2)
 
     t_gdpr = time.perf_counter()
-    gdpr_res = requests.delete(f"{base_url}/documents/{d1['doc_id']}", timeout=15).json()
+    gdpr_res = http.delete(f"{base_url}/documents/{d1['doc_id']}", timeout=15).json()
     gdpr_ms = round((time.perf_counter() - t_gdpr) * 1000.0, 2)
 
-    corpus_stats = requests.get(f"{base_url}/corpus", timeout=10).json()
-    resilience = requests.get(f"{base_url}/health/resilience", timeout=10).json()
-    audit_logs = requests.get(f"{base_url}/audit-logs", params={"limit": 5}, timeout=10).json()
-    cqrs = requests.get(f"{base_url}/cqrs/read-model", timeout=10).json()
-    cache_stats = requests.get(f"{base_url}/cache/stats", timeout=10).json()
-    prom_text = requests.get(f"{base_url}/metrics/prometheus", timeout=10).text
+    corpus_stats = http.get(f"{base_url}/corpus", timeout=10).json()
+    resilience = http.get(f"{base_url}/health/resilience", timeout=10).json()
+    audit_logs = http.get(f"{base_url}/audit-logs", params={"limit": 5}, timeout=10).json()
+    cqrs = http.get(f"{base_url}/cqrs/read-model", timeout=10).json()
+    cache_stats = http.get(f"{base_url}/cache/stats", timeout=10).json()
+    prom_text = http.get(f"{base_url}/metrics/prometheus", timeout=10).text
 
     return {
         "corpus_stats": corpus_stats,

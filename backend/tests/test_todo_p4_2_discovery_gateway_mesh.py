@@ -2,14 +2,14 @@
 
 from pathlib import Path
 import time
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.gateway.discovery import ServiceRegistry
 from app.gateway.middleware import GatewayRateLimiter
 
 
-client = TestClient(app)
+client = signed_client(app)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

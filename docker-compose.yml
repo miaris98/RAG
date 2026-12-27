@@ -6,8 +6,8 @@ services:
     image: rabbitmq:3-management
     container_name: rabbitmq
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     networks:
       - rag-network
     restart: unless-stopped
@@ -41,8 +41,8 @@ services:
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     command: server /minio_data --console-address ":9001"
     networks:
       - rag-network
@@ -63,7 +63,7 @@ services:
       - etcd
       - minio
     ports:
-      - "19530:19530"
+      - "127.0.0.1:19530:19530"
     networks:
       - rag-network
 
@@ -72,7 +72,7 @@ services:
     image: ollama/ollama:latest
     container_name: ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama-data:/root/.ollama
     networks:
@@ -85,7 +85,7 @@ services:
       dockerfile: Dockerfile
     container_name: fastapi-backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     networks:
       - rag-network
     environment:
@@ -103,6 +103,7 @@ services:
       - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
       - ZERO_TRUST_JWT_SECRET=${ZERO_TRUST_JWT_SECRET:-}
+      - SIGNING_KEY_FILE=/run/signing/local.key
       - EXPERIMENT=${EXPERIMENT:-}
       - JUDGE_SAMPLE_RATE=${JUDGE_SAMPLE_RATE:-0}
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
@@ -121,6 +122,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./backend:/app
+      - ./.signing:/run/signing
       - huggingface-cache:/root/.cache/huggingface
 
   # 6. Gradio Observability & Evaluation Studio
@@ -130,16 +132,20 @@ services:
       dockerfile: Dockerfile
     container_name: frontend
     ports:
-      - "7860:7860"
+      - "127.0.0.1:7860:7860"
     networks:
       - rag-network
     environment:
       - BACKEND_URL=http://fastapi-backend:8000
+      - GRADIO_SERVER_NAME=0.0.0.0 # inside the container; the port is only open to this computer
+      - ZERO_TRUST_JWT_SECRET=${ZERO_TRUST_JWT_SECRET:-}
+      - SIGNING_KEY_FILE=/run/signing/local.key
     depends_on:
       - fastapi-backend
     restart: unless-stopped
     volumes:
       - ./frontend:/app
+      - ./.signing:/run/signing:ro
 
   # 7. Attu (Milvus Vector DB Admin UI)
   attu:
@@ -148,7 +154,7 @@ services:
     environment:
       MILVUS_URL: milvus-standalone:19530
     ports:
-      - "9090:3000"
+      - "127.0.0.1:9090:3000"
     depends_on:
       - milvus
     networks:
@@ -159,7 +165,7 @@ services:
     image: prom/prometheus:v2.51.0
     container_name: rag-prometheus
     ports:
-      - "9091:9090"
+      - "127.0.0.1:9091:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -174,7 +180,7 @@ services:
     image: grafana/grafana:10.4.1
     container_name: rag-grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin

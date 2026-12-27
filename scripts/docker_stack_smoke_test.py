@@ -15,8 +15,16 @@ import os
 import socket
 import sys
 import time
+from pathlib import Path
 from typing import Dict
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "frontend"))
+from signing import signer  # noqa: E402
+
+EVERYTHING = ("public", "engineering", "compliance", "admin")
+http = requests.Session()
+http.auth = signer(*EVERYTHING)
 
 
 def wait_http(url: str, timeout_sec: float = 90.0) -> requests.Response:
@@ -54,10 +62,10 @@ def run_smoke_test() -> Dict[str, object]:
     res_data = r_health.json()
 
     # 2. Seed sample corpus & execute live SSE RAG query
-    r_seed = requests.post(f"{api}/ingest-sample", timeout=45)
+    r_seed = http.post(f"{api}/ingest-sample", timeout=45)
     assert r_seed.status_code == 200, r_seed.text
 
-    r_sse = requests.post(
+    r_sse = http.post(
         f"{api}/query-stream",
         json={
             "text": "What triggers ERR_LEDGER_9042?",

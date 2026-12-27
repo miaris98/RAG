@@ -1,6 +1,6 @@
 """TDD tests for Branch 8: Agoda structured SQL live inventory / OpsBot tool (#25) alongside vector RAG."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.agent.graph import execute_rag_pipeline
@@ -10,7 +10,7 @@ from app.models import QueryInput
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_agoda_sql_tool_blocks_mutations_and_answers_live_inventory_queries():

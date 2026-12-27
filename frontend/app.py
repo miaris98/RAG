@@ -2,12 +2,18 @@
 
 import json
 import os
+import sys
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 import gradio as gr
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from signing import signed  # noqa: E402
+
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+OPERATOR = ["admin", "compliance"]  # the buttons that add documents, show logs or change the platform
 DEFAULT_SAMPLE_DOC_TITLE = "AegisPay Distributed Payment Ledger Architecture (RFC-402)"
 
 
@@ -40,7 +46,7 @@ def ingest_document_to_backend(
         "enable_late_chunking": bool(enable_late_chunking),
     }
     try:
-        response = requests.post(f"{BACKEND_URL}/ingest", json=payload, timeout=180)
+        response = requests.post(f"{BACKEND_URL}/ingest", json=payload, headers=signed(OPERATOR, tenant_id), timeout=180)
         response.raise_for_status()
         return response.json()
     except requests.exceptions.RequestException as exc:
@@ -51,6 +57,7 @@ def seed_sample_corpus_on_backend(strategy: str = "parent_child") -> Dict[str, A
     try:
         response = requests.post(
             f"{BACKEND_URL}/ingest-sample",
+            headers=signed(OPERATOR),
             params={"strategy": strategy},
             timeout=180,
         )
@@ -58,6 +65,9 @@ def seed_sample_corpus_on_backend(strategy: str = "parent_child") -> Dict[str, A
         return response.json()
     except requests.exceptions.RequestException as exc:
         return {"status": "error", "message": f"Connection error: {exc}"}
+
+
+_job_tenants: Dict[str, str] = {}  # only the caller and tenant that started a job may read its result
 
 
 def submit_job_to_backend(
@@ -85,8 +95,11 @@ def submit_job_to_backend(
         "enable_guardrails": bool(enable_guardrails),
     }
     try:
-        response = requests.post(f"{BACKEND_URL}/submit-job", json=payload, timeout=15)
+        response = requests.post(
+            f"{BACKEND_URL}/submit-job", json=payload, headers=signed(payload["user_roles"], tenant_id), timeout=15
+        )
         response.raise_for_status()
+        _job_tenants[response.json()["job_id"]] = tenant_id
         return response.json()
     except Exception as exc:
         return {"error": str(exc)}
@@ -94,7 +107,9 @@ def submit_job_to_backend(
 
 def get_job_result(job_id: str) -> Dict[str, Any]:
     try:
-        response = requests.get(f"{BACKEND_URL}/get-job/{job_id}", timeout=15)
+        response = requests.get(
+            f"{BACKEND_URL}/get-job/{job_id}", headers=signed([], _job_tenants.get(job_id, "default")), timeout=15
+        )
         if response.status_code == 404:
             return {"status": "not_found"}
         return response.json()
@@ -111,7 +126,7 @@ def run_evaluation_on_backend(top_k: int = 3, enable_judge_eval: bool = True) ->
         "use_llm_judge": False,
     }
     try:
-        response = requests.post(f"{BACKEND_URL}/evaluate", json=payload, timeout=90)
+        response = requests.post(f"{BACKEND_URL}/evaluate", json=payload, headers=signed(OPERATOR), timeout=90)
         response.raise_for_status()
         return response.json()
     except Exception as exc:
@@ -121,7 +136,9 @@ def run_evaluation_on_backend(top_k: int = 3, enable_judge_eval: bool = True) ->
 def fetch_compliance_audit_dashboard() -> Tuple[str, str, str, str]:
     """Fetches /compliance/audit-report and /metrics/prometheus and formats all 4 Audit Center panels."""
     try:
-        report_resp = requests.get(f"{BACKEND_URL}/compliance/audit-report", params={"limit": 50}, timeout=15)
+        report_resp = requests.get(
+            f"{BACKEND_URL}/compliance/audit-report", params={"limit": 50}, headers=signed(OPERATOR), timeout=15
+        )
         report_resp.raise_for_status()
         report = report_resp.json()
     except Exception as exc:
@@ -145,7 +162,7 @@ def fetch_compliance_audit_dashboard() -> Tuple[str, str, str, str]:
         f"**Satisfaction Rate:** `{fb.get('satisfaction_rate', 1.0) * 100:.1f}%`",
     ]
     try:
-        topo = requests.get(f"{BACKEND_URL}/corpus/shards-and-clusters", timeout=8).json()
+        topo = requests.get(f"{BACKEND_URL}/corpus/shards-and-clusters", headers=signed(OPERATOR), timeout=8).json()
         shards_preview = ", ".join(f"`{k}:{v}`" for k, v in list((topo.get("shards") or {}).items())[:8]) or "`none`"
         clusters_preview = ", ".join(f"`{k}:{v}`" for k, v in list((topo.get("semantic_clusters") or {}).items())[:6]) or "`none`"
         extra_sections.extend(
@@ -180,7 +197,7 @@ def fetch_compliance_audit_dashboard() -> Tuple[str, str, str, str]:
             for k, v in bhs.items()
         )
         disc = requests.get(f"{BACKEND_URL}/discovery/services", timeout=8).json()
-        cqrs = requests.get(f"{BACKEND_URL}/cqrs/read-model", timeout=8).json()
+        cqrs = requests.get(f"{BACKEND_URL}/cqrs/read-model", headers=signed(OPERATOR), timeout=8).json()
         ff = requests.get(f"{BACKEND_URL}/ops/feature-flags", timeout=8).json()
         ch = requests.get(f"{BACKEND_URL}/ops/chaos", timeout=8).json()
         extra_sections.extend(
@@ -257,7 +274,7 @@ def handle_gdpr_erasure(doc_id: str) -> Tuple[str, str, str, str, str]:
         return "Notice: Please enter a `doc_id` from the Active Corpus table above.", dossier, traces, ledger, prom
 
     try:
-        resp = requests.delete(f"{BACKEND_URL}/documents/{cleaned_id}", timeout=15)
+        resp = requests.delete(f"{BACKEND_URL}/documents/{cleaned_id}", headers=signed(OPERATOR), timeout=15)
         resp.raise_for_status()
         res = resp.json()
         status_msg = (
@@ -436,6 +453,7 @@ def handle_pdf_upload(
         with open(file_path, "rb") as fh:
             resp = requests.post(
                 f"{BACKEND_URL}/ingest/pdf",
+                headers=signed(OPERATOR, tenant_id),
                 files={"file": (os.path.basename(file_path), fh, "application/pdf")},
                 data={
                     "title": resolved_title,
@@ -479,6 +497,7 @@ def handle_cdc_event_ui(
     try:
         resp = requests.post(
             f"{BACKEND_URL}/ingest/cdc",
+            headers=signed(OPERATOR, tenant_id),
             json={
                 "external_id": external_id.strip(),
                 "action": action,
@@ -504,7 +523,9 @@ def handle_cdc_event_ui(
 def handle_prewarm_cache_ui() -> Tuple[str, str, str, str, str]:
     """Triggers Instacart-style offline head-query cache pre-warming and refreshes Tab 4."""
     try:
-        resp = requests.post(f"{BACKEND_URL}/cache/prewarm", json={}, timeout=60)
+        resp = requests.post(
+            f"{BACKEND_URL}/cache/prewarm", json={}, headers=signed([*OPERATOR, "engineering"]), timeout=60
+        )
         resp.raise_for_status()
         d = resp.json()
         msg = (
@@ -538,6 +559,7 @@ def handle_update_feature_flag_ui(
     try:
         resp = requests.post(
             f"{BACKEND_URL}/ops/feature-flags",
+            headers=signed(OPERATOR),
             json={
                 "flag_name": (flag_name or "rag_canary_reranker").strip(),
                 "enabled": bool(enabled),
@@ -567,6 +589,7 @@ def handle_update_chaos_ui(
     try:
         resp = requests.post(
             f"{BACKEND_URL}/ops/chaos",
+            headers=signed(OPERATOR),
             json={
                 "enabled": bool(enabled),
                 "target": target or "ollama",
@@ -690,7 +713,13 @@ def stream_query_live(
 
     progress_lines: List[str] = ["**Live LangGraph SSE Stream Started:**"]
     try:
-        with requests.post(f"{BACKEND_URL}/query-stream", json=payload, stream=True, timeout=60) as resp:
+        with requests.post(
+            f"{BACKEND_URL}/query-stream",
+            json=payload,
+            headers=signed(payload["user_roles"], tenant_id),
+            stream=True,
+            timeout=60,
+        ) as resp:
             resp.raise_for_status()
             for raw_line in resp.iter_lines(decode_unicode=True):
                 if not raw_line or not raw_line.startswith("data: "):
@@ -717,6 +746,7 @@ def submit_feedback_to_backend(
     try:
         resp = requests.post(
             f"{BACKEND_URL}/feedback",
+            headers=signed(user_roles or ["public"]),
             json={
                 "rating": rating,
                 "query": query.strip(),
@@ -751,6 +781,7 @@ def run_multi_agent_supervisor_ui(
     try:
         resp = requests.post(
             f"{BACKEND_URL}/agent/orchestrate",
+            headers=signed(user_roles or ["public"], tenant_id),
             json={
                 "query": query.strip(),
                 "tenant_id": tenant_id or "default",
@@ -801,6 +832,7 @@ def run_structured_taxonomy_query_ui(
     try:
         resp = requests.post(
             f"{BACKEND_URL}/query-structured",
+            headers=signed(user_roles or ["public"], tenant_id),
             json={
                 "text": query.strip(),
                 "allowed_labels": labels,
@@ -1207,7 +1239,7 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
 
 if __name__ == "__main__":
     demo.launch(
-        server_name="0.0.0.0",
+        server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"),  # it has no login, see signing.py
         server_port=int(os.getenv("GRADIO_SERVER_PORT", "7860")),
         theme=STUDIO_THEME,
         css=STUDIO_CSS,

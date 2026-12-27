@@ -57,11 +57,8 @@ class APIGatewayMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         req_id = request.headers.get("X-Request-Id") or f"req_{uuid.uuid4().hex[:12]}"
-        client_key = (
-            request.headers.get("X-Tenant-Id")
-            or request.headers.get("X-Peer-Agent-Id")
-            or (request.client.host if request.client else "local")
-        )
+        # Not a header: a caller could send a new name with every request and never reach the limit.
+        client_key = request.client.host if request.client else "local"
         allowed, retry_after = gateway_rate_limiter.allow(client_key)
         if not allowed:
             return JSONResponse(

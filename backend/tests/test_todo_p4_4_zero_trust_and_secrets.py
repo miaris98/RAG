@@ -1,18 +1,18 @@
 """TDD tests for P4.4: Zero Trust Short-Lived Service JWTs (jti replay protection) & Least-Privilege Secrets."""
 
 import time
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.security.zero_trust import SecretsProvider, ZeroTrustTokenAuthority, ZeroTrustError
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_zero_trust_short_lived_jwt_verifies_blocks_tampering_expiry_and_jti_replay():
     """Zero Trust JWT: issues HS256 <=300s tokens, blocks tampered/expired tokens, and stops jti replay attacks."""
-    auth = ZeroTrustTokenAuthority(signing_secret="test-zero-trust-secret-key-2026")
+    auth = ZeroTrustTokenAuthority(signing_secret="a test key for zero trust, long enough to sign")
 
     tok = auth.issue_token(
         subject="retrieval-service",

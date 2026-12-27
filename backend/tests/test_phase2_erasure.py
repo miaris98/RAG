@@ -31,9 +31,9 @@ def test_erasure_reaches_every_store_and_the_audit_log(stored_document):
 
 
 def test_the_api_uses_the_same_erasure(stored_document):
-    from fastapi.testclient import TestClient
+    from api_client import signed_client
 
     from main import app
 
-    assert TestClient(app).delete(f"/documents/{stored_document}").status_code == 200
+    assert signed_client(app).delete(f"/documents/{stored_document}").status_code == 200
     assert cqrs_read_model.snapshot()["total_documents"] == 0

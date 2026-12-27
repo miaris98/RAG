@@ -1,13 +1,13 @@
 """TDD tests for Branch 4: DoorDash Inverted RAG constrained taxonomy & Ramp rule-grounded structured JSON."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.pipeline import ingestion_pipeline
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_inverted_rag_constrains_classification_to_allowed_taxonomy_enum():

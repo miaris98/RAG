@@ -1,12 +1,12 @@
 """TDD tests for P2.1: LLM-as-a-Judge, filename/citation hallucination check, and the written examples."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.evaluation.judge import rag_judge
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_judge_detects_hallucinated_filenames_and_invalid_citations():

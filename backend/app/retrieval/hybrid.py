@@ -689,12 +689,10 @@ class HybridRetrievalEngine:
         with self._lock:
             unique_docs = {c.doc_id for c in self._chunks_by_id.values()}
             unique_parents = {c.parent_id for c in self._chunks_by_id.values()}
-            titles = sorted({c.title for c in self._chunks_by_id.values()})
             return {
                 "total_chunks": len(self._chunk_order),
                 "total_parent_windows": len(unique_parents),
                 "total_documents": len(unique_docs),
-                "document_titles": titles,
                 "milvus_connected": self._milvus_connected,
                 "bm25_ready": self._bm25 is not None,
                 "entity_graph": entity_graph.stats(),

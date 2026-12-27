@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 
 DATABASE_PER_SERVICE_BOUNDARIES: List[Dict[str, Any]] = [
@@ -45,24 +45,30 @@ class CQRSReadProjection:
         self._last_updated: float = 0.0
         self._materialized_snapshot: Dict[str, Any] = self._build_snapshot_unlocked()
 
-    def _build_snapshot_unlocked(self) -> Dict[str, Any]:
+    @staticmethod
+    def _summary(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
         by_tenant: Dict[str, int] = {}
         by_role: Dict[str, int] = {}
         total_chunks = 0
-        for doc in self._docs.values():
+        for doc in docs:
             t = doc["tenant_id"]
             by_tenant[t] = by_tenant.get(t, 0) + 1
             for role in doc["access_roles"]:
                 by_role[role] = by_role.get(role, 0) + 1
             total_chunks += int(doc.get("chunk_count", 0))
         return {
-            "projection_version": self._version,
-            "last_projected_at": round(self._last_updated, 3),
-            "total_documents": len(self._docs),
+            "total_documents": len(docs),
             "total_chunks": total_chunks,
             "documents_by_tenant": by_tenant,
             "documents_by_role": by_role,
-            "documents": list(self._docs.values()),
+            "documents": docs,
+        }
+
+    def _build_snapshot_unlocked(self) -> Dict[str, Any]:
+        return {
+            "projection_version": self._version,
+            "last_projected_at": round(self._last_updated, 3),
+            **self._summary(list(self._docs.values())),
         }
 
     def project_document_upserted(
@@ -99,9 +105,10 @@ class CQRSReadProjection:
                 self._materialized_snapshot = self._build_snapshot_unlocked()
             return existed
 
-    def snapshot(self) -> Dict[str, Any]:
-        """Returns the pre-materialized read projection in O(1) without scanning write stores."""
-        return dict(self._materialized_snapshot)
+    def snapshot(self, visible: Callable[[Dict[str, Any]], bool] = lambda document: True) -> Dict[str, Any]:
+        """The projection without a scan of the write stores. The lists and the counts cover only visible documents."""
+        now = self._materialized_snapshot
+        return {**now, **self._summary([doc for doc in now["documents"] if visible(doc)])}
 
     def clear(self) -> None:
         with self._lock:

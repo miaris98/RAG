@@ -1,13 +1,13 @@
 """TDD tests for Branch 3: Shopify/Notion CDC upsert, Reddit/Yelp freshness decay, and Zendesk user feedback loop."""
 
 import time
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_cdc_webhook_incremental_upsert_and_delete():

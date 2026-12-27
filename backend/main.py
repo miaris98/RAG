@@ -11,7 +11,7 @@ Orchestrates:
 from contextlib import asynccontextmanager
 import time
 from typing import Optional
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from app.a2a.server import a2a_manager, build_agent_card
@@ -61,7 +61,17 @@ from app.resilience import (
     feature_flags,
     retry_telemetry,
 )
-from app.security import ZeroTrustError, secrets_provider, zero_trust_auth
+from app.security import ZeroTrustError, zero_trust_auth
+from app.security.access import (
+    auditor,
+    caller,
+    may_erase,
+    may_see,
+    operator,
+    own_tenant,
+    within_rights,
+    writer,
+)
 from app.security.zero_trust import MCP_AUDIENCE
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
@@ -79,7 +89,8 @@ from mcp_server import McpEndpoint
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Starts the RabbitMQ worker, the MCP server and the quality monitor."""
+    """Prepares the signing key, and starts the RabbitMQ worker, the MCP server and the quality monitor."""
+    zero_trust_auth.prepare()
     start_background_worker()
     quality.quality_monitor.enabled = True
     try:
@@ -103,7 +114,7 @@ app.add_middleware(APIGatewayMiddleware)
 app.add_route("/mcp", mcp_endpoint, include_in_schema=False)
 
 
-@app.post("/discovery/register")
+@app.post("/discovery/register", dependencies=[Depends(operator)])
 async def register_service_instance(req: ServiceRegistrationRequest):
     """P4.2 Dynamic Service Discovery instance registration."""
     rec = service_registry.register(
@@ -118,7 +129,7 @@ async def register_service_instance(req: ServiceRegistrationRequest):
     return {"status": "registered", "instance": rec}
 
 
-@app.post("/discovery/heartbeat/{service_name}/{instance_id}")
+@app.post("/discovery/heartbeat/{service_name}/{instance_id}", dependencies=[Depends(operator)])
 async def heartbeat_service_instance(service_name: str, instance_id: str):
     """P4.2 Refreshes TTL heartbeat for a registered microservice instance."""
     rec = service_registry.heartbeat(service_name, instance_id)
@@ -156,8 +167,9 @@ async def health_check():
 
 
 @app.post("/ingest")
-async def ingest_document(doc: DocumentInput):
+async def ingest_document(doc: DocumentInput, who: Caller = Depends(writer)):
     """Chunks, deduplicates (SHA-256), and indexes a document into Milvus and BM25."""
+    doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
     try:
@@ -167,17 +179,21 @@ async def ingest_document(doc: DocumentInput):
 
 
 @app.post("/ingest-async")
-async def ingest_document_async(doc: DocumentInput):
+async def ingest_document_async(doc: DocumentInput, who: Caller = Depends(writer)):
     """Queues an asynchronous document ingestion job and returns a job_id."""
+    doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
-    return enqueue_ingestion_job(doc)
+    return enqueue_ingestion_job(doc, owner=(who.tenant_id, who.subject))
 
 
 @app.delete("/documents/{doc_id}")
-async def gdpr_erase_document(doc_id: str):
+async def gdpr_erase_document(doc_id: str, who: Caller = Depends(writer)):
     """GDPR Article 17 Right-to-be-Forgotten: surgically deletes doc_id across all stores + logs audit."""
-    result = erase_document(doc_id)
+    document = next((doc for doc in retrieval_engine.list_documents() if doc["doc_id"] == doc_id), None)
+    if document is None or not may_erase(document, who):  # the same answer, so that nobody learns what exists
+        raise HTTPException(status_code=404, detail="This document does not exist.")
+    result = erase_document(doc_id, str(document["tenant_id"]), list(who.roles), requested_by=f"api for {who.subject}")
     return {
         "status": "erased",
         "doc_id": doc_id,
@@ -217,13 +233,13 @@ async def get_prometheus_metrics():
     return PlainTextResponse(content=prom_text, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
-@app.get("/traces")
+@app.get("/traces", dependencies=[Depends(auditor)])
 async def get_distributed_traces(limit: int = 50):
     """Returns Langfuse-compatible distributed RAG traces and per-node span timings."""
     return trace_collector.list_traces(limit=limit)
 
 
-@app.get("/traces/{trace_id}")
+@app.get("/traces/{trace_id}", dependencies=[Depends(auditor)])
 async def get_single_trace(trace_id: str):
     """Retrieves a single distributed RAG trace and its spans by trace_id."""
     rec = trace_collector.get_trace(trace_id)
@@ -233,19 +249,19 @@ async def get_single_trace(trace_id: str):
 
 
 @app.get("/documents")
-async def list_indexed_documents():
+async def list_indexed_documents(who: Caller = Depends(caller)):
     """Returns per-document inventory, RBAC role lineage, and chunk counts for audit inspection."""
-    docs = retrieval_engine.list_documents()
+    docs = [doc for doc in retrieval_engine.list_documents() if may_see(doc, who)]
     return {"count": len(docs), "documents": docs}
 
 
-@app.get("/audit-logs")
+@app.get("/audit-logs", dependencies=[Depends(auditor)])
 async def get_audit_logs(limit: int = 100):
     """Returns tamper-evident SHA-256 hash-chained audit logs and chain integrity verification."""
     return audit_logger.get_logs(limit=limit)
 
 
-@app.get("/compliance/audit-report")
+@app.get("/compliance/audit-report", dependencies=[Depends(auditor)])
 async def get_compliance_audit_report(limit: int = 50):
     """Generates a complete System Compliance & Audit Dossier for regulatory/internal audits."""
     audit_data = audit_logger.get_logs(limit=limit)
@@ -314,15 +330,17 @@ async def get_compliance_audit_report(limit: int = 50):
 async def ingest_pdf_document(
     file: UploadFile = File(...),
     title: str = Form(default=""),
-    tenant_id: str = Form(default="default"),
+    tenant_id: Optional[str] = Form(default=None),
     access_roles: str = Form(default="public"),
     chunking_strategy: str = Form(default="parent_child"),
     enable_late_chunking: bool = Form(default=True),
     enable_contextual_enrichment: bool = Form(default=True),
     apply_guardrails: bool = Form(default=True),
     pii_policy: Optional[str] = Form(default=None),
+    who: Caller = Depends(writer),
 ):
     """#10 NVIDIA layout- & table-aware PDF parser + hybrid ingestion endpoint."""
+    tenant_id = own_tenant(tenant_id or who.tenant_id, who)
     try:
         pdf_bytes = await file.read()
         roles = [r.strip().lower() for r in access_roles.split(",") if r.strip()] or ["public"]
@@ -345,8 +363,12 @@ async def ingest_pdf_document(
 
 
 @app.post("/ingest/cdc")
-async def ingest_cdc_webhook(event: CDCEventRequest):
+async def ingest_cdc_webhook(event: CDCEventRequest, who: Caller = Depends(writer)):
     """Shopify/Notion-style CDC incremental upsert/delete endpoint keyed by external_id."""
+    event = within_rights(event, who)
+    replaced = retrieval_engine.find_doc_ids_by_external_id(event.external_id, event.tenant_id)
+    if any(doc["doc_id"] in replaced and not may_erase(doc, who) for doc in retrieval_engine.list_documents()):
+        raise HTTPException(status_code=403, detail="Your token does not allow to replace this document.")
     try:
         return ingestion_pipeline.process_cdc_event(event)
     except ValueError as exc:
@@ -356,20 +378,22 @@ async def ingest_cdc_webhook(event: CDCEventRequest):
 
 
 @app.post("/feedback")
-async def record_user_feedback(req: UserFeedbackRequest):
+async def record_user_feedback(req: UserFeedbackRequest, who: Caller = Depends(caller)):
     """Zendesk-style thumbs-up/down feedback endpoint tied to trace_id and retrieved chunk_ids."""
+    roles = list(who.roles)  # what the request says about the roles of its caller does not count
     entry = feedback_store.record(
         rating=req.rating,
         query=req.query,
         trace_id=req.trace_id,
         chunk_ids=req.chunk_ids,
-        user_roles=req.user_roles,
+        user_roles=roles,
         comment=req.comment,
     )
     record_outcome(req.trace_id, "satisfied", float(req.rating == "up"))
     audit_logger.log_event(
         event_type="user_feedback_recorded",
-        actor_roles=req.user_roles,
+        actor_tenant=who.tenant_id,
+        actor_roles=roles,
         chunk_ids=req.chunk_ids,
         summary=f"User rated response '{req.rating}' for query '{req.query[:80]}'",
         metadata={"feedback_id": entry["feedback_id"], "trace_id": req.trace_id, "rating": req.rating},
@@ -377,13 +401,13 @@ async def record_user_feedback(req: UserFeedbackRequest):
     return {"status": "recorded", "feedback": entry, "summary": feedback_store.summary(limit=5)}
 
 
-@app.get("/feedback")
+@app.get("/feedback", dependencies=[Depends(auditor)])
 async def get_user_feedback_summary(limit: int = 25):
     """Returns rolling user satisfaction KPIs and recent thumbs-up/down feedback entries."""
     return feedback_store.summary(limit=limit)
 
 
-@app.post("/ingest-sample")
+@app.post("/ingest-sample", dependencies=[Depends(operator)])
 async def ingest_sample_corpus(strategy: str = "parent_child"):
     """Seeds the built-in Enterprise Architecture & Governance sample corpus."""
     try:
@@ -393,12 +417,13 @@ async def ingest_sample_corpus(strategy: str = "parent_child"):
 
 
 @app.get("/corpus")
-async def get_corpus_stats():
-    """Returns current document, parent-window, and chunk statistics."""
-    return retrieval_engine.stats()
+async def get_corpus_stats(who: Caller = Depends(caller)):
+    """Returns current document, parent-window, and chunk statistics, and the titles that the caller may see."""
+    titles = sorted({str(doc["title"]) for doc in retrieval_engine.list_documents() if may_see(doc, who)})
+    return {**retrieval_engine.stats(), "document_titles": titles}
 
 
-@app.delete("/corpus")
+@app.delete("/corpus", dependencies=[Depends(operator)])
 async def clear_corpus():
     """Clears the in-memory hybrid index and semantic cache for clean benchmark resets."""
     retrieval_engine.clear()
@@ -406,15 +431,16 @@ async def clear_corpus():
     return {"status": "cleared", "corpus": retrieval_engine.stats()}
 
 
-@app.get("/corpus/shards-and-clusters")
+@app.get("/corpus/shards-and-clusters", dependencies=[Depends(auditor)])
 async def get_corpus_shards_and_clusters():
     """#14 Spotify Semantic ID clusters & #20 Airbnb tenant shard topology."""
     return retrieval_engine.get_shards_and_clusters()
 
 
 @app.post("/retrieve")
-async def debug_retrieve(req: RetrieveDebugRequest):
+async def debug_retrieve(req: RetrieveDebugRequest, who: Caller = Depends(caller)):
     """Directly executes Pre-Filtered RBAC + Tri-Modal Hybrid Retrieval without LLM generation."""
+    req = within_rights(req, who)
     if not req.query or not req.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
     chunks = retrieval_engine.retrieve(
@@ -439,8 +465,9 @@ async def debug_retrieve(req: RetrieveDebugRequest):
 
 
 @app.post("/query-stream")
-async def query_stream(query: QueryInput):
+async def query_stream(query: QueryInput, who: Caller = Depends(caller)):
     """Streams real-time LangGraph node progression and final cited answer via Server-Sent Events (SSE)."""
+    query = within_rights(query, who)
     if not query.text or not query.text.strip():
         raise HTTPException(status_code=400, detail="Query text cannot be empty.")
     return StreamingResponse(
@@ -451,28 +478,30 @@ async def query_stream(query: QueryInput):
 
 
 @app.post("/submit-job")
-async def submit_job(query: QueryInput):
+async def submit_job(query: QueryInput, who: Caller = Depends(caller)):
     """Enqueues an asynchronous RAG query job into RabbitMQ (with automatic local fallback)."""
+    query = within_rights(query, who)
     if not query.text or not query.text.strip():
         raise HTTPException(status_code=400, detail="Query text cannot be empty.")
     try:
-        return enqueue_rag_job(query)
+        return enqueue_rag_job(query, owner=(who.tenant_id, who.subject))
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.get("/get-job/{job_id}")
-async def get_job(job_id: str):
+async def get_job(job_id: str, who: Caller = Depends(caller)):
     """Retrieves the status, cited answer, tool audit, and pipeline trace for a submitted job."""
-    job = get_job_state(job_id)
+    job = get_job_state(job_id, owner=(who.tenant_id, who.subject))
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 
 
 @app.post("/query-structured", response_model=StructuredQueryResponse)
-async def query_structured_taxonomy(req: StructuredQueryRequest):
+async def query_structured_taxonomy(req: StructuredQueryRequest, who: Caller = Depends(caller)):
     """DoorDash Inverted RAG + Ramp Rule-Grounded structured JSON classification endpoint."""
+    req = within_rights(req, who)
     try:
         return execute_structured_taxonomy_query(req)
     except Exception as exc:
@@ -480,8 +509,9 @@ async def query_structured_taxonomy(req: StructuredQueryRequest):
 
 
 @app.post("/cache/prewarm")
-async def prewarm_head_query_cache(req: PrewarmCacheRequest = PrewarmCacheRequest()):
+async def prewarm_head_query_cache(req: PrewarmCacheRequest = PrewarmCacheRequest(), who: Caller = Depends(writer)):
     """#22 Instacart offline head-query cache pre-warming into role-scoped Semantic & Prefix Caches."""
+    req = within_rights(req, who)
     t0 = time.perf_counter()
     prewarmed = 0
     already_cached = 0
@@ -559,31 +589,20 @@ async def list_specialist_subagents():
 
 
 @app.post("/agent/orchestrate", response_model=OrchestrateResponse)
-async def orchestrate_specialist_subagents(req: OrchestrateRequest):
+async def orchestrate_specialist_subagents(req: OrchestrateRequest, who: Caller = Depends(caller)):
     """P3.3 Parallel Supervisor orchestration across retrieval, SQL OpsBot, compliance auditor, and web specialists."""
+    req = within_rights(req, who)
     try:
         return supervisor_orchestrator.orchestrate(req)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Multi-agent orchestration failed: {exc}") from exc
 
 
-def _agent_caller(request: Request) -> Caller:
-    """Name and roles come only from the signed token. Without a token the caller is an anonymous public reader."""
-    token = request.headers.get("X-Service-Token", "").strip().removeprefix("Bearer ").strip()
-    if not token:
-        return Caller()
-    try:
-        claims = zero_trust_auth.verify_token(token)
-    except ZeroTrustError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return Caller(subject=claims["sub"], roles=tuple(claims["roles"]))
-
-
 @app.post("/agent/query")
-def ask_tool_agent(req: AgentQueryRequest, request: Request):
+def ask_tool_agent(req: AgentQueryRequest, who: Caller = Depends(caller)):
     """The agent chooses its tools itself. It returns `needs_approval` before it adds or deletes a document."""
     try:
-        return run_agent(req.text, _agent_caller(request), req.session_id, allow_web=req.enable_web_search)
+        return run_agent(req.text, who, req.session_id, allow_web=req.enable_web_search)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except DocumentErased as exc:
@@ -591,10 +610,10 @@ def ask_tool_agent(req: AgentQueryRequest, request: Request):
 
 
 @app.post("/agent/approve")
-def decide_on_agent_action(req: AgentApprovalRequest, request: Request):
+def decide_on_agent_action(req: AgentApprovalRequest, who: Caller = Depends(caller)):
     """A person approves or declines the action that the agent waits for."""
     try:
-        return answer_approval(req.session_id, req.approval_id, req.approved, _agent_caller(request))
+        return answer_approval(req.session_id, req.approval_id, req.approved, who)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ApprovalExpired, DocumentErased) as exc:
@@ -609,44 +628,37 @@ async def get_a2a_agent_card(request: Request):
 
 
 @app.post("/a2a")
-async def handle_a2a_jsonrpc_endpoint(request: Request):
-    """P3.4/P4.6 Google A2A JSON-RPC 2.0 endpoint with Zero Trust X-Service-Token verification when supplied."""
-    svc_token = request.headers.get("X-Service-Token", "").strip()
-    if svc_token:
-        if svc_token.lower().startswith("bearer "):
-            svc_token = svc_token[7:].strip()
-        try:
-            zero_trust_auth.verify_token(
-                svc_token,
-                expected_audience="rag-gateway-api",
-                prevent_replay=True,
-            )
-        except ZeroTrustError as exc:
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
+async def handle_a2a_jsonrpc_endpoint(request: Request, who: Caller = Depends(caller)):
+    """P3.4/P4.6 Google A2A JSON-RPC 2.0 endpoint. The subject of the signed token is the name of the peer agent."""
+    if named := request.headers.get("X-Peer-Agent-Id"):
+        if who == Caller():
+            raise HTTPException(status_code=401, detail="A peer agent must sign its request with X-Service-Token.")
+        if named.strip().lower() != who.subject.lower():
+            raise HTTPException(status_code=403, detail="The token belongs to another agent.")
 
     payload = await request.json()
-    peer_agent_id = request.headers.get("X-Peer-Agent-Id")
     if payload.get("method") == "tasks/sendSubscribe":
         return StreamingResponse(
-            a2a_manager.stream_task_sse(payload, peer_agent_id=peer_agent_id),
+            a2a_manager.stream_task_sse(payload, who),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-    return a2a_manager.handle_jsonrpc(payload, peer_agent_id=peer_agent_id)
+    return a2a_manager.handle_jsonrpc(payload, who)
 
 
 @app.post("/saga/ingest")
-async def ingest_document_via_saga(doc: DocumentInput, inject_failure_step: str = ""):
+async def ingest_document_via_saga(doc: DocumentInput, inject_failure_step: str = "", who: Caller = Depends(writer)):
     """P4.3 Saga Pattern ingestion executing automatic reverse compensating rollbacks on failure."""
+    doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Document content cannot be empty.")
     return execute_ingestion_saga(doc, inject_failure_step=inject_failure_step or None)
 
 
 @app.get("/cqrs/read-model")
-async def get_cqrs_read_projection():
+async def get_cqrs_read_projection(who: Caller = Depends(caller)):
     """P4.3 Lock-free CQRS materialized read projection decoupled from write-path stores."""
-    return cqrs_read_model.snapshot()
+    return cqrs_read_model.snapshot(lambda document: may_see(document, who))
 
 
 @app.get("/data/boundaries")
@@ -656,9 +668,9 @@ async def get_database_per_service_boundaries():
 
 
 @app.post("/security/token")
-async def issue_zero_trust_service_token(req: ServiceTokenRequest):
-    """P4.4 Issues a short-lived (<=300s) Zero Trust HS256 service JWT with jti replay ID."""
-    if req.audience.strip() == MCP_AUDIENCE:  # anybody can call this endpoint and choose any role
+async def issue_zero_trust_service_token(req: ServiceTokenRequest, who: Caller = Depends(operator)):
+    """P4.4 Issues a short-lived (<=300s) Zero Trust HS256 service JWT with jti replay ID. For the operator only."""
+    if req.audience.strip() == MCP_AUDIENCE:  # they live for hours, so a stolen operator token must not get one
         raise HTTPException(status_code=403, detail="Tokens for MCP are only signed by scripts/mcp_token.py.")
     try:
         token = zero_trust_auth.issue_token(
@@ -669,7 +681,7 @@ async def issue_zero_trust_service_token(req: ServiceTokenRequest):
         )
         audit_logger.log_event(
             event_type="zero_trust_token_issued",
-            actor_roles=req.roles,
+            actor_roles=list(who.roles),
             summary=f"Issued short-lived JWT ({req.ttl_sec}s) for subject='{req.subject}' aud='{req.audience}'",
         )
         return {"token_type": "Bearer", "ttl_sec": req.ttl_sec, "token": token}
@@ -696,7 +708,7 @@ async def get_progressive_delivery_feature_flags(subject_key: str = "default"):
     return feature_flags.snapshot(subject_key=subject_key)
 
 
-@app.post("/ops/feature-flags")
+@app.post("/ops/feature-flags", dependencies=[Depends(operator)])
 async def update_progressive_delivery_feature_flag(req: FeatureFlagUpdateRequest):
     """P4.5 Updates a Canary percentage feature flag and optionally switches the Blue-Green release track."""
     try:
@@ -723,7 +735,7 @@ async def get_chaos_controller_status():
     return chaos_controller.snapshot()
 
 
-@app.post("/ops/chaos")
+@app.post("/ops/chaos", dependencies=[Depends(operator)])
 async def configure_chaos_fault_injector(req: ChaosConfigRequest):
     """P4.5 Configures controlled latency or synthetic failure injection for resilience verification."""
     try:
@@ -743,7 +755,7 @@ async def configure_chaos_fault_injector(req: ChaosConfigRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/evaluate")
+@app.post("/evaluate", dependencies=[Depends(operator)])
 async def evaluate_rag_pipeline(req: EvaluationRequest = EvaluationRequest()):
     """Executes the Golden QA Ablation Study across Dense, Sparse, Hybrid RRF, and Hybrid + Reranker."""
     try:

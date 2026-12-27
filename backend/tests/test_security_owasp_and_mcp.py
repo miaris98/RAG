@@ -113,7 +113,7 @@ def test_cv_pdf_upload_uses_pdf_filename_title_and_redacts_contact_pii(tmp_path,
     [Doc 1] cites the PDF filename, and phone/email are redacted while name remains searchable.
     """
     import importlib.util
-    from fastapi.testclient import TestClient
+    from api_client import signed_client
     from main import app
     from app.agent.graph import execute_rag_pipeline
     from app.ingestion.pipeline import ingestion_pipeline
@@ -155,7 +155,7 @@ def test_cv_pdf_upload_uses_pdf_filename_title_and_redacts_contact_pii(tmp_path,
                 "late_chunking_enabled": True,
             }
 
-    def _fake_post(url, files=None, data=None, timeout=90):
+    def _fake_post(url, files=None, data=None, headers=None, timeout=90):
         captured["url"] = url
         captured["data"] = data
         return _FakeResp()
@@ -180,7 +180,7 @@ def test_cv_pdf_upload_uses_pdf_filename_title_and_redacts_contact_pii(tmp_path,
     semantic_cache.clear()
     ingestion_pipeline.ingest_sample_corpus(strategy="parent_child")
 
-    client = TestClient(app)
+    client = signed_client(app)
     resp = client.post(
         "/ingest/pdf",
         files={"file": ("cv_sample_01_01_20.pdf", pdf_bytes, "application/pdf")},

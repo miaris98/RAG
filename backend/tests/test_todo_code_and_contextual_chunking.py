@@ -1,6 +1,6 @@
 """TDD tests for P0.3 completion: fenced code preservation, AST symbol extraction, and Anthropic contextual enrichment."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.chunking import ChunkingEngine, extract_code_symbols, extract_sections
@@ -8,7 +8,7 @@ from app.models import DocumentInput
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_fenced_code_blocks_preserved_and_comments_not_treated_as_headers():

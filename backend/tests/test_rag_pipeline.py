@@ -1,7 +1,7 @@
 """Automated unit and integration tests for the Staff RAG Engineering Platform."""
 
 import time
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.evaluation.benchmark import run_ablation_benchmark
@@ -11,7 +11,7 @@ from app.models import DocumentInput, EvaluationRequest, QueryInput
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_parent_child_chunking_and_idempotent_dedup():

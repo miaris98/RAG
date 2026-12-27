@@ -15,6 +15,9 @@ secrets/
 *.key
 .claude/settings.local.json
 
+# The key that signs tokens on this computer
+.signing/
+
 # Cached vectors of the evaluation corpus, and runs that take two minutes to repeat
 evals/.cache/
 evals/runs/**/*.retrieval.json

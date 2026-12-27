@@ -1,13 +1,15 @@
 """TDD tests for P4.3: Database-per-Service boundaries, Saga compensating transactions, and CQRS Read Model."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.data.cqrs import cqrs_read_model
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
+saga_tenant = signed_client(app, tenant="tenant_saga")
+cqrs_tenant = signed_client(app, tenant="tenant_cqrs")
 
 
 def test_ingestion_saga_commits_and_rolls_back_via_compensating_transactions_on_failure():
@@ -16,7 +18,7 @@ def test_ingestion_saga_commits_and_rolls_back_via_compensating_transactions_on_
     cqrs_read_model.clear()
 
     # 1. Happy path Saga commit
-    r_ok = client.post(
+    r_ok = saga_tenant.post(
         "/saga/ingest",
         json={
             "title": "Saga Commit Spec",
@@ -32,7 +34,7 @@ def test_ingestion_saga_commits_and_rolls_back_via_compensating_transactions_on_
     assert d_ok["doc_id"]
 
     # 2. Simulated failure at audit step -> compensates vector index + CQRS read projection!
-    r_fail = client.post(
+    r_fail = saga_tenant.post(
         "/saga/ingest?inject_failure_step=record_audit_lineage",
         json={
             "title": "Saga Rollback Spec",
@@ -48,7 +50,7 @@ def test_ingestion_saga_commits_and_rolls_back_via_compensating_transactions_on_
     assert "update_cqrs_projection" in d_fail["compensated_steps"]
 
     # Verify zero orphan chunks leaked into retrieval index or CQRS read model
-    ret = client.post(
+    ret = saga_tenant.post(
         "/retrieve",
         json={"query": "Orphan content rolled back", "tenant_id": "tenant_saga", "user_roles": ["public"]},
     )
@@ -61,7 +63,7 @@ def test_cqrs_read_model_projection_and_database_per_service_boundaries():
     retrieval_engine.clear()
     cqrs_read_model.clear()
 
-    client.post(
+    cqrs_tenant.post(
         "/ingest",
         json={
             "title": "CQRS Projected Policy",

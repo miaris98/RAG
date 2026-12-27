@@ -1,13 +1,14 @@
 """TDD tests for Branch 6: Spotify hierarchical Semantic IDs (#14) & Airbnb tenant/partition shard routing (#20)."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.pipeline import ingestion_pipeline
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
+alpha, beta = signed_client(app, tenant="tenant_alpha"), signed_client(app, tenant="tenant_beta")
 
 
 def test_spotify_hierarchical_semantic_ids_assigned_and_filterable():
@@ -44,7 +45,7 @@ def test_airbnb_tenant_partition_shard_routing_prunes_foreign_shards():
     """#20 Airbnb: sharded scatter-gather routes strictly to caller tenant shards and prunes foreign shards."""
     retrieval_engine.clear()
 
-    client.post(
+    alpha.post(
         "/ingest",
         json={
             "title": "Tenant Alpha Runbook",
@@ -53,7 +54,7 @@ def test_airbnb_tenant_partition_shard_routing_prunes_foreign_shards():
             "access_roles": ["public"],
         },
     )
-    client.post(
+    beta.post(
         "/ingest",
         json={
             "title": "Tenant Beta Runbook",
@@ -63,7 +64,7 @@ def test_airbnb_tenant_partition_shard_routing_prunes_foreign_shards():
         },
     )
 
-    ret = client.post(
+    ret = alpha.post(
         "/retrieve",
         json={
             "query": "isolated shard routing scatter-gather vector search",

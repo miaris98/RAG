@@ -38,6 +38,13 @@ spec:
           ports:
             - containerPort: 8000
               name: http
+          env:
+            # The replicas must share one key, and they cannot write a file. Create this secret before the first start.
+            - name: ZERO_TRUST_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: rag-gateway-signing
+                  key: zero-trust-jwt
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

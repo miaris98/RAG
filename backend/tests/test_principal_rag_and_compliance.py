@@ -11,7 +11,7 @@
 """
 
 import time
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.agent.graph import execute_rag_pipeline
@@ -27,7 +27,7 @@ from app.retrieval.postprocessor import ContextPostProcessor
 from app.retrieval.semantic_cache import semantic_cache
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def test_p0_1_cyclic_self_correction_in_langgraph():

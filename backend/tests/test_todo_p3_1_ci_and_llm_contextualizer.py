@@ -3,14 +3,14 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.chunking import generate_contextual_prefix
 from app.retrieval.hybrid import retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

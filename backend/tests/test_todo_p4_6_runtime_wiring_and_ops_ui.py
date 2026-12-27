@@ -1,7 +1,7 @@
 """TDD tests for P4.6: End-to-End Microservices Runtime Wiring & Gradio Ops UI Parity."""
 
 from pathlib import Path
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.guardrails import audit
@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_p4_6_live_rag_pipeline_uses_bulkheads_retries_and_chaos_injection():
-    client = TestClient(app)
+    client = signed_client(app)
     llm_circuit_breaker.record_success()
     chaos_controller.reset()
 
@@ -70,7 +70,7 @@ def test_p4_6_live_rag_pipeline_uses_bulkheads_retries_and_chaos_injection():
 
 
 def test_p4_6_a2a_endpoint_enforces_zero_trust_service_token_when_present():
-    client = TestClient(app)
+    client = signed_client(app)
     r_seed = client.post("/ingest-sample")
     assert r_seed.status_code == 200, r_seed.text
 
@@ -108,7 +108,7 @@ def test_p4_6_a2a_endpoint_enforces_zero_trust_service_token_when_present():
     r_ok = client.post(
         "/a2a",
         json=rpc_payload,
-        headers={"X-Peer-Agent-Id": "external-ops-agent", "X-Service-Token": f"Bearer {token}"},
+        headers={"X-Peer-Agent-Id": "peer-ops-agent", "X-Service-Token": f"Bearer {token}"},
     )
     assert r_ok.status_code == 200, r_ok.text
     assert r_ok.json().get("result", {}).get("status", {}).get("state") == "completed"
@@ -117,7 +117,7 @@ def test_p4_6_a2a_endpoint_enforces_zero_trust_service_token_when_present():
     r_replay = client.post(
         "/a2a",
         json=rpc_payload,
-        headers={"X-Peer-Agent-Id": "external-ops-agent", "X-Service-Token": token},
+        headers={"X-Peer-Agent-Id": "peer-ops-agent", "X-Service-Token": token},
     )
     assert r_replay.status_code == 401, f"Expected 401 on replayed JWT, got {r_replay.status_code}: {r_replay.text}"
 

@@ -9,6 +9,7 @@ import uuid
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from app.agent.graph import execute_rag_pipeline
+from app.agent.operations import Caller
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import DEFAULT_TAXONOMY_LABELS, supervisor_orchestrator
@@ -48,7 +49,7 @@ def build_agent_card(base_url: str = "http://127.0.0.1:8000") -> Dict[str, Any]:
         "defaultOutputModes": ["text/plain", "application/json"],
         "authentication": {
             "schemes": ["DelegatedRBAC"],
-            "credentials": "Pass X-Peer-Agent-Id header; requested roles are intersected with peer ceiling.",
+            "credentials": "Sign with X-Service-Token. Its subject is the peer id; requested roles are limited by the token and by the ceiling of that peer.",
         },
         "skills": [
             {
@@ -83,12 +84,16 @@ def build_agent_card(base_url: str = "http://127.0.0.1:8000") -> Dict[str, Any]:
     }
 
 
-def resolve_effective_roles(
-    peer_agent_id: Optional[str], requested_roles: Optional[List[str]]
-) -> Tuple[List[str], List[str]]:
-    """Enforces OWASP anti-confused-deputy RBAC delegation by intersecting requested roles with peer ceiling."""
-    peer_key = (peer_agent_id or "anonymous-peer").strip().lower()
-    ceiling = PEER_AGENT_ROLE_CEILINGS.get(peer_key, {"public"})
+ANONYMOUS_PEER = "anonymous-peer"
+
+
+def _peer(who: Caller) -> str:
+    return ANONYMOUS_PEER if who == Caller() else who.subject
+
+
+def resolve_effective_roles(who: Caller, requested_roles: Optional[List[str]]) -> Tuple[List[str], List[str]]:
+    """Enforces OWASP anti-confused-deputy RBAC delegation: a role must be requested, in the token and in the ceiling."""
+    ceiling = PEER_AGENT_ROLE_CEILINGS.get(_peer(who).strip().lower(), {"public"}) & set(who.roles)
     req_list = [r.strip().lower() for r in (requested_roles or ["public"]) if r and r.strip()]
     effective = sorted(r for r in set(req_list) if r in ceiling)
     stripped = sorted(r for r in set(req_list) if r not in ceiling)
@@ -219,22 +224,33 @@ class A2ATaskManager:
             "audit_event_hash": orch.audit_event_hash,
         }
 
-    def run_task(self, params: Dict[str, Any], peer_agent_id: Optional[str]) -> Dict[str, Any]:
+    def _task_of(self, task_id: str, who: Caller) -> Optional[Dict[str, Any]]:
+        """Only the peer that sent a task may see it. Call it with the lock held."""
+        task = self._tasks.get(task_id)
+        owner = task and (task["metadata"]["peer_agent_id"], task["metadata"]["tenant_id"])
+        return task if owner == (_peer(who), who.tenant_id) else None
+
+    def run_task(self, params: Dict[str, Any], who: Caller) -> Dict[str, Any]:
         task_id = str(params.get("id") or f"a2a_{uuid.uuid4().hex[:12]}")
+        with self._lock:
+            if task_id in self._tasks and not self._task_of(task_id, who):
+                raise ValueError("This task id is already in use.")
         user_text = _extract_user_text(params)
         if not user_text:
             raise ValueError("A2A message must contain at least one non-empty text part.")
 
         raw_meta = dict(params.get("metadata") or {})
-        tenant_id = str(raw_meta.get("tenant_id") or "default")
+        tenant_id = who.tenant_id
+        if str(raw_meta.get("tenant_id") or tenant_id) != tenant_id:
+            raise ValueError("The token does not belong to this tenant.")
         skill_id = str(raw_meta.get("skill_id") or "multi_agent_research")
         effective_roles, stripped_roles = resolve_effective_roles(
-            peer_agent_id=peer_agent_id,
+            who,
             requested_roles=raw_meta.get("user_roles"),
         )
         task_meta = {
             **raw_meta,
-            "peer_agent_id": peer_agent_id or "anonymous-peer",
+            "peer_agent_id": _peer(who),
             "tenant_id": tenant_id,
             "skill_id": skill_id,
             "effective_roles": effective_roles,
@@ -294,14 +310,14 @@ class A2ATaskManager:
                 artifacts=[],
             )
 
-    def handle_jsonrpc(self, payload: Dict[str, Any], peer_agent_id: Optional[str] = None) -> Dict[str, Any]:
+    def handle_jsonrpc(self, payload: Dict[str, Any], who: Caller = Caller()) -> Dict[str, Any]:
         req_id = payload.get("id")
         method = payload.get("method", "")
         params = payload.get("params") or {}
 
         if method == "tasks/send":
             try:
-                task = self.run_task(params, peer_agent_id=peer_agent_id)
+                task = self.run_task(params, who)
                 return {"jsonrpc": "2.0", "id": req_id, "result": task}
             except ValueError as exc:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}}
@@ -309,7 +325,7 @@ class A2ATaskManager:
         if method == "tasks/get":
             task_id = str(params.get("id") or "")
             with self._lock:
-                task = self._tasks.get(task_id)
+                task = self._task_of(task_id, who)
             if not task:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{task_id}' not found"}}
             return {"jsonrpc": "2.0", "id": req_id, "result": json.loads(json.dumps(task))}
@@ -317,7 +333,7 @@ class A2ATaskManager:
         if method == "tasks/cancel":
             task_id = str(params.get("id") or "")
             with self._lock:
-                task = self._tasks.get(task_id)
+                task = self._task_of(task_id, who)
                 if not task:
                     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{task_id}' not found"}}
                 task["status"] = {"state": "canceled", "timestamp": self._now_iso()}
@@ -331,7 +347,7 @@ class A2ATaskManager:
 
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unsupported A2A method '{method}'"}}
 
-    def stream_task_sse(self, payload: Dict[str, Any], peer_agent_id: Optional[str] = None) -> Iterator[str]:
+    def stream_task_sse(self, payload: Dict[str, Any], who: Caller = Caller()) -> Iterator[str]:
         """Streams A2A tasks/sendSubscribe status and artifact updates over Server-Sent Events."""
         req_id = payload.get("id")
         params = payload.get("params") or {}
@@ -349,7 +365,11 @@ class A2ATaskManager:
         }
         yield f"data: {json.dumps(working_evt)}\n\n"
 
-        final_task = self.run_task(params, peer_agent_id=peer_agent_id)
+        try:
+            final_task = self.run_task(params, who)
+        except ValueError as exc:
+            yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32602, 'message': str(exc)}})}\n\n"
+            return
         for art in final_task.get("artifacts", []):
             art_evt = {
                 "jsonrpc": "2.0",

@@ -1,13 +1,13 @@
 """TDD tests for Branch 5: Perplexity Late Chunking embeddings (#9) & NVIDIA PDF layout/table parser (#10)."""
 
-from fastapi.testclient import TestClient
+from api_client import signed_client
 
 from main import app
 from app.ingestion.pdf_parser import extract_structured_markdown_from_pdf
 from app.retrieval.hybrid import cosine_similarity, retrieval_engine
 
 
-client = TestClient(app)
+client = signed_client(app)
 
 
 def _build_minimal_pdf(lines: list[str]) -> bytes:
