@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Annotated, Any, Dict, List, Optional, Set, Tuple, TypedDict
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
@@ -34,9 +35,10 @@ from app.agent.nodes import (
     own_words,
     verify_faithfulness_self_rag,
 )
-from app.agent.sessions import agent_sessions
+from app.agent.sessions import Change, agent_sessions
 from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
 from app.config import settings
+from app.data.erasure import erase_document
 from app.guardrails import canary
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
@@ -334,8 +336,11 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                     raise ToolError("The person declined this action. Do not try it again.")
                 if approved != action:
                     raise ToolError("Nobody approved exactly this action. Ask for it again, alone.")
+            begun = [partial(agent_sessions.note_change, call["id"], context.thread_id, tool.name)] if tool.writes else []
             with otel.span("execute_tool", tool.name, gen_ai__tool__name=tool.name, gen_ai__tool__type="function"):
-                result = tool.run(arguments, context.caller, passages)
+                result = tool.run(arguments, context.caller, passages, *begun)
+            if tool.writes:
+                agent_sessions.change_is_done(call["id"])
             text, anything_new = result.text, anything_new or result.new
             entry.update(status="ok", evidence=result.evidence, result=result.summary or text)
             if result.passages is not None:
@@ -576,14 +581,41 @@ def run_agent(
     )
 
 
+def _finish_deletion(change: Change, caller: Caller) -> Dict[str, Any]:
+    """The person approved it and it has begun. The session cannot go on, because it is deleted with the document."""
+    if not change.done:
+        erase_document(change.doc_id, caller.tenant_id, list(caller.roles), requested_by=f"agent for {caller.subject}")
+    return {"status": "done", "session_id": None, "answer": "The document was deleted.", "tools": [change.tool]}
+
+
 def answer_approval(session_id: str, approval_id: str, approved: bool, caller: Caller) -> Dict[str, Any]:
-    """Continues a waiting session. Only `True` for exactly the action that was shown lets it happen."""
+    """Continues a waiting session. Only `True` for exactly the action that was shown lets it happen.
+
+    The same decision can be sent again, for example if no answer came because the program stopped. It then continues
+    where it was, or returns the result that is already there. The action never happens twice.
+    """
     with _one_approval_at_a_time:
-        snapshot = _open_session(caller, session_id)
+        change = agent_sessions.begun_change(approval_id, thread_id_of(caller, session_id)) if approved is True else None
+        if change and change.tool == "delete_document" and caller.may_write:
+            return _finish_deletion(change, caller)
+        try:
+            snapshot = _open_session(caller, session_id)
+        except SessionNotFound:
+            if change and caller.may_write:
+                raise DocumentErased("The document was added, and erased by somebody else afterwards.") from None
+            raise
         waiting = snapshot.interrupts[0].value if snapshot.interrupts else {}
+        again = False
         if waiting.get("id") != approval_id:
-            raise ApprovalExpired("This session does not wait for this approval.")
+            answered = snapshot.values.get("approvals", {}).get(approval_id)
+            if waiting or answered is None or bool(answered) != (approved is True):
+                raise ApprovalExpired("This session does not wait for this approval.")
+            # `next` is also empty if the program stopped after a step was saved and before the next one was planned
+            if not snapshot.tasks:
+                return {"status": "done", "session_id": session_id, **snapshot.values["output"]}
+            again = True
         # With the roles of the session, not the new ones: more roles would change the action that was shown.
         caller = replace(caller, roles=tuple(snapshot.values["roles"]))
         context = RunContext(caller, Limits(), snapshot.values["allow_web"], thread_id_of(caller, session_id))
-        return _run(Command(resume={"approved_text": waiting["action"] if approved is True else ""}), context, session_id)
+        decision = Command(resume={"approved_text": waiting["action"] if approved is True else ""}) if not again else None
+        return _run(decision, context, session_id)

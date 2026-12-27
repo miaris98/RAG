@@ -2,6 +2,9 @@
 
 A session holds passages that the agent read. It must therefore disappear when one of these documents is
 erased, and after a while in any case.
+
+The file also notes what must survive a crash: approved changes that have begun, and erasures that have begun. Both
+notes hold ids and no text.
 """
 
 from __future__ import annotations
@@ -10,12 +13,20 @@ import os
 import sqlite3
 import threading
 import time
-from typing import Iterable, Optional
+from typing import Iterable, NamedTuple, Optional
 
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from app.config import settings
+
+
+class Change(NamedTuple):
+    """An approved change that has begun."""
+
+    tool: str
+    doc_id: str
+    done: bool
 
 
 class AgentSessions:
@@ -41,9 +52,21 @@ class AgentSessions:
                         "CREATE TABLE IF NOT EXISTS session_documents "
                         "(thread_id TEXT, doc_id TEXT, PRIMARY KEY (thread_id, doc_id))"
                     )
+                    cursor.execute(
+                        "CREATE TABLE IF NOT EXISTS changes (call_id TEXT PRIMARY KEY, thread_id TEXT, tool TEXT, "
+                        "doc_id TEXT, done INTEGER, noted_at REAL)"
+                    )
+                    cursor.execute("CREATE TABLE IF NOT EXISTS erasures (doc_id TEXT PRIMARY KEY)")
+                    # An erasure that a crash interrupted. Its document is gone, so nobody can ask for it again.
+                    cursor.execute(
+                        "DELETE FROM sessions WHERE thread_id IN "
+                        "(SELECT thread_id FROM session_documents JOIN erasures USING (doc_id))"
+                    )
+                    cursor.execute("DELETE FROM erasures")
                     # What a crash left behind: text without a session, which nobody could find and delete later.
                     for table in ("checkpoints", "writes", "session_documents"):
                         cursor.execute(f"DELETE FROM {table} WHERE thread_id NOT IN (SELECT thread_id FROM sessions)")
+                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # see `delete`
                 self._saver = saver
             return self._saver
 
@@ -57,6 +80,19 @@ class AgentSessions:
         oldest = time.time() - settings.agent_session_days * 86_400
         for (expired,) in self._execute("SELECT thread_id FROM sessions WHERE used_at < ?", oldest):
             self.delete(expired)
+        self._execute("DELETE FROM changes WHERE noted_at < ?", oldest)
+
+    def note_change(self, call_id: str, thread_id: str, tool: str, doc_id: str) -> None:
+        """Call this right before an approved change. If the document is erased later, the session is deleted as well."""
+        self.remember_documents(thread_id, [doc_id])
+        self._execute("INSERT OR REPLACE INTO changes VALUES (?, ?, ?, ?, 0, ?)", call_id, thread_id, tool, doc_id, time.time())
+
+    def change_is_done(self, call_id: str) -> None:
+        self._execute("UPDATE changes SET done = 1 WHERE call_id = ?", call_id)
+
+    def begun_change(self, call_id: str, thread_id: str) -> Optional[Change]:
+        rows = self._execute("SELECT tool, doc_id, done FROM changes WHERE call_id = ? AND thread_id = ?", call_id, thread_id)
+        return Change(rows[0][0], rows[0][1], bool(rows[0][2])) if rows else None
 
     def exists(self, thread_id: str) -> bool:
         return bool(self._execute("SELECT 1 FROM sessions WHERE thread_id = ?", thread_id))
@@ -72,13 +108,23 @@ class AgentSessions:
         # The deleted text is also in the file with the newest changes, until SQLite empties it.
         self._execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
+    @property
+    def _unused(self) -> bool:
+        return self._saver is None and not os.path.exists(self._path)
+
+    def note_erasure(self, doc_id: str) -> None:
+        """Call this before anything is erased. If the program stops before `forget_document`, the next start does it."""
+        if not self._unused:
+            self._execute("INSERT OR IGNORE INTO erasures VALUES (?)", doc_id)
+
     def forget_document(self, doc_id: str) -> int:
         """Deletes every session that read this document."""
-        if self._saver is None and not os.path.exists(self._path):
+        if self._unused:
             return 0  # nobody has used the agent yet
         threads = [row[0] for row in self._execute("SELECT thread_id FROM session_documents WHERE doc_id = ?", doc_id)]
         for thread_id in threads:
             self.delete(thread_id)
+        self._execute("DELETE FROM erasures WHERE doc_id = ?", doc_id)
         return len(threads)
 
     def close(self) -> None:

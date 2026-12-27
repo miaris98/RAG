@@ -1,7 +1,7 @@
 """Idempotent Document Ingestion Pipeline & Sample Enterprise Corpus."""
 
 import time
-from typing import Dict, List
+from typing import Callable, Dict, List, Optional
 
 from app.data.cqrs import cqrs_read_model
 from app.data.erasure import remove_everywhere
@@ -67,8 +67,11 @@ class IngestionPipeline:
     def __init__(self):
         self.chunker = ChunkingEngine()
 
-    def ingest(self, doc_input: DocumentInput) -> dict:
-        """Chunks, sanitizes via guardrails, deduplicates, and indexes a document idempotently."""
+    def ingest(self, doc_input: DocumentInput, begun: Optional[Callable[[str], None]] = None) -> dict:
+        """Chunks, sanitizes via guardrails, deduplicates, and indexes a document idempotently.
+
+        `begun` gets the id of the document right before it is stored.
+        """
         t0 = time.perf_counter()
         content_to_index = doc_input.content
         guardrail_flags: List[str] = []
@@ -103,6 +106,8 @@ class IngestionPipeline:
             enable_contextual_enrichment=doc_input.enable_contextual_enrichment,
             use_llm_contextualizer=doc_input.use_llm_contextualizer,
         )
+        if begun and chunks:
+            begun(chunks[0].doc_id)
         added, skipped = retrieval_engine.add_chunks(
             chunks,
             document_context_text=content_to_index if doc_input.enable_late_chunking else None,

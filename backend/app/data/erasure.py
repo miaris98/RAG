@@ -15,7 +15,8 @@ from app.retrieval.semantic_cache import semantic_cache
 
 def remove_everywhere(doc_id: str) -> Dict[str, Any]:
     """Removes a document and all texts that quote it. Every way to erase or replace a document uses this function."""
-    chunks, stored_copy = retrieval_engine.erase_document(doc_id)  # first, see kept_texts.check
+    agent_sessions.note_erasure(doc_id)  # on the disk, so that a crash cannot leave a session that quotes the document
+    chunks, stored_copy = retrieval_engine.erase_document(doc_id)  # before the other stores, see kept_texts.check
     cached = semantic_cache.invalidate_by_doc_id(doc_id)
     cqrs_read_model.remove_document(doc_id)
     return {

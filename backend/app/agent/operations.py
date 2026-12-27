@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
@@ -16,6 +16,8 @@ from app.config import settings
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import DocumentInput, QueryInput, StructuredQueryRequest
 from app.retrieval.hybrid import retrieval_engine
+
+Begun = Callable[[str], None]  # gets the id of a document right before it is changed
 
 
 @dataclass(frozen=True)
@@ -108,7 +110,9 @@ def _check(caller: Caller, approved_text: str, action: str) -> None:
         raise ToolError("Nobody approved exactly this action.")
 
 
-def add_document(title: str, content: str, caller: Caller, approved_text: str, via: str = "agent") -> Dict[str, Any]:
+def add_document(
+    title: str, content: str, caller: Caller, approved_text: str, via: str = "agent", begun: Optional[Begun] = None
+) -> Dict[str, Any]:
     _check(caller, approved_text, describe_addition(title, content, caller))
     result = ingestion_pipeline.ingest(
         DocumentInput(
@@ -117,7 +121,8 @@ def add_document(title: str, content: str, caller: Caller, approved_text: str, v
             source=f"{via}://{caller.subject}",
             tenant_id=caller.tenant_id,
             access_roles=_readers(caller),
-        )
+        ),
+        begun,
     )
     return {"doc_id": result["doc_id"], "title": title, "readable_for": _readers(caller)}
 

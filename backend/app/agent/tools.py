@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Type
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent import operations, web_tool
-from app.agent.operations import Caller, ToolError
+from app.agent.operations import Begun, Caller, ToolError
 from app.config import settings
 
 # Eight passages of about 300 tokens leave room for the rules, the earlier turns and the answer in 8192 tokens.
@@ -49,7 +49,8 @@ class Tool:
     name: str
     description: str
     arguments: Type[Arguments]
-    run: Callable[[Any, Caller, List[Dict[str, Any]]], ToolResult]
+    # A tool that changes something gets a fourth argument: `begun`, to call with the document's id before the change.
+    run: Callable[..., ToolResult]
     # Only for tools that change something: says in words what will happen. It must not change anything itself.
     preview: Optional[Callable[[Any, Caller, List[Dict[str, Any]]], str]] = field(default=None)
     sends_out: bool = False  # the arguments go to a service outside the company
@@ -194,9 +195,9 @@ def _preview_add(arguments: AddArguments, caller: Caller, passages: List[Dict[st
     return operations.describe_addition(arguments.title, arguments.content, caller)
 
 
-def _add(arguments: AddArguments, caller: Caller, passages: List[Dict[str, Any]]) -> ToolResult:
+def _add(arguments: AddArguments, caller: Caller, passages: List[Dict[str, Any]], begun: Begun) -> ToolResult:
     approved = _preview_add(arguments, caller, passages)
-    added = _operations().add_document(arguments.title, arguments.content, caller, approved)
+    added = _operations().add_document(arguments.title, arguments.content, caller, approved, begun=begun)
     return ToolResult(f"The document '{arguments.title}' was added.", added_document=added["doc_id"])
 
 
@@ -216,8 +217,9 @@ def _preview_delete(arguments: DeleteArguments, caller: Caller, passages: List[D
     return operations.describe_deletion(_document_to_delete(arguments, caller, passages))
 
 
-def _delete(arguments: DeleteArguments, caller: Caller, passages: List[Dict[str, Any]]) -> ToolResult:
+def _delete(arguments: DeleteArguments, caller: Caller, passages: List[Dict[str, Any]], begun: Begun) -> ToolResult:
     document = _document_to_delete(arguments, caller, passages)
+    begun(document["doc_id"])
     _operations().delete_document(document["doc_id"], caller, operations.describe_deletion(document))
     return ToolResult(f"The document '{document['title']}' was deleted.", erased_document=document["doc_id"])
 

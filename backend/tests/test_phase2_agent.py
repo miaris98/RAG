@@ -637,7 +637,9 @@ def test_the_api_approves_with_a_fresh_token(model, documents, api):
     assert "handbook" in stored()
     assert api("/agent/approve", body, roles=["public", "compliance"]).status_code == 200
     assert "handbook" not in stored()
-    assert api("/agent/approve", body, roles=["public", "compliance"]).status_code == 404
+    again = api("/agent/approve", body, roles=["public", "compliance"])
+    assert again.status_code == 200 and "was deleted" in again.json()["answer"], "the same decision gives the same result"
+    assert api("/agent/approve", {**body, "approved": False}, roles=["public", "compliance"]).status_code == 404
 
 
 def test_the_api_rejects_a_forged_token(api):

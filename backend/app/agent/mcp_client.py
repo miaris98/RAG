@@ -7,14 +7,14 @@ the token that the user sent.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, ElicitResult
 
-from app.agent.operations import Caller, ToolError
+from app.agent.operations import Begun, Caller, ToolError
 from app.config import settings
 from app.security.zero_trust import MCP_AUDIENCE, zero_trust_auth
 
@@ -61,7 +61,11 @@ def classify(text: str, labels: List[str], caller: Caller) -> Dict[str, Any]:
     return call(caller, "classify_structured_taxonomy", text=text, labels=labels)
 
 
-def add_document(title: str, content: str, caller: Caller, approved_text: str) -> Dict[str, Any]:
+def add_document(
+    title: str, content: str, caller: Caller, approved_text: str, begun: Optional[Begun] = None
+) -> Dict[str, Any]:
+    """The server does not tell the id in advance, so `begun` is never called. After a crash, a document that somebody
+    else has erased in the meantime could then be added a second time."""
     return call(caller, "ingest_document", approved_text, title=title, content=content)
 
 
