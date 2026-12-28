@@ -26,6 +26,9 @@ evals/runs/**/*.retrieval.json
 agent_sessions.sqlite*
 erasures.sqlite*
 
+# Badly rated questions of users, and the ones that a person accepted
+feedback_candidates*
+
 # A/B tests and the reference for drift
 experiments.sqlite*
 monitor_reference.json*

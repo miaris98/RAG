@@ -205,7 +205,9 @@ def _foreign_addition(arguments: AddArguments, passages: List[Dict[str, Any]], q
 def _add(arguments: AddArguments, caller: Caller, passages: List[Dict[str, Any]], begun: Begun) -> ToolResult:
     approved = _preview_add(arguments, caller, passages)
     added = _operations().add_document(arguments.title, arguments.content, caller, approved, begun=begun)
-    return ToolResult(f"The document '{arguments.title}' was added.", added_document=added["doc_id"])
+    faults = " ".join(finding["reason"] for finding in added["document_check"]["findings"])
+    note = f" The check of the text says: {faults}" if faults else ""
+    return ToolResult(f"The document '{arguments.title}' was added.{note}", added_document=added["doc_id"])
 
 
 class DeleteArguments(Arguments):

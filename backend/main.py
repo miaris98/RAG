@@ -32,6 +32,7 @@ from app.agent.sessions import agent_sessions
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
 from app.data.erasure import erase_document, erase_person
+from app.evaluation import candidates
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.experiments.assignment import record_outcome
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
@@ -103,6 +104,7 @@ from mcp_server import McpEndpoint
 async def lifespan(app: FastAPI):
     """Prepares the signing key, and starts the RabbitMQ worker, the MCP server, the quality monitor and the export of traces."""
     zero_trust_auth.prepare()
+    candidates.candidate_store.delete_expired()
     start_background_worker()
     quality.quality_monitor.enabled = True
     otel.start()
@@ -188,7 +190,7 @@ def ingest_document(doc: DocumentInput, who: Caller = Depends(writer)):
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
     try:
-        return ingestion_pipeline.ingest(doc)
+        return ingestion_pipeline.ingest(doc, added_by=who.roles)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -201,7 +203,7 @@ def ingest_document_async(doc: DocumentInput, who: Caller = Depends(writer)):
     doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
-    return enqueue_ingestion_job(doc, owner=(who.tenant_id, who.subject))
+    return enqueue_ingestion_job(doc, owner=(who.tenant_id, who.subject), added_by=who.roles)
 
 
 @app.delete("/documents/{doc_id}")
@@ -375,6 +377,7 @@ def ingest_pdf_document(
             enable_contextual_enrichment=enable_contextual_enrichment,
             apply_guardrails=apply_guardrails,
             pii_policy=pii_policy,
+            added_by=who.roles,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -390,7 +393,7 @@ def ingest_cdc_webhook(event: CDCEventRequest, who: Caller = Depends(writer)):
     if any(doc["doc_id"] in replaced and not may_erase(doc, who) for doc in retrieval_engine.list_documents()):
         raise HTTPException(status_code=403, detail="Your token does not allow to replace this document.")
     try:
-        return ingestion_pipeline.process_cdc_event(event)
+        return ingestion_pipeline.process_cdc_event(event, added_by=who.roles)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -410,6 +413,7 @@ def record_user_feedback(req: UserFeedbackRequest, who: Caller = Depends(caller)
         comment=req.comment,
     )
     record_outcome(req.trace_id, "satisfied", float(req.rating == "up"))
+    candidates.rated(req.trace_id, req.rating, req.comment, who)
     audit_logger.log_event(
         event_type="user_feedback_recorded",
         actor_tenant=who.tenant_id,
@@ -446,8 +450,11 @@ def get_corpus_stats(who: Caller = Depends(caller)):
 @app.delete("/corpus", dependencies=[Depends(operator)])
 def clear_corpus():
     """Erases all documents of all tenants, also the copy in Milvus."""
+    erased = [str(doc["doc_id"]) for doc in retrieval_engine.list_documents()]
     stored_copy = retrieval_engine.clear_everywhere()
     semantic_cache.clear()
+    for doc_id in erased:
+        candidates.candidate_store.forget_document(doc_id)
     return {"status": "cleared", "stored_copy": stored_copy, "corpus": retrieval_engine.stats()}
 
 
@@ -715,7 +722,7 @@ def ingest_document_via_saga(doc: DocumentInput, inject_failure_step: str = "", 
     doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Document content cannot be empty.")
-    return execute_ingestion_saga(doc, inject_failure_step=inject_failure_step or None)
+    return execute_ingestion_saga(doc, inject_failure_step=inject_failure_step or None, added_by=who.roles)
 
 
 @app.get("/cqrs/read-model")

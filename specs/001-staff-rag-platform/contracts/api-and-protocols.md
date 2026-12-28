@@ -58,6 +58,8 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/cache/prewarm` | Instacart-style offline head-query pre-warming into role-scoped Semantic & Prefix caches. |
 | `GET` | `/cache/stats` | Returns Semantic Query Cache and LinkedIn Shared-Prefix KV Prompt Cache statistics. |
 
+**Check of a new document:** every way to add a document answers with `document_check`: the `mode` (`DOCUMENT_CHECK`: `warn` by default, `refuse` or `off`) and a list of `findings`, each with `kind`, `severity`, `place` and `reason`. The kinds are `empty_document`, `empty_page`, `broken_encoding`, `spaced_letters`, `glued_words`, `strange_signs`, `split_words`, `repeated_lines`, `wrong_language` and `near_duplicate`. `/ingest-async` puts it into the result of the job. With `refuse`, a text with the severity `refuse` gives `400`, a failed job or a compensated saga, and nothing is stored or replaced. A finding never quotes a text. For a near duplicate, `place` is the id of the other document, and only documents that the roles in the caller's token may read are compared. So no warning does not mean that no copy exists.
+
 **Earlier dates:** `/retrieve`, `/query-stream` and `/submit-job` accept an optional `as_of`, a date or time in ISO 8601. The answer then comes from the versions of the documents that were valid at that time. A date alone means the end of that day in UTC. Nonsense, a date in the future, or a server without `DOCUMENT_HISTORY=true` gives `422`. Only `/ingest/cdc` makes old versions, because only its `external_id` says which document a text belongs to. They are kept in the memory and are gone after a restart. `retrieval_funnel.history_since` says from when on they are complete. A reader needs the rights for the old and for the current version. `trace.as_of` shows the date of the answer. Such an answer uses neither the web nor the live database, and a conversation does not remember it.
 
 **Time budget:** `/query-stream` and `/submit-job` accept an optional `time_budget_ms` from 200 to 600,000. Without it, `TIME_BUDGET_MS` of the server counts, and `0` means no limit. A step that is too slow is given up, and `trace.skipped_steps` names it: `search`, `reranker` (the passages keep the order of the first search), `web_search`, `model_answer` (the answer consists of copied passages), `second_round`, `sentence_check`, or `disagreement_check`. The reranker and the web search may use half of the time that is left. Such an answer is not kept in the cache. A step that was given up goes on in the background until its own timeout. For a job, the time starts when the work starts and not while it waits in the queue. The lookup in the cache and in the live database have no limit of their own.
@@ -92,7 +94,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `GET` | `/traces/{trace_id}` | Retrieves a single trace and hierarchical span waterfall by `trace_id`. |
 | `GET` | `/audit-logs` | Returns tamper-evident SHA-256 hash-chained audit events and `chain_valid` boolean. |
 | `GET` | `/compliance/audit-report` | Generates full Executive Compliance & Observability Dossier (JSON + Markdown). |
-| `POST` | `/feedback` | Records Zendesk-style thumbs-up/down feedback linked to `trace_id` and `chunk_ids`. |
+| `POST` | `/feedback` | Records Zendesk-style thumbs-up/down feedback linked to `trace_id` and `chunk_ids`. With `FEEDBACK_CANDIDATES=true`, a `down` for an answer that the caller could get also becomes a candidate for a test question. No endpoint shows the candidates. |
 | `GET` | `/feedback` | Returns rolling satisfaction rate and recent feedback entries. |
 | `POST` | `/evaluate` | Runs 5-mode Golden QA IR Ablation Benchmark + `RAGJudgeEvaluator`, checked on 4 examples written in code. |
 
@@ -122,7 +124,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `retrieve_hybrid` | `query` | Passages with source, relevance and access roles, from the same retrieval as the pipeline | A valid connection |
 | `query_live_sql_inventory` | `sql` | Rows of one read-only `SELECT` on `service_inventory` and `active_incidents` | A valid connection |
 | `classify_structured_taxonomy` | `text`, `labels` | The best label and all scores, based on public documents only | A valid connection |
-| `ingest_document` | `title`, `content` | The id of the new document. Its readers are the caller's roles without `public` | A write role and a confirmation |
+| `ingest_document` | `title`, `content` | The id of the new document and `document_check`. Its readers are the caller's roles without `public` | A write role and a confirmation |
 | `gdpr_erase_document` | `doc_id` | Erases the document from the same stores as `DELETE /documents/{doc_id}`, with an audit event | A write role and a confirmation |
 
 - **Transports:** `/mcp` in the API (streamable HTTP, all methods) and `python backend/mcp_server.py` (stdio). Both speak protocol revision 2026-07-28 and the older ones.

@@ -123,8 +123,14 @@ def add_document(
             access_roles=_readers(caller),
         ),
         begun,
+        added_by=caller.roles,
     )
-    return {"doc_id": result["doc_id"], "title": title, "readable_for": _readers(caller)}
+    return {
+        "doc_id": result["doc_id"],
+        "title": title,
+        "readable_for": _readers(caller),
+        "document_check": result["document_check"],
+    }
 
 
 def delete_document(doc_id: str, caller: Caller, approved_text: str, via: str = "agent") -> Dict[str, Any]:

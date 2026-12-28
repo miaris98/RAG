@@ -48,8 +48,8 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [x] **N26** Checks the MCP server against the version 2026-07-28 of the protocol (`test_mcp_protocol.py`). [A table](../../docs/MCP_PROTOCOL_2026_07_28.md) goes through all 28 changes: 15 done, 13 not needed, none missing. Tests that send plain HTTP show each one that is done. The check found four weak points, all repaired: a pending confirmation was lost with a restart, the server announced messages that it never sends, its version was empty, and traces ended at its door
 - [x] **N38** Notices that two documents state different values and tells the user (`test_disagreement.py`). `DISAGREEMENT_CHECK=true` adds a note with both sentences. It works on `dev` (12 of 23 flags right) but not on new facts (3 of 41), so it is off by default: evals/reports/disagreement-check.md
 - [x] **N47** Gives each request a time budget and skips optional steps if it runs out (`test_time_budget.py`). `time_budget_ms` in a question, or `TIME_BUDGET_MS` for all. With a simulated model as slow as the local one, budgets of 2, 5 and 15 s were kept by all 65 answers, and the model wrote 0 %, 14 % and 68 % of them: evals/reports/time-budget-dev.md
-- [ ] **N49** Turns bad ratings into candidates for test questions that a person accepts or rejects
-- [ ] **N50** Checks documents before they enter: near duplicates, broken text, wrong language, empty pages
+- [x] **N49** Turns bad ratings into candidates for test questions that a person accepts or rejects (`test_feedback_candidates.py`). `FEEDBACK_CANDIDATES=true` keeps them, and `scripts/evaluate.py candidates` shows them to a person
+- [x] **N50** Checks documents before they enter: near duplicates, broken text, wrong language, empty pages (`test_document_quality.py`). 93 to 100% of the medium and strong planted faults are found, weak ones mostly not, and 5 of 35 clean documents raise a false alarm: evals/reports/document-quality.md
 - [ ] **N15** Compares BM25 with a learned sparse model
 - [ ] **N16** Compares the reranker with a late-interaction model (ColBERT)
 - [ ] **N20** Compares small embedding models on the same questions

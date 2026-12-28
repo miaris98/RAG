@@ -88,6 +88,14 @@ class RAGSettings:
     experiment: str = field(default_factory=lambda: os.getenv("EXPERIMENT", ""))
     experiments_db: str = field(default_factory=lambda: os.getenv("EXPERIMENTS_DB", "experiments.sqlite"))
 
+    # Keeps badly rated questions as candidates for test questions, see evaluation/candidates.py. Off by default, because
+    # it writes questions of users to the disk for a new purpose, and the operator has to decide that.
+    feedback_candidates: bool = field(default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES", "false").lower() == "true")
+    feedback_candidates_db: str = field(
+        default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES_DB", "feedback_candidates.sqlite")
+    )
+    candidate_days: float = field(default_factory=lambda: float(os.getenv("FEEDBACK_CANDIDATE_DAYS", "30")))
+
     # Own prices of models, in the form of app/observability/model_prices.json. Empty: only the built-in list.
     model_prices_file: str = field(default_factory=lambda: os.getenv("MODEL_PRICES_FILE", ""))
 
@@ -122,8 +130,16 @@ class RAGSettings:
         default_factory=lambda: os.getenv("DOCUMENT_HISTORY", "false").lower() == "true"
     )
 
+    # What happens to a document with faults: off, warn or refuse, see ingestion/entry_check.py. The default only warns:
+    # a rule can be wrong, and the documents that people add today must still enter tomorrow.
+    document_check: str = field(default_factory=lambda: os.getenv("DOCUMENT_CHECK", "").strip().lower() or "warn")
+
     # Hidden marks that raise an alarm if a prompt or a restricted document leaks, see guardrails/canary.py.
     canary_marks: bool = field(default_factory=lambda: os.getenv("CANARY_MARKS", "false").lower() == "true")
+
+    def __post_init__(self) -> None:
+        if self.document_check not in ("off", "warn", "refuse"):
+            raise ValueError("DOCUMENT_CHECK must be off, warn or refuse.")
 
     @property
     def llm_api_base(self) -> str:

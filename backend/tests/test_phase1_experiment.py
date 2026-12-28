@@ -555,3 +555,13 @@ def test_a_study_that_reads_the_settings_too_early_stops(monkeypatch):
     with pytest.raises(SystemExit, match="read before"):
         experiment.apply_environment({"env": {"MILVUS_PORT": "2"}})  # here, the app has been imported long ago
     assert dict(experiment.os.environ) == before
+
+
+def test_no_script_reads_the_settings_when_it_is_loaded():
+    """Otherwise its studies could not set their own ones any more."""
+    code = "import sys; import analyse, evaluate, load_test, search_study; print('app.config' in sys.modules)"
+    scripts = experiment.APP_DIR.parents[1] / "scripts"
+    path = experiment.os.pathsep.join([str(scripts), str(experiment.APP_DIR.parent)])
+    environment = {**experiment.os.environ, "PYTHONPATH": path}
+    done = experiment.subprocess.run([experiment.sys.executable, "-c", code], env=environment, capture_output=True, text=True)
+    assert done.stdout.strip() == "False", done.stderr[-500:]

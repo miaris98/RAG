@@ -1,7 +1,8 @@
-"""Analyses a saved run without asking a language model again and writes a Markdown report.
+"""Analyses a saved run or the documents without asking a language model again, and writes a Markdown report.
 
   python scripts/analyse.py failures
   python scripts/analyse.py path
+  python scripts/analyse.py documents    also needs the real embedding model, to compare the times (some minutes)
 
 The reports hold only totals, because the owner labels the same answers without knowing their grades.
 """
@@ -9,6 +10,7 @@ The reports hold only totals, because the owner labels the same answers without 
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,13 +19,13 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from app.evaluation.agent_path import path_report  # noqa: E402
 from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noqa: E402
-from app.evaluation.experiment import load_run  # noqa: E402
+from app.evaluation.document_faults import quality_report  # noqa: E402
+from app.evaluation.experiment import apply_environment, load_run, load_version  # noqa: E402
 from app.evaluation.failures import failure_report  # noqa: E402
 from app.evaluation.few_labels import few_labels_report  # noqa: E402
 from app.evaluation.labelling import read_labels  # noqa: E402
 from app.evaluation.number_accuracy import number_report  # noqa: E402
 from app.evaluation.selective import selective_report  # noqa: E402
-from app.evaluation.sentence_study import sentence_report, study  # noqa: E402
 
 # Only dev: the test questions are kept for confirming a decision.
 RUN_FILE = EVALS_DIR / "runs" / "dev" / "baseline.json"
@@ -52,6 +54,7 @@ def numbers(args) -> int:
 
 
 def sentences(args) -> int:
+    from app.evaluation.sentence_study import sentence_report, study  # reads the settings, which `documents` must set first
     from app.guardrails.sentence_check import MODEL
 
     labels = [json.loads(line) for line in (EVALS_DIR / "ai_grades" / "sentences.jsonl").read_text("utf-8").splitlines()]
@@ -70,6 +73,75 @@ def labels(args) -> int:
     return save("few-labels.md", few_labels_report(full_runs(), all_questions(), read_labels(LABELS_FILE)))
 
 
+def _time_the_check(documents) -> list:
+    """Adds each document to an empty app of this process, with the real embedding model."""
+    from app.config import settings
+    from app.ingestion import entry_check
+    from app.ingestion.pipeline import ingestion_pipeline
+    from app.models import DocumentInput
+    from app.retrieval.embeddings import ModelRegistry
+
+    if settings.milvus_port != "1":
+        raise SystemExit("The settings were read too early, so this would write into a real database.")
+    ModelRegistry.get_embeddings().embed_query("The model loads before the clock starts.")
+    if "Fallback" in ModelRegistry.status()["embeddings_backend"]:
+        raise SystemExit("The real embedding model did not load, so the times would be misleading.")
+    spent = [0.0]
+
+    def with_clock(function):
+        def run(*args, **options):
+            started = time.perf_counter()
+            try:
+                return function(*args, **options)
+            finally:
+                spent[0] += (time.perf_counter() - started) * 1000
+
+        return run
+
+    usual = entry_check.check, entry_check.near_duplicates
+    entry_check.check, entry_check.near_duplicates = map(with_clock, usual)
+    rows = []
+    try:
+        for doc in documents:
+            spent[0], started = 0.0, time.perf_counter()
+            result = ingestion_pipeline.ingest(DocumentInput(content=doc.text, title=doc.title))
+            took = (time.perf_counter() - started) * 1000
+            passages = result["chunks_total_generated"]
+            rows.append({"id": doc.id, "letters": len(doc.text), "passages": passages, "check_ms": spent[0], "all_ms": took})
+            print(rows[-1], flush=True)
+    finally:
+        entry_check.check, entry_check.near_duplicates = usual
+    return rows
+
+
+def _time_many(count: int = 1000) -> dict:
+    """How long the search for near duplicates takes when many documents are known. The texts are invented."""
+    import random
+
+    from app.evaluation.experiment import use_ci_substitutes
+    from app.ingestion import entry_check
+    from app.ingestion.chunking import ChunkingEngine
+    from app.retrieval.hybrid import retrieval_engine
+
+    use_ci_substitutes()  # the vectors do not matter here
+    retrieval_engine.clear()
+    rng, chunker = random.Random(0), ChunkingEngine()
+    texts = [" ".join(f"word{rng.randrange(5000)}" for _ in range(300)) for _ in range(count + 2)]
+    chunks = [chunker.chunk_document(text, title=f"Document {n}") for n, text in enumerate(texts[:count])]
+    retrieval_engine.add_chunks([chunk for document in chunks for chunk in document])
+    entry_check.near_duplicates(texts[count], "new", "default", ["public"])  # makes the sketches once
+    started = time.perf_counter()
+    entry_check.near_duplicates(texts[count + 1], "newer", "default", ["public"])
+    return {"documents": count, "ms": (time.perf_counter() - started) * 1000}
+
+
+def documents(args) -> int:
+    apply_environment(load_version("baseline"))
+    corpus = load_corpus()
+    timing = _time_the_check(corpus[:8])
+    return save("document-quality.md", quality_report(corpus, timing, _time_many()))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -79,6 +151,7 @@ def main() -> int:
         (numbers, "look for numbers in answers that stand in no source"),
         (sentences, "compare the check of single sentences with the rules that count words"),
         (path, "grade every tool call of the agent"),
+        (documents, "check the corpus for faults, and count which planted faults are found"),
         (labels, "combine the grades of a person with those of the judge"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)

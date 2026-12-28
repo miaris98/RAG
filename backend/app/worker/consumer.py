@@ -4,7 +4,7 @@ import json
 import threading
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 try:
     import pika
@@ -111,14 +111,14 @@ def enqueue_rag_job(query_input: QueryInput, owner: Any = None) -> Dict[str, Any
         raise RuntimeError(f"RabbitMQ unavailable: {exc}") from exc
 
 
-def process_ingestion_job(doc_payload: Dict[str, Any], job_id: str) -> None:
+def process_ingestion_job(doc_payload: Dict[str, Any], job_id: str, added_by: Sequence[str] = ("public",)) -> None:
     """Executes asynchronous document chunking, guardrail sanitization, and indexing."""
     with _JOBS_LOCK:
         JOBS[job_id]["status"] = "processing"
         JOBS[job_id]["started_at"] = time.time()
     try:
         doc_input = DocumentInput(**doc_payload)
-        res = ingestion_pipeline.ingest(doc_input)
+        res = ingestion_pipeline.ingest(doc_input, added_by=added_by)
         with _JOBS_LOCK:
             JOBS[job_id].update(
                 {
@@ -132,14 +132,16 @@ def process_ingestion_job(doc_payload: Dict[str, Any], job_id: str) -> None:
             JOBS[job_id].update({"status": "failed", "result": str(exc), "completed_at": time.time()})
 
 
-def enqueue_ingestion_job(doc_input: DocumentInput, owner: Any = None) -> Dict[str, Any]:
+def enqueue_ingestion_job(
+    doc_input: DocumentInput, owner: Any = None, added_by: Sequence[str] = ("public",)
+) -> Dict[str, Any]:
     """Queues an async document ingestion job (RabbitMQ or local thread fallback)."""
     job_id = str(uuid.uuid4())
     payload = doc_input.model_dump()
     with _JOBS_LOCK:
         JOBS[job_id] = {"job_id": job_id, "status": "queued", "result": None, "created_at": time.time(), "owner": owner}
 
-    t = threading.Thread(target=process_ingestion_job, args=(payload, job_id), daemon=True)
+    t = threading.Thread(target=process_ingestion_job, args=(payload, job_id, added_by), daemon=True)
     t.start()
     return {"job_id": job_id, "status": "queued", "broker": "async_ingestion_worker"}
 

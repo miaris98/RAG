@@ -85,6 +85,16 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 
 `ai_grades/disagreements.jsonl` holds pairs of sentences from two NIST documents with different values for the same unit, and what Claude Opus 5.6 said about them: do the documents really disagree? This is **not from a person** either. `python scripts/search_study.py disagreements` compares the check of the app with the `dev` pairs. With `--test` it also uses the `test` pairs and writes the report.
 
+## Questions from bad ratings
+
+With `FEEDBACK_CANDIDATES=true`, the app keeps badly rated questions for 30 days (`FEEDBACK_CANDIDATE_DAYS`), without personal data. `python scripts/evaluate.py candidates` shows them to **a person** at a terminal, the most frequent ones first. An accepted question goes to a separate file that git ignores, and gets `"review": "candidate"`. The person copies it into a question file. It counts only after `python scripts/evaluate.py review`, which is also for a person. An AI must not run either command.
+
+With Docker, the app writes `backend/feedback_candidates.sqlite`. Set `FEEDBACK_CANDIDATES_DB` to this path before the command.
+
+## Faults in documents
+
+`python scripts/analyse.py documents` runs the check for new documents (`DOCUMENT_CHECK`) over the corpus, plants faults into clean pages and counts how many it finds. The faults are simulated.
+
 ## How to read a report
 
 - Each score has a 95 % bootstrap interval. It shows how much the score could change with other questions of the same kind.
