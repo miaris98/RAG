@@ -31,7 +31,7 @@ from app.agent.operations import Caller
 from app.agent.sessions import agent_sessions, person_key
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
-from app.data.erasure import erase_document, erase_person
+from app.data.erasure import erase_document, erase_everything, erase_person
 from app.evaluation import candidates
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.experiments.assignment import record_outcome
@@ -452,15 +452,11 @@ def get_corpus_stats(who: Caller = Depends(caller)):
     return {**retrieval_engine.stats(), "document_titles": titles}
 
 
-@app.delete("/corpus", dependencies=[Depends(operator)])
-def clear_corpus():
-    """Erases all documents of all tenants, also the copy in Milvus."""
-    erased = [str(doc["doc_id"]) for doc in retrieval_engine.list_documents()]
-    stored_copy = retrieval_engine.clear_everywhere()
-    semantic_cache.clear()
-    for doc_id in erased:
-        candidates.candidate_store.forget_document(doc_id)
-    return {"status": "cleared", "stored_copy": stored_copy, "corpus": retrieval_engine.stats()}
+@app.delete("/corpus")
+def clear_corpus(who: Caller = Depends(operator)):
+    """Erases all documents of all tenants, also the copy in Milvus and all texts that quote them."""
+    removed = erase_everything(who.tenant_id, list(who.roles), requested_by=f"api for {who.subject}")
+    return {"status": "cleared", **removed, "corpus": retrieval_engine.stats()}
 
 
 @app.get("/corpus/shards-and-clusters", dependencies=[Depends(auditor)])

@@ -40,6 +40,34 @@ def remove_everywhere(doc_id: str, keep_until: Optional[float] = None) -> Dict[s
     }
 
 
+def erase_everything(
+    actor_tenant: str = "default", actor_roles: Optional[List[str]] = None, requested_by: str = "api"
+) -> Dict[str, Any]:
+    """Removes all documents of all tenants, their old versions, and all texts that quote them."""
+    with retrieval_engine.writing:  # nobody adds a document between the list and the erasure
+        documents = retrieval_engine.all_document_ids()
+        for doc_id in documents:
+            agent_sessions.note_erasure(doc_id)
+        stored_copy = retrieval_engine.clear_everywhere()
+    semantic_cache.clear()
+    sessions, kept = 0, Counter()
+    for doc_id in documents:
+        cqrs_read_model.remove_document(doc_id)
+        sessions += agent_sessions.forget_document(doc_id)
+        kept.update(kept_texts.forget_document(doc_id))
+    removed = {"agent_sessions_deleted": sessions, "kept_texts_deleted": dict(kept), "stored_copy": stored_copy}
+    metrics_collector.record_gdpr_erasure()
+    audit_logger.log_event(
+        event_type="corpus_erased",
+        actor_tenant=actor_tenant,
+        actor_roles=actor_roles,
+        doc_ids=documents,
+        summary=f"Erased the whole corpus ({len(documents)} documents, {sessions} agent sessions, {kept.total()} other kept texts)",
+        metadata={**removed, "requested_by": requested_by},
+    )
+    return removed
+
+
 def erase_person(tenant_id: str, subject: str, requested_by: str = "the person") -> Dict[str, Any]:
     """Removes what the app keeps under the name of a person: remembered facts, agent sessions, conversations, jobs
     and the texts of ratings.

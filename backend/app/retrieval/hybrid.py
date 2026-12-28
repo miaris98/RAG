@@ -837,6 +837,13 @@ class HybridRetrievalEngine:
             found = {identity_of(chk) for chk in self._chunks_by_id.values() if chk.doc_id == doc_id}
         return {identity for identity in found if identity}
 
+    def all_document_ids(self) -> List[str]:
+        """Of all tenants, also of old versions."""
+        self._load_stored_copy()
+        with self._lock:
+            current = {chk.doc_id for chk in self._chunks_by_id.values()}
+            return sorted(current | {old.doc_id for old in self._history.versions})
+
     def versions_of(self, doc_id: str) -> List[str]:
         """This document, and the ids of its old versions."""
         return sorted({doc_id, *(old.doc_id for old in self._history.related(doc_id, self._identities(doc_id)))})

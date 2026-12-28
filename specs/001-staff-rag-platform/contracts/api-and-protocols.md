@@ -40,7 +40,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/ingest/cdc` | Shopify/Notion-style CDC incremental `upsert` / `delete` keyed by `external_id` with version precedence. |
 | `POST` | `/ingest-sample` | Seeds the 3 built-in Enterprise Architecture & Governance sample documents. |
 | `GET` | `/corpus` | Returns active document, parent-window, and child-chunk statistics. |
-| `DELETE` | `/corpus` | Erases all documents of all tenants, also the copy in Milvus. |
+| `DELETE` | `/corpus` | Erases all documents of all tenants, also the copy in Milvus and all texts that quote them. The audit log keeps an event `corpus_erased`. |
 | `GET` | `/corpus/shards-and-clusters` | Inspects Airbnb tenant partition shard topology and Spotify `sem.*` Semantic ID clusters. |
 | `GET` | `/documents` | Lists per-document inventory, tenant/RBAC role lineage, and chunk counts. |
 | `DELETE` | `/documents/{doc_id}` | GDPR Article 17 surgical erasure across all indices, caches, CQRS projections and the copy in Milvus + immutable audit event. `stored_copy` is `erased`, or `waiting for Milvus` if it is down. |

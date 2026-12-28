@@ -146,8 +146,15 @@ def delete_at_the_source(client):
     assert client.post("/ingest/cdc", json=event).json()["deleted_chunks"] > 0
 
 
+def erase_the_whole_corpus(client):
+    assert client.delete("/corpus").json()["kept_texts_deleted"]["traces"] > 0
+    event = audit_logger.get_logs(limit=1)["events"][0]
+    assert event["event_type"] == "corpus_erased" and "2 documents" in event["summary"]
+
+
 @pytest.mark.parametrize("path, extra, remove", [
     ("/ingest", {}, erase),
+    ("/ingest", {}, erase_the_whole_corpus),
     ("/saga/ingest", {}, erase),
     ("/ingest/cdc", {"external_id": "page-1"}, delete_at_the_source),
 ])  # fmt: skip
