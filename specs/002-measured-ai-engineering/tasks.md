@@ -58,7 +58,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Wave 5
 
-- [ ] **N05** Asks the agent every question several times and reports `pass^k`, the chance that all k tries succeed
+- [x] **N05** Asks the agent every question several times and reports `pass^k`, the chance that all k tries succeed (`test_reliability.py`). In the same words the agent gives the same outcome every time: 21 of 26 always right, 5 never (`pass^4` 81 %). With typos, no punctuation or polite words around the question only 11 are always right (`pass^4` 46 %), and one question falls from 5 of 5 to 0 of 5. So the wording is the risk, not chance (`evals/reports/agent-reliability.md`)
 - [ ] **N07** Splits answers into claims and measures claim recall and sensitivity to noise
 - [ ] **N08** Adds useless passages and moves the right one, then asks again
 - [ ] **N10** Writes new test questions from documents and filters bad ones, marked as synthetic

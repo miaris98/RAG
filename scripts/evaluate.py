@@ -203,6 +203,35 @@ def waiting(args) -> int:
     return 0
 
 
+def reliability(args) -> int:
+    """One right answer of the agent may be luck. How often are several tries in a row all right?"""
+    version = load_version("agent")
+    apply_environment(version)
+    from app.config import settings
+    from app.evaluation.reliability import ask_again, reliability_report
+    from app.retrieval.embeddings import ModelRegistry
+
+    questions, documents = load_questions("tools")[: args.count], load_corpus()
+    use_real_models(EVALS_DIR / ".cache")
+    kept = ("id", "tools", "answer", "stop_reason", "scores")
+
+    def run_once(asked) -> list:
+        records = run_version(version, asked, documents, log=lambda _: None)["records"]
+        calls = [[{name: c[name] for name in ("tool", "arguments", "status")} for c in r["tool_calls"]] for r in records]
+        return [{**{name: r[name] for name in kept}, "tool_calls": made} for r, made in zip(records, calls)]
+
+    results = ask_again(questions, args.tries, run_once, ModelRegistry.get_llm().bound, log)
+    text = reliability_report(results, questions, settings.llm_model)
+    log(text)
+    if not args.count:
+        path = EVALS_DIR / "runs" / "reliability" / "tools.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(results, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+        (EVALS_DIR / "reports" / "agent-reliability.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/agent-reliability.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -325,6 +354,9 @@ def main() -> int:
     command.add_argument("--count", type=int, default=16, help="number of dev questions")
     command = add(waiting, "measure where the time of an answer goes, such as the wait for the first word")
     command.add_argument("--count", type=int, help="only so many dev questions, and no report")
+    command = add(reliability, "ask the agent every tool question several times (pass^k)")
+    command.add_argument("--tries", type=int, default=5, help="tries in each of the three ways")
+    command.add_argument("--count", type=int, help="only so many questions, and no report")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
     add(candidates, "turn badly rated questions into test questions, or reject them (for a person)")
     command = add(label, "label answers to check the LLM judge (for a person)")
