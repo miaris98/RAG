@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -253,6 +254,52 @@ def bias(args) -> int:
     return 0
 
 
+def claims(args) -> int:
+    """Splits the saved answers into claims, to see if the search or the model loses the facts."""
+    from app.config import settings
+    from app.evaluation.claims import claims_report, known_cases, proof_of, quality, study_answer
+    from app.evaluation.dataset import chunk_documents
+    from app.evaluation.experiment import parent_passages
+    from app.evaluation.judge_bias import wrong_answers
+    from app.evaluation.llm_judge import JUDGE_MODEL, ask_json
+
+    saved, questions = load_run(run_path("baseline", "dev", False)), {q.id: q for q in load_questions("dev")}
+    parents = parent_passages(chunk_documents(load_corpus()))
+    answerable = [q for q in questions.values() if q.expected == "answer"]
+    cases = known_cases(answerable, wrong_answers(answerable), {q.id: proof_of(q, parents) for q in answerable})
+
+    def ask(text: str, fields: dict) -> dict:
+        return ask_json(text, fields, settings.ollama_base_url)
+
+    tests = [quality(cases, ask, reason) for reason in (False, True)]
+    log(json.dumps(tests))
+    used, rows, started = max(tests, key=lambda test: test["score"]), [], time.perf_counter()
+    records = saved["records"][: args.count]
+    for number, record in enumerate(records, start=1):
+        passages = [
+            {"text": saved["passages"][item["chunk"]]["text"], "evidence": item["evidence"]}
+            for item in record["retrieved"] if item["in_prompt"]
+        ]  # fmt: skip
+        passages += [{"text": result, "evidence": False} for result in record.get("tool_results", [])]
+        passages = list({passage["text"]: passage for passage in passages}.values())
+        try:
+            rows.append(study_answer(questions[record["id"]], record["answer"], passages, ask, used["reason"]))
+        except ValueError:
+            log(f"WARNING: no usable claims for {record['id']}")
+        if number % 5 == 0 or number == len(records):
+            log(f"{number}/{len(records)} answers, {time.perf_counter() - started:.0f} s")
+    models = {"writer": saved["environment"]["models"]["llm_model"], "checker": JUDGE_MODEL}
+    in_prompt = {record["id"]: record["scores"].get("parts_in_prompt") for record in saved["records"]}
+    text = claims_report(rows, tests, used, {q.id: q.group for q in questions.values()}, models, in_prompt)
+    log(text)
+    if not args.count:
+        lines = "".join(json.dumps({**row, "graded_by": f"AI: {JUDGE_MODEL}"}, ensure_ascii=False) + "\n" for row in rows)
+        (EVALS_DIR / "ai_grades" / "claims.jsonl").write_text(lines, encoding="utf-8", newline="\n")
+        (EVALS_DIR / "reports" / "claims-dev.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/claims-dev.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -378,6 +425,8 @@ def main() -> int:
     command = add(reliability, "ask the agent every tool question several times (pass^k)")
     command.add_argument("--tries", type=int, default=5, help="tries in each of the three ways")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
+    command = add(claims, "split the saved answers into claims: does the search or the model lose the facts?")
+    command.add_argument("--count", type=int, help="only so many answers, and no report")
     command = add(bias, "check if the judge prefers long, formatted or first answers")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
