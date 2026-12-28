@@ -14,7 +14,9 @@ from test_phase1_experiment import clean_pipeline  # noqa: F401
 
 import main
 from app.agent.operations import Caller
+from app.agent.sessions import AgentSessions
 from app.config import settings
+from app.data import erasure
 from app.data.erasure import erase_document, erase_person
 from app.evaluation import candidates
 from app.evaluation.candidates import CandidateStore, review_candidates
@@ -35,6 +37,7 @@ QUESTION = "How long are backups of the wiki kept?"
 def store(tmp_path, monkeypatch, clean_pipeline):  # noqa: F811
     one = CandidateStore(str(tmp_path / "candidates.sqlite"))
     monkeypatch.setattr(candidates, "candidate_store", one)
+    monkeypatch.setattr(erasure, "agent_sessions", AgentSessions(":memory:"))  # else erasing a person creates a real file
     monkeypatch.setattr(settings, "feedback_candidates", True)
     retrieval_engine.clear()
     yield one
@@ -197,6 +200,12 @@ def test_an_erased_document_takes_its_candidates_with_it(store, tmp_path, docume
     erase_document(document)
     assert "35 days" not in on_disk(tmp_path) and "wiki" not in on_disk(tmp_path).lower()
     assert [group.wordings for group in store.groups()] == [["Who approves access to the vault?"]]
+
+
+def test_erasing_the_whole_corpus_takes_the_candidates_of_all_documents(store, tmp_path, document):
+    candidates.rated(trace(documents=[document]), "down", "It says 35 days, that is wrong.", RITA)
+    assert signed_client(main.app).delete("/corpus").status_code == 200
+    assert "35 days" not in on_disk(tmp_path) and store.groups() == []
 
 
 def test_an_erased_person_leaves_nothing_and_others_stay(store, tmp_path):

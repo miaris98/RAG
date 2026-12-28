@@ -450,8 +450,11 @@ def get_corpus_stats(who: Caller = Depends(caller)):
 @app.delete("/corpus", dependencies=[Depends(operator)])
 def clear_corpus():
     """Erases all documents of all tenants, also the copy in Milvus."""
+    erased = [str(doc["doc_id"]) for doc in retrieval_engine.list_documents()]
     stored_copy = retrieval_engine.clear_everywhere()
     semantic_cache.clear()
+    for doc_id in erased:
+        candidates.candidate_store.forget_document(doc_id)
     return {"status": "cleared", "stored_copy": stored_copy, "corpus": retrieval_engine.stats()}
 
 
