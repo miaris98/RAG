@@ -45,6 +45,55 @@
       "used_for": "Base of the fine-tuned evidence grader, only for training",
       "files": {"model.safetensors": "cc2def9a94efd3a18b21080b053fa64a3f0c329eef357233f0392940179058f4"}
     },
+    "BAAI/bge-small-en-v1.5": {
+      "source": "huggingface",
+      "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+      "licence": "MIT",
+      "used_for": "Another model for the vectors, only for a comparison",
+      "files": {"model.safetensors": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"}
+    },
+    "intfloat/e5-small-v2": {
+      "source": "huggingface",
+      "revision": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+      "licence": "MIT",
+      "used_for": "Another model for the vectors, only for a comparison",
+      "files": {"model.safetensors": "45bfa60070649aae2244fbc9d508537779b93b6f353c17b0f95ceccb1c5116c1"}
+    },
+    "Snowflake/snowflake-arctic-embed-s": {
+      "source": "huggingface",
+      "revision": "e596f507467533e48a2e17c007f0e1dacc837b33",
+      "licence": "Apache-2.0",
+      "used_for": "Another model for the vectors, only for a comparison",
+      "files": {"model.safetensors": "0350e62666ee2403db0223fc7cef6293c951cc63d1d2e71468da9a5aea3b544a"}
+    },
+    "ibm-granite/granite-embedding-small-english-r2": {
+      "source": "huggingface",
+      "revision": "2ab6fa8ea2d674564defd37171ae19079b864b33",
+      "licence": "Apache-2.0",
+      "used_for": "Another model for the vectors, only for a comparison",
+      "files": {"model.safetensors": "dcbfaf2ee50d358763cbc0c08e5b045ecbf6aeb02dc0e86ffb910029bf9ebb5f"}
+    },
+    "opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill": {
+      "source": "huggingface",
+      "revision": "babf71f3c48695e2e53a978208e8aba48335e3c0",
+      "licence": "Apache-2.0",
+      "used_for": "A learned word search, only for a comparison",
+      "files": {"model.safetensors": "83a3cc9757876b8590aac53f4f6685012f89d7fb4bbeb540815a54d325f7f70a", "query_0_SparseStaticEmbedding/model.safetensors": "711ec64837a7962d2ae106996079782b7ee87860089a0b2348bf7cb840f252d3"}
+    },
+    "opensearch-project/opensearch-neural-sparse-encoding-doc-v2-mini": {
+      "source": "huggingface",
+      "revision": "4af867a426867dfdd744097531046f4289a32fdd",
+      "licence": "Apache-2.0",
+      "used_for": "A learned word search, only for a comparison",
+      "files": {"model.safetensors": "d90a4233e0ca352cf73d6c3adf3c41fac7fee9a49ccd9ee3e806a86c1e05368a", "query_0_SparseStaticEmbedding/model.safetensors": "711ec64837a7962d2ae106996079782b7ee87860089a0b2348bf7cb840f252d3"}
+    },
+    "answerdotai/answerai-colbert-small-v1": {
+      "source": "huggingface",
+      "revision": "934fa8bb4ce2284f4c2baa232d81aca4d076fa5e",
+      "licence": "Apache-2.0",
+      "used_for": "Another reranker, only for a comparison",
+      "files": {"model.safetensors": "35bb6ef696cc88b3d18b7520273dfd25315f6c47d265142ba13bba38678c92b6"}
+    },
     "llama3.1": {
       "source": "ollama",
       "revision": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",

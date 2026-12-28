@@ -3,8 +3,13 @@
   python scripts/search_study.py vectors    smaller vectors: memory against passages found (some minutes)
   python scripts/search_study.py weights    learned weights of the three searches (some minutes)
   python scripts/search_study.py stability  typos, capitals and other forms of the same question (about half an hour)
+  python scripts/search_study.py disagreements  hints about documents that state different values (some minutes)
+  python scripts/search_study.py fetch      downloads the other models for the next three commands (about 1 GB)
+  python scripts/search_study.py sparse     BM25 against two learned sparse models
+  python scripts/search_study.py late       the reranker against a late-interaction model (ColBERT)
+  python scripts/search_study.py embedders  the embedding model against four other small ones
 
-All need the real embedding model and reranker. No language model runs, and nothing in the app
+All but `fetch` need the real embedding model and reranker. No language model runs, and nothing in the app
 changes: what is replaced, is replaced in this process only.
 """
 
@@ -276,6 +281,337 @@ def disagreements(args) -> int:
     return save("disagreement-check.md", text)
 
 
+# --- other models (the rule and the candidates are in model_choice.py) ---
+
+ALONE_TOP = 10  # so many passages one search hands on for each version of the question
+SAMPLE = 200  # passages for the speed of indexing
+TOPS = f"One search alone is scored on its best {ALONE_TOP} passages, and the whole search on the {experiment.TOP_K} that it returns."
+
+
+def fetch(args) -> int:
+    from app.evaluation import model_choice, study_models
+
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    for one in (*model_choice.EMBEDDING_MODELS, *model_choice.SPARSE_MODELS, model_choice.LATE_MODEL):
+        study_models.folder(one["model"], download=True)
+        log(f"{one['model']} is here, with the listed hash")
+    return 0
+
+
+class Bench:
+    """The app with all passages, and the questions as it asks them."""
+
+    def __init__(self):
+        version = prepare()
+        from app.agent.graph import _build_initial_state
+        from app.agent.nodes import analyze_and_expand_query
+        from app.retrieval.embeddings import ModelRegistry
+        from app.retrieval.hybrid import retrieval_engine
+
+        self.engine, self.models, self.questions = retrieval_engine, ModelRegistry, load_questions("dev")
+        self.groups = {question.id: question.group for question in self.questions}
+        self.reranker = ModelRegistry.get_reranker()
+        ModelRegistry._reranker = RememberingReranker(self.reranker)
+        self.states = {}
+        for question in self.questions:
+            state = _build_initial_state(experiment._query_input(version, question))
+            self.states[question.id] = {**state, **analyze_and_expand_query(state)}
+        index = retrieval_engine._index
+        self.texts = [retrieval_engine._chunks_by_id[cid].content for cid in index.order]
+        self.sample = self.texts[:: len(self.texts) // SAMPLE][:SAMPLE]
+
+    def ask(self, mode: str = "hybrid_graph_rerank", top_k: int = experiment.TOP_K, watches=None) -> dict:
+        """Evidence recall and MRR of every question that the documents answer. The rights are checked for all."""
+        from app.evaluation.scoring import score_retrieval
+        from app.retrieval.explain import SearchWatch
+
+        scores = {"evidence_recall": {}, "mrr": {}}
+        for question in self.questions:
+            state, watch = self.states[question.id], SearchWatch()
+            found = self.engine.retrieve(
+                state["expanded_queries"], mode=mode, top_k=top_k, user_roles=question.user_roles, watch=watch,
+                dense_weight=state["dense_weight"], sparse_weight=state["sparse_weight"],
+            )
+            assert all(set(chunk.access_roles) & set(question.user_roles) for chunk in found), "a passage without rights"
+            if question.expected == "answer" and question.evidence:
+                one = score_retrieval(question, [chunk.parent_content for chunk in found], 1, top_k)
+                for name in scores:
+                    scores[name][question.id] = one[name]
+                if watches is not None:
+                    watches[question.id] = watch
+        return scores
+
+    def reading(self, readers: dict, size: int = 16) -> dict:
+        """Passages per second. The models take turns, because other programs can slow down one of them."""
+        from app.evaluation.model_choice import milliseconds
+
+        parts = [self.sample[start : start + size] for start in range(0, len(self.sample) - size + 1, size)]
+        return {name: f"{1000 * size / ms:.0f}" for name, ms in milliseconds(readers, parts, rounds=1).items()}
+
+    def texts_of_questions(self) -> list:
+        return [question.question for question in self.questions]
+
+
+def _short(name: str) -> str:
+    return name.split("/")[-1]
+
+
+def _licence(name: str) -> str:
+    from app import supply_chain
+
+    return supply_chain.model(name)["licence"]
+
+
+def sparse(args) -> int:
+    bench = Bench()
+    from app.evaluation import model_choice as mc
+    from app.evaluation import study_models
+    from app.retrieval import hybrid
+    from app.retrieval.reranker import tokenize_content_words
+
+    engine, usual, count = bench.engine, bench.engine._index, len(bench.texts)
+    index = mc.InvertedIndex.of(mc.bm25_weights(usual.bm25), count)
+    rows = [("BM25", "none needed", bench.ask("sparse", ALONE_TOP), bench.ask(), index, 0.0, {
+        "Model on disk (MB)": "0", "Postings per passage": f"{index.postings / count:.0f}",
+        "Passages indexed per second": "", "Passages cut": "0",
+    })]  # fmt: skip
+
+    def words_of(text):
+        found = {}
+        for word in tokenize_content_words(text):
+            found[word] = found.get(word, 0.0) + 1.0
+        return found
+
+    readers, ways = {}, {
+        "BM25": lambda text: index.scores(words_of(text)),
+        "app": lambda text: usual.bm25.get_scores(tokenize_content_words(text)),
+    }
+    log(f"BM25 is measured: {count} passages")
+    try:
+        hybrid.tokenize_content_words = mc.remembering(tokenize_content_words)
+        for candidate in mc.SPARSE_MODELS:
+            name, model = _short(candidate["model"]), study_models.SparseModel(candidate)
+            readers[name] = model.passages
+            learned = mc.InvertedIndex.of(model.passages(bench.texts), count)
+            engine._index = usual._replace(bm25=mc.LearnedWordSearch(learned, model.question))
+            facts = {
+                "Model on disk (MB)": f"{model.on_disk:.0f}", "Postings per passage": f"{learned.postings / count:.0f}",
+                "Passages indexed per second": "",
+                "Passages cut": str(mc.cut_passages(model.lengths(bench.texts), model.longest)),
+            }  # fmt: skip
+            rows.append(
+                (name, _licence(candidate["model"]), bench.ask("sparse", ALONE_TOP), bench.ask(), learned, model.megabytes, facts)
+            )
+            ways[name] = lambda text, learned=learned, model=model: learned.scores(model.question(text))
+            log(f"{name} is measured")
+    finally:
+        hybrid.tokenize_content_words, engine._index = tokenize_content_words, usual
+    times, reading = mc.milliseconds(ways, bench.texts_of_questions()), bench.reading(readers)
+    for name, *_, facts in rows:
+        facts["Passages indexed per second"] = reading.get(name, "no model")
+    table = [
+        mc.Row(name, licence, mc.Cost(times[name], index.nbytes / 1e6 + megabytes), alone, whole, facts)
+        for name, licence, alone, whole, index, megabytes, facts in rows
+    ]
+    text = mc.report(
+        "BM25 against learned sparse models",
+        [
+            f"The {count:,} real passages. Only the word search is replaced, the rest of the search stays as in the app.",
+            "**Learned sparse model:** it reads each passage and gives a weight to words of its vocabulary, also to words "
+            "that are not in the passage. These two need no model for a question, only a table with one weight for each token.",
+            TOPS,
+            "The variant for passages without a model for questions was chosen because it can be as fast as BM25.",
+        ],
+        table, bench.groups, len(bench.questions),
+        [
+            "All rows use the same inverted index in numpy, so the times compare the methods and not two programs. The BM25 "
+            f"of the app is written in plain Python and needs {times['app']:.1f} ms for the same scores.",
+            "Memory is the index with 8 bytes for each posting, and the table of the learned models. Their large model is "
+            "only needed when passages are added.",
+        ],
+        [
+            "The spelling and the ids in these documents are clean. With other texts the learned words can help more or less.",
+            "A real search engine packs the index better and skips most passages, so sizes and times differ there.",
+        ],
+    )  # fmt: skip
+    return save("sparse-model-dev.md", text)
+
+
+def late(args) -> int:
+    bench = Bench()
+    import numpy as np
+
+    from app.config import settings
+    from app.evaluation import model_choice as mc
+    from app.evaluation import study_models
+    from app.evaluation.scoring import score_retrieval
+
+    model, name = study_models.LateModel(mc.LATE_MODEL), _short(mc.LATE_MODEL["model"])
+    asked = model.question(study_models.CARD_QUESTION)
+    own = [mc.maxsim(asked, passage) for passage in model.passages(study_models.CARD_PASSAGES)]
+    if not np.allclose(own, study_models.CARD_SCORES, atol=0.02):
+        raise SystemExit(f"The scores differ from the example on the model card: {own}")
+
+    old, watches = bench.models._reranker, {}
+    old_whole = bench.ask(watches=watches)
+    pairs = list(old._known)  # every pair that the app reranks for these questions
+    new = mc.LateReranker(model)
+    new.prepare(text for _, text in pairs)
+    raw = new.predict(pairs)
+    new.turn = mc.same_range(raw, [float(old._known[pair]) for pair in pairs])
+    log(f"{len(pairs)} pairs are scored")
+    bench.models._reranker = new
+    try:
+        new_whole = bench.ask()
+    finally:
+        bench.models._reranker = old
+
+    by_id = {question.id: question for question in bench.questions}
+
+    def alone(reranker) -> dict:
+        """The passages for the reranker in the order of its raw scores."""
+        scores = {"evidence_recall": {}, "mrr": {}}
+        for number, watch in watches.items():
+            query = bench.states[number]["expanded_queries"][0].strip()
+            points = [float(point) for point in reranker.predict([(query, chunk.content) for chunk in watch.pool])]
+            best = sorted(range(len(points)), key=lambda place: -points[place])
+            texts = [watch.pool[place].parent_content for place in best]
+            one = score_retrieval(by_id[number], texts, 1, experiment.TOP_K)
+            for key in scores:
+                scores[key][number] = one[key]
+        return scores
+
+    pools = [
+        [(bench.states[number]["expanded_queries"][0].strip(), chunk.content) for chunk in watch.pool]
+        for number, watch in watches.items()
+    ]
+    times = mc.milliseconds(
+        {
+            "now": lambda pool: bench.reranker.predict(pool),
+            "stored": lambda pool: new.predict(pool),
+            "fresh": lambda pool: mc.LateReranker(model).predict(pool),
+        },
+        pools,
+    )
+    stored, count = model.stored_megabytes(bench.texts), len(bench.texts)
+    weights = sum(one.numel() * one.element_size() for one in bench.reranker.model.parameters()) / 1e6
+    tokenizer = bench.reranker.tokenizer
+    long_pairs = mc.cut_passages(
+        (len(ids) for ids in tokenizer([q for q, _ in pairs], [t for _, t in pairs], verbose=False)["input_ids"]), 512
+    )
+    usual = _short(settings.reranker_model)
+    table = [
+        mc.Row(usual, _licence(settings.reranker_model), mc.Cost(times["now"], weights), alone(old), old_whole, {
+            "Model on disk (MB)": f"{study_models.folder(settings.reranker_model).joinpath('model.safetensors').stat().st_size / 1e6:.0f}",
+            "Stored vectors (MB)": "0", "Passages indexed per second": "nothing to index", "Cut": f"{long_pairs} pairs",
+        }),
+        mc.Row(name, _licence(mc.LATE_MODEL["model"]), mc.Cost(times["stored"], model.megabytes + stored), alone(new), new_whole, {
+            "Model on disk (MB)": f"{model.on_disk:.0f}", "Stored vectors (MB)": f"{stored:.0f}",
+            "Passages indexed per second": bench.reading({"": model.passages})[""],
+            "Cut": f"{mc.cut_passages(model.lengths(bench.texts), model.longest)} passages",
+        }),
+    ]  # fmt: skip
+    text = mc.report(
+        "The reranker against late interaction",
+        [
+            f"The {count:,} real passages. Only the reranker is replaced. Both get the same passages from the three searches.",
+            "**Cross-encoder (the app today):** reads the question and one passage together, so it runs once for each pair.",
+            f"**Late interaction (ColBERT):** one vector of {model.size} numbers for each token. For each token of the "
+            "question it takes the most similar token of the passage and adds these similarities (MaxSim). The vectors of "
+            "the passages can be made before any question comes.",
+            "**One search alone** means here: the passages for the reranker, sorted only by its raw score. In the whole "
+            "search the app adds shared words, and prefers passages that differ from each other.",
+            "The app turns the score of its reranker into a probability. MaxSim has another range, so its scores were moved "
+            "and stretched to the mean and the spread of the old ones. This used the scores of these questions, but no labels.",
+            "The own code for ColBERT gives the scores of the example on the model card.",
+        ],
+        table, bench.groups, len(bench.questions),
+        [
+            f"The time is for the {max(len(pool) for pool in pools)} passages of one question. ColBERT has the vectors of the "
+            f"passages ready. If it had to make them for each question, it would need {times['fresh']:.0f} ms.",
+            f"The {stored:.0f} MB are the vectors of all passages with 16 bits per number. This is computed from the "
+            "tokens. Only the passages that a question needs were really turned into vectors.",
+        ],
+        [
+            "The app was built around its reranker: the limit for relevant passages fits its scores. ColBERT would need a new "
+            "limit, and that was not measured here.",
+            "ColBERT saves time and costs memory. Somebody with enough memory could set other limits. The limits here were not "
+            "changed after the result was known.",
+            "ColBERT can also search all passages by itself. Here it only sorts what the other searches found.",
+            "Real ColBERT indexes pack the vectors into 1 or 2 bits per number. That needs less memory and was not tried.",
+        ],
+    )  # fmt: skip
+    return save("late-interaction-dev.md", text)
+
+
+def embedders(args) -> int:
+    bench = Bench()
+    import numpy as np
+
+    from app import supply_chain
+    from app.evaluation import model_choice as mc
+    from app.evaluation import study_models, vector_size
+
+    engine, usual, app_model, rows, ways = bench.engine, bench.engine._index, bench.engine._embedder, [], {}
+    readers = {}
+    everyone = np.arange(len(bench.texts))
+    try:
+        for candidate in mc.EMBEDDING_MODELS:
+            name, model = _short(candidate["model"]), study_models.Embedder(candidate)
+            readers[name] = model.embed_documents
+            if rows:
+                version = f"{candidate['model']}@{supply_chain.model(candidate['model'])['revision']}|{candidate['passage']}"
+                kept = experiment.CachedEmbeddings(model, version, EVALS_DIR / ".cache" / "embeddings.sqlite")
+                vectors = vector_size.of_length_one(np.array(kept.embed_documents(bench.texts), dtype=np.float32))
+                engine._index, engine._embedder = usual._replace(vectors=vectors), model  # always both, never one
+            else:  # the app itself, and a check that the study loads the same model
+                vectors = usual.vectors
+                same = vector_size.of_length_one(np.array(model.embed_documents(bench.sample[:8]), dtype=np.float32))
+                known = vectors[:: len(bench.texts) // SAMPLE][:8]
+                assert np.sum(same * known, axis=1).min() > 0.999, "the study loads another model than the app"
+            facts = {
+                "Dimensions": str(vectors.shape[1]), "Model on disk (MB)": f"{model.on_disk:.0f}",
+                "Passages indexed per second": "", "Longest input (tokens)": str(model.longest),
+                "Passages cut": str(mc.cut_passages(model.lengths(bench.texts), model.longest)),
+            }  # fmt: skip
+            megabytes = model.megabytes + vectors.nbytes / 1e6
+            rows.append((name, _licence(candidate["model"]), megabytes, bench.ask("dense", ALONE_TOP), bench.ask(), facts))
+            exact = vector_size.exact(vectors)
+            ways[name] = lambda text, model=model, exact=exact, vectors=vectors: vector_size.search(
+                exact, vectors, np.asarray(model.embed_query(text), dtype=np.float32), everyone, ALONE_TOP, 1
+            )
+            log(f"{name} is measured")
+    finally:
+        engine._index, engine._embedder = usual, app_model
+    times, reading = mc.milliseconds(ways, bench.texts_of_questions()), bench.reading(readers)
+    for name, *_, facts in rows:
+        facts["Passages indexed per second"] = reading[name]
+    table = [
+        mc.Row(name, licence, mc.Cost(times[name], megabytes), alone, whole, facts)
+        for name, licence, megabytes, alone, whole, facts in rows
+    ]
+    text = mc.report(
+        "Small embedding models",
+        [
+            f"The {len(bench.texts):,} real passages. Only the vectors of the dense search and of the question are replaced.",
+            TOPS,
+            "Each model gets the words before a question or a passage that its model card asks for.",
+        ],
+        table, bench.groups, len(bench.questions),
+        [
+            "The time is for the vector of one question and an exact search in all passages. Memory is the weights with 32 "
+            "bits per number and the vectors of all passages. A file on the disk can be smaller, with 16 bits per number.",
+            "A longer text than the longest input is cut, and the end is not in the vector.",
+        ],
+        [
+            "The other settings of the app were chosen with the current model. That can favour it.",
+            "Models with the same number of dimensions fit into the same database, but their vectors cannot be mixed. Nothing "
+            "would report such a mistake. A change needs new vectors for all passages, see `model-move.md`.",
+        ],
+    )  # fmt: skip
+    return save("embedding-models-dev.md", text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -284,6 +620,10 @@ def main() -> int:
         (weights, "learn the weights of the three searches with cross-validation"),
         (stability, "ask the same questions with typos, in capitals and in other forms"),
         (disagreements, "check the hints about documents that state different values"),
+        (fetch, "download the other models"),
+        (sparse, "compare BM25 with learned sparse models"),
+        (late, "compare the reranker with late interaction"),
+        (embedders, "compare small embedding models"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
     commands.choices["disagreements"].add_argument(

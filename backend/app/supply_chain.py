@@ -210,6 +210,13 @@ def build(reports: Mapping[str, Mapping[str, Any]], when: str, root: Path = ROOT
     }
 
 
+def with_models(bill: Mapping[str, Any], when: str) -> Dict[str, Any]:
+    """The same list with the models of today. The packages, documents and containers stay as they are."""
+    others = [part for part in bill["components"] if part["type"] != "machine-learning-model"]
+    parts = [_model_part(name, facts) for name, facts in models().items()] + others
+    return {**bill, "metadata": {**bill["metadata"], "timestamp": when}, "components": parts}
+
+
 def differences(bill: Mapping[str, Any], root: Path = ROOT) -> List[str]:
     """What the app uses today and the list says otherwise. Needs no internet, so it runs with the tests."""
     today = {(("library", name), version) for name, version in required_packages(root)}
