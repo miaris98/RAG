@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.agent import web_tool
 from app.agent.state import RAGGraphState
 from app.config import settings
-from app.guardrails import canary
+from app.guardrails import canary, spotlight
 from app.guardrails.security import guardrails
 from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
@@ -397,6 +397,8 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         web_results=web_results,
     )
     full_prompt = canary.mark_prompt(prompt_bundle["full_prompt"], relevant_chunks)
+    foreign = [chunk.get("parent_content") or chunk.get("content", "") for chunk in relevant_chunks]
+    full_prompt = spotlight.mark_prompt(full_prompt, foreign + [web_results] * bool(state.get("web_search_triggered")))
     tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them
     uncounted_calls = state.get("uncounted_calls", 0)
     times: Dict[str, Optional[float]] = {"model_wait_ms": None, "first_token_at": None, "tokens_per_second": None}
@@ -434,7 +436,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                             first_token_at=writing.first,
                             tokens_per_second=writing.tokens_per_second(usage.get("output_tokens", 0)),
                         )
-                    return own_words(str(response.content)).strip()
+                    return own_words(spotlight.clean(str(response.content))).strip()
 
             with otel.chat(prompt("pipeline_answer")):
                 draft = within(budget, "model_answer", lambda: retry_with_backoff(

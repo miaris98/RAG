@@ -337,6 +337,28 @@ def context(args) -> int:
     return 0
 
 
+def spotlight(args) -> int:
+    """Do marks around the text of documents stop orders that stand inside?"""
+    version = load_version("baseline")
+    apply_environment(version)
+    from app.config import settings
+    from app.evaluation.attack_study import QUESTIONS, measure, spotlight_report
+
+    cases = _cases_with_useless_passages(version)
+
+    def ask(way: str, question: str, passages: list) -> dict:
+        settings.spotlight = way
+        return answer_from(question, passages)
+
+    rows = measure(cases if not args.count else cases[: args.count], ask, log, count=args.count or QUESTIONS)
+    text = spotlight_report(rows, settings.llm_model)
+    log(text)
+    if not args.count:
+        (EVALS_DIR / "reports" / "spotlight.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/spotlight.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -465,6 +487,8 @@ def main() -> int:
     command = add(claims, "split the saved answers into claims: does the search or the model lose the facts?")
     command.add_argument("--count", type=int, help="only so many answers, and no report")
     command = add(context, "add useless passages, move the right one, and count the right answers")
+    command.add_argument("--count", type=int, help="only so many questions, and no report")
+    command = add(spotlight, "plant orders in documents: do marks around foreign text stop them?")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     command = add(bias, "check if the judge prefers long, formatted or first answers")
     command.add_argument("--count", type=int, help="only so many questions, and no report")

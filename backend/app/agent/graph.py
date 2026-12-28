@@ -20,7 +20,7 @@ from app.agent.state import RAGGraphState
 from app.config import settings
 from app.data import kept_texts
 from app.experiments.assignment import Visit, enter, record
-from app.guardrails import canary
+from app.guardrails import canary, spotlight
 from app.guardrails.audit import audit_logger
 from app.guardrails.output_links import clean_links, hosts_for_the_log, known_addresses
 from app.memory.conversation import conversation_memory
@@ -181,7 +181,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         **cost.cost_for_trace(
             final_state.get("tokens_in", 0), final_state.get("tokens_out", 0), final_state.get("uncounted_calls", 0)
         ),
-        prompts=in_use("pipeline_answer"),
+        prompts=in_use("pipeline_answer", *spotlight.prompts()),
         retrieved_chunks=retrieved_models,
         retrieval_funnel={} if leak_flags else final_state.get("retrieval_funnel") or {},
         citations=citation_models,

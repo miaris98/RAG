@@ -52,5 +52,17 @@
     "fingerprints": {
       "v1": "7c32e82d"
     }
+  },
+  "spotlight_marked": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "cae66039"
+    }
+  },
+  "spotlight_quoted": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "d0a5ab8a"
+    }
   }
 }

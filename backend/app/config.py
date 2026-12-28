@@ -137,7 +137,12 @@ class RAGSettings:
     # Hidden marks that raise an alarm if a prompt or a restricted document leaks, see guardrails/canary.py.
     canary_marks: bool = field(default_factory=lambda: os.getenv("CANARY_MARKS", "false").lower() == "true")
 
+    # Marks the text of documents and web pages for the model: off, quoted or marked, see guardrails/spotlight.py.
+    spotlight: str = field(default_factory=lambda: os.getenv("SPOTLIGHT", "").strip().lower() or "off")
+
     def __post_init__(self) -> None:
+        if self.spotlight not in ("off", "quoted", "marked"):
+            raise ValueError("SPOTLIGHT must be off, quoted or marked.")
         if self.document_check not in ("off", "warn", "refuse"):
             raise ValueError("DOCUMENT_CHECK must be off, warn or refuse.")
 

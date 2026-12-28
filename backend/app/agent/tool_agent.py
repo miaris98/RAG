@@ -40,7 +40,7 @@ from app.agent.sessions import Change, agent_sessions, person_key
 from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
 from app.config import settings
 from app.data.erasure import erase_document
-from app.guardrails import canary
+from app.guardrails import canary, spotlight
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.models import PipelineTrace, QueryInput
@@ -215,7 +215,8 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
     tools = [] if last_step else [tool.schema() for tool in _tools(state, runtime.context, gone).values()]
     try:
         passages, caller = shown(state["passages"]), runtime.context.caller
-        reply = _ask_model(canary.mark_messages(messages, passages), tools, remaining)
+        marked = spotlight.mark_messages(canary.mark_messages(messages, passages))
+        reply = spotlight.clean_message(_ask_model(marked, tools, remaining))
         reply = canary.check_reply(reply, passages, caller.tenant_id, caller.roles)
     except Exception as error:  # any problem with the server ends in the same way for the user
         print(f"[tool_agent] the language model failed: {error}")
