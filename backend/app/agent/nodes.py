@@ -544,7 +544,13 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
             "stage_latencies_ms": latencies,
         }
 
+    t0 = time.perf_counter()
+    sentences = _check_sentences(state)  # only the answer that the user gets, and not a draft before another round
+    if sentences:
+        latencies["sentence_check_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
     return {
+        **sentences,
         "final_answer": final_answer,
         "self_rag_verdict": verdict,
         "faithfulness_score": faithfulness,
@@ -554,6 +560,30 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
         "critique_history": critique_history,
         "tools_used": tools,
         "stage_latencies_ms": latencies,
+    }
+
+
+def _check_sentences(state: RAGGraphState) -> Dict[str, Any]:
+    """Which sentences no passage proves. A check that fails or takes too long must not cost the user the answer."""
+    if not settings.sentence_check or not state.get("relevant_chunks"):
+        return {}
+    from app.guardrails.sentence_check import check_sentences
+
+    passages = [chunk.get("parent_content") or chunk.get("content", "") for chunk in state["relevant_chunks"]]
+    try:
+        verdicts = within(
+            state.get("time_budget"), "sentence_check", lambda: check_sentences(state.get("draft_answer", ""), passages)
+        )
+    except Exception as exc:
+        print(f"[sentence_check] No result: {type(exc).__name__}: {exc}")
+        return {"checked_sentences": None, "unproven_sentences": []}
+    return {
+        "checked_sentences": len(verdicts),
+        "unproven_sentences": [
+            {"sentence": one.claim.text, "cited": list(one.claim.cited), "in_another_passage": one.elsewhere}
+            for one in verdicts
+            if not one.proven
+        ],
     }
 
 

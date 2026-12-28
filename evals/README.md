@@ -81,6 +81,8 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 
 `ai_grades/answers.jsonl` holds grades for 50 answers by a second AI, Claude Opus 5.6. It did not see the judge's grades and was not told which system wrote an answer. **These are not human labels.** They can show where the judge is probably wrong, but Claude also wrote the questions, so they cannot prove that the judge is right. `python scripts/evaluate.py agreement --ai` compares the two. The labels of a person belong in `labels/`, and only the `label` command writes there.
 
+`ai_grades/sentences.jsonl` holds what Claude Opus 5.6 said about single sentences of the baseline answers: does a cited passage prove the sentence? It is **not from a person** either. `python scripts/analyse.py sentences` compares the check of the app with it. If you are going to label answers, do that before you open the file.
+
 ## How to read a report
 
 - Each score has a 95 % bootstrap interval. It shows how much the score could change with other questions of the same kind.

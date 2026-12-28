@@ -53,7 +53,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N15** Compares BM25 with a learned sparse model
 - [ ] **N16** Compares the reranker with a late-interaction model (ColBERT)
 - [ ] **N20** Compares small embedding models on the same questions
-- [ ] **N37** Checks each sentence against its source with a small model for entailment
+- [x] **N37** Checks each sentence against its source with a small model for entailment (`test_sentence_check.py`). `SENTENCE_CHECK=true` adds the sentences without a proof to the trace. On the saved answers with AI labels, 54 % of its flags were right, and it found 5 of 5 bad sentences of a random sample (word rule: 2). With simulated errors: 92 to 100 % found, word rule 0 to 2 %: evals/reports/sentence-check-dev.md
 - [ ] **N48** Moves to a new embedding model without a pause, and back
 
 ## Wave 5

@@ -1,4 +1,4 @@
-"""Analyses a saved run without a language model and writes a Markdown report.
+"""Analyses a saved run without asking a language model again and writes a Markdown report.
 
   python scripts/analyse.py failures
   python scripts/analyse.py path
@@ -7,6 +7,7 @@ The reports hold only totals, because the owner labels the same answers without 
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from app.evaluation.few_labels import few_labels_report  # noqa: E402
 from app.evaluation.labelling import read_labels  # noqa: E402
 from app.evaluation.number_accuracy import number_report  # noqa: E402
 from app.evaluation.selective import selective_report  # noqa: E402
+from app.evaluation.sentence_study import sentence_report, study  # noqa: E402
 
 # Only dev: the test questions are kept for confirming a decision.
 RUN_FILE = EVALS_DIR / "runs" / "dev" / "baseline.json"
@@ -49,6 +51,13 @@ def numbers(args) -> int:
     return save("number-check-dev.md", number_report(load_run(RUN_FILE), questions, titles))
 
 
+def sentences(args) -> int:
+    from app.guardrails.sentence_check import MODEL
+
+    labels = [json.loads(line) for line in (EVALS_DIR / "ai_grades" / "sentences.jsonl").read_text("utf-8").splitlines()]
+    return save("sentence-check-dev.md", sentence_report(study(load_run(RUN_FILE), labels), MODEL))
+
+
 def path(args) -> int:
     needed = {question.id: question.tools for question in load_questions("tools")}
     documents, tools = (load_run(EVALS_DIR / "runs" / split / "agent.json")["records"] for split in ("dev", "tools"))
@@ -68,6 +77,7 @@ def main() -> int:
         (failures, "find the stage at which each wrong answer failed"),
         (selective, "measure what holding back uncertain answers would bring"),
         (numbers, "look for numbers in answers that stand in no source"),
+        (sentences, "compare the check of single sentences with the rules that count words"),
         (path, "grade every tool call of the agent"),
         (labels, "combine the grades of a person with those of the judge"),
     ):

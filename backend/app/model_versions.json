@@ -15,6 +15,13 @@
       "used_for": "Reranks the passages",
       "files": {"model.safetensors": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae"}
     },
+    "cross-encoder/nli-deberta-v3-xsmall": {
+      "source": "huggingface",
+      "revision": "a150876415327c80daeff35ca6f68f5ed8cf5c24",
+      "licence": "Apache-2.0",
+      "used_for": "Checks if a passage proves a sentence, off by default",
+      "files": {"model.safetensors": "4e4fc4977f8d29d2a164255c8f69b9d6c158deeb309bb5e70445b94666ccd9e9"}
+    },
     "urchade/gliner_multi_pii-v1": {
       "source": "huggingface",
       "revision": "1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d",

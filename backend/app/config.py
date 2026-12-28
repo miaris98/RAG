@@ -52,6 +52,8 @@ class RAGSettings:
     relevance_threshold: float = field(default_factory=lambda: float(os.getenv("RELEVANCE_THRESHOLD", "0.25")))
     # Also searches with typing errors corrected, see retrieval/spelling.py and evals/reports/question-stability-dev.md
     correct_typos: bool = field(default_factory=lambda: os.getenv("CORRECT_TYPOS", "false").lower() == "true")
+    # Adds the sentences that no cited passage proves to the trace, see guardrails/sentence_check.py
+    sentence_check: bool = field(default_factory=lambda: os.getenv("SENTENCE_CHECK", "false").lower() == "true")
     # Milliseconds for one question if the caller sets no `time_budget_ms`. 0: no limit. See resilience/time_budget.py
     time_budget_ms: int = field(default_factory=lambda: int(os.getenv("TIME_BUDGET_MS") or "0"))
 

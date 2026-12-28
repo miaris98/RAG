@@ -4,7 +4,7 @@
  "specVersion": "1.7",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-27T15:36:55Z",
+  "timestamp": "2026-12-28T08:19:10Z",
   "component": {
    "type": "application",
    "bom-ref": "app",
@@ -75,6 +75,38 @@
     }
    },
    "purl": "pkg:huggingface/cross-encoder/ms-marco-MiniLM-L-6-v2@233902d25c440f23af6f7d6e94d2946bac0bee0a"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/cross-encoder/nli-deberta-v3-xsmall@a150876415327c80daeff35ca6f68f5ed8cf5c24",
+   "name": "cross-encoder/nli-deberta-v3-xsmall",
+   "version": "a150876415327c80daeff35ca6f68f5ed8cf5c24",
+   "description": "Checks if a passage proves a sentence, off by default.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "4e4fc4977f8d29d2a164255c8f69b9d6c158deeb309bb5e70445b94666ccd9e9"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/cross-encoder/nli-deberta-v3-xsmall/tree/a150876415327c80daeff35ca6f68f5ed8cf5c24"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "Checks if a passage proves a sentence, off by default"
+    }
+   },
+   "purl": "pkg:huggingface/cross-encoder/nli-deberta-v3-xsmall@a150876415327c80daeff35ca6f68f5ed8cf5c24"
   },
   {
    "type": "machine-learning-model",

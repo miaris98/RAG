@@ -58,6 +58,8 @@ class RAGGraphState(TypedDict, total=False):
     faithfulness_score: float
     citation_count: int
     citations: List[Dict[str, Any]]
+    checked_sentences: Optional[int]
+    unproven_sentences: List[Dict[str, Any]]
 
     # Telemetry & Tool Audit
     tools_used: List[str]
