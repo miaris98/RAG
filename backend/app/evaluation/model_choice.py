@@ -76,7 +76,7 @@ def decide(old: Scores, new: Scores, groups: Mapping[str, str], old_cost: Cost, 
     ms, megabytes = new_cost.ms / old_cost.ms, new_cost.megabytes / old_cost.megabytes
     if min(ms, megabytes) <= CHEAPER and max(ms, megabytes) <= OTHER_COST:
         return Decision(True, "it loses little or no evidence and is clearly cheaper")
-    return Decision(False, f"it is neither clearly better nor clearly cheaper ({ms:.2g}x time, {megabytes:.2g}x memory)")
+    return Decision(False, f"it is not clearly better, and the rule does not call it clearly cheaper ({ms:.2g}x time, {megabytes:.2g}x memory)")
 
 
 # --- word search ---

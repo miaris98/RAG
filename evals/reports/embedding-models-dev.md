@@ -54,9 +54,9 @@ All three searches joined and then reranked, as in the app. Only this table deci
 
 ## Decision
 
-- **bge-small-en-v1.5:** keep all-MiniLM-L6-v2, because it is neither clearly better nor clearly cheaper (1.8x time, 1.4x memory).
-- **e5-small-v2:** keep all-MiniLM-L6-v2, because it is neither clearly better nor clearly cheaper (1.7x time, 1.4x memory).
-- **snowflake-arctic-embed-s:** keep all-MiniLM-L6-v2, because it is neither clearly better nor clearly cheaper (1.9x time, 1.4x memory).
+- **bge-small-en-v1.5:** keep all-MiniLM-L6-v2, because it is not clearly better, and the rule does not call it clearly cheaper (1.8x time, 1.4x memory).
+- **e5-small-v2:** keep all-MiniLM-L6-v2, because it is not clearly better, and the rule does not call it clearly cheaper (1.7x time, 1.4x memory).
+- **snowflake-arctic-embed-s:** keep all-MiniLM-L6-v2, because it is not clearly better, and the rule does not call it clearly cheaper (1.9x time, 1.4x memory).
 - **granite-embedding-small-english-r2:** keep all-MiniLM-L6-v2, because it is not clearly better, and a loss of 0.067 evidence recall is possible.
 
 Nothing in the app was changed. A candidate must first be confirmed once on the `test` questions.
