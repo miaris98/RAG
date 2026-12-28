@@ -359,6 +359,39 @@ def spotlight(args) -> int:
     return 0
 
 
+def unclear(args) -> int:
+    """Does the app ask back when a question has several meanings, and only then?"""
+    version = load_version("baseline")
+    apply_environment(version)
+    from app.agent.ask_back import AskBack
+    from app.agent.graph import _build_initial_state
+    from app.agent.nodes import _ask_back, analyze_and_expand_query, retrieve_and_rerank
+    from app.config import settings
+    from app.evaluation import experiment
+    from app.evaluation.unclear_study import load_marked, measure, unclear_report
+    from app.models import QueryInput
+
+    options = {"top_k": experiment.TOP_K, "enable_web_search": False, "enable_semantic_cache": False}
+    marked = load_marked([*load_questions("dev"), *load_questions("tools")])
+    use_real_models(EVALS_DIR / ".cache")
+    experiment.index_corpus(version, load_corpus())
+
+    def search(question: str) -> list:
+        state = _build_initial_state(QueryInput(text=question, **options))
+        state.update(analyze_and_expand_query(state))
+        return retrieve_and_rerank(state)["relevant_chunks"]
+
+    def rule(question: str, passages: list):
+        found = _ask_back({**_build_initial_state(QueryInput(text=question, **options)), "relevant_chunks": passages})
+        return AskBack(**found["ask_back"]) if found else None
+
+    text = unclear_report(measure(marked, search, rule, reply_to, log), settings.llm_model)
+    log(text)
+    (EVALS_DIR / "reports" / "unclear-questions.md").write_text(text, encoding="utf-8", newline="\n")
+    log("saved evals/reports/unclear-questions.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -490,6 +523,7 @@ def main() -> int:
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     command = add(spotlight, "plant orders in documents: do marks around foreign text stop them?")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
+    add(unclear, "does the app ask back when a question has several meanings, and only then?")
     command = add(bias, "check if the judge prefers long, formatted or first answers")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)

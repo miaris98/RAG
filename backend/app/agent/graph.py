@@ -55,6 +55,7 @@ def build_rag_state_graph():
         {
             "external_web_search": "external_web_search",
             "synthesize_cited_answer": "synthesize_cited_answer",
+            "end": END,  # the app asked back
         },
     )
     workflow.add_edge("external_web_search", "synthesize_cited_answer")
@@ -166,6 +167,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         checked_sentences=None if leak_flags else final_state.get("checked_sentences"),
         unproven_sentences=[] if leak_flags else final_state.get("unproven_sentences") or [],
         disagreements=None if leak_flags else final_state.get("disagreements"),
+        ask_back=final_state.get("ask_back"),
         retry_count=int(final_state.get("retry_count", 0)),
         critique_history=list(final_state.get("critique_history") or []),
         session_id=query_input.session_id,
@@ -245,9 +247,9 @@ def _save_in_cache(
     query_input: QueryInput, output: Dict[str, Any], passages: List[Dict[str, Any]], visit: Optional[Visit]
 ) -> None:
     """Keeps the answer for the next person with the same question and the same rights."""
-    if not query_input.enable_semantic_cache or query_input.session_id:
+    if not query_input.enable_semantic_cache or query_input.session_id or output["trace"]["ask_back"]:
         return
-    shortened = set(output["trace"]["skipped_steps"]) - {"sentence_check", "disagreement_check"}  # they only add hints
+    shortened = set(output["trace"]["skipped_steps"]) - {"sentence_check", "disagreement_check", "ask_back"}  # only hints
     if canary.LEAK in output["trace"]["guardrail_flags"] or shortened:
         return  # the next person may get a proper answer
     documents = {passage["chunk_id"]: passage.get("doc_id") for passage in passages}

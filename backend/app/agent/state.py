@@ -43,7 +43,8 @@ class RAGGraphState(TypedDict, total=False):
     retrieval_funnel: Dict[str, Any]
 
     # Stage 3: Corrective RAG (CRAG) Gate
-    crag_decision: str  # "sufficient" | "ambiguous_web_augmented" | "insufficient_web_fallback"
+    crag_decision: str  # "sufficient" | "ambiguous_web_augmented" | "insufficient_web_fallback" | "unclear_question"
+    ask_back: Optional[Dict[str, Any]]
 
     # Stage 4: External Web Search
     web_search_triggered: bool

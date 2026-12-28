@@ -844,6 +844,13 @@ class HybridRetrievalEngine:
             current = {chk.doc_id for chk in self._chunks_by_id.values()}
             return sorted(current | {old.doc_id for old in self._history.versions})
 
+    def updated_at(self, chunk_id: str) -> Optional[float]:
+        """The date of its document. None without a date, or if the passage is gone by now."""
+        with self._lock:
+            chunk = self._chunks_by_id.get(chunk_id)
+            date = chunk.metadata.get("updated_at") if chunk else None
+            return float(date) if isinstance(date, (int, float)) else None
+
     def versions_of(self, doc_id: str) -> List[str]:
         """This document, and the ids of its old versions."""
         return sorted({doc_id, *(old.doc_id for old in self._history.related(doc_id, self._identities(doc_id)))})

@@ -4,7 +4,7 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.agent import web_tool
+from app.agent import ask_back, web_tool
 from app.agent.state import RAGGraphState
 from app.config import settings
 from app.guardrails import canary, spotlight
@@ -190,7 +190,10 @@ def grade_retrieval_crag(state: RAGGraphState) -> Dict[str, Any]:
     relevant = state.get("relevant_chunks") or []
     enable_web = state.get("enable_web_search", True)
 
-    if not relevant:
+    back = _ask_back(state) if settings.ask_back and not state.get("retry_count") else None
+    if back:
+        decision = "unclear_question"
+    elif not relevant:
         decision = "insufficient_web_fallback"
     else:
         top_prob = float(relevant[0].get("calibrated_prob", 0.0))
@@ -205,12 +208,54 @@ def grade_retrieval_crag(state: RAGGraphState) -> Dict[str, Any]:
     return {
         "crag_decision": decision,
         "stage_latencies_ms": latencies,
+        **(back or {}),
+    }
+
+
+def _ask_back(state: RAGGraphState) -> Optional[Dict[str, Any]]:
+    """The question to the user if this one has several meanings. It replaces the answer, so no model is asked."""
+    session_id = state.get("session_id") or ""
+    known = list(state.get("retrieved_chunks") or [])
+
+    def dated(passages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """With the date of the document, so that the newest version can come first."""
+        return [{**p, "updated_at": retrieval_engine.updated_at(p["chunk_id"])} for p in passages]
+
+    def wider() -> List[Dict[str, Any]]:
+        more = {**state, "top_k": ask_back.PLACES, "time_budget": None}
+        try:
+            found = within(state.get("time_budget"), "ask_back", lambda: retrieve_and_rerank(more))  # type: ignore[arg-type]
+        except OutOfTime:
+            return []
+        ids = {passage["chunk_id"] for passage in known}
+        known.extend(passage for passage in found["retrieved_chunks"] if passage["chunk_id"] not in ids)
+        return dated(found["relevant_chunks"])
+
+    found = ask_back.find(
+        state.get("query", ""),
+        dated(state.get("relevant_chunks") or []),
+        wider=wider,
+        first_question=not (session_id and conversation_memory.get_history(session_id)),
+        any_version=not state.get("as_of"),
+    )
+    if not found:
+        return None
+    text = ask_back.text(found)
+    return {
+        "ask_back": found._asdict(),
+        "draft_answer": text,
+        "final_answer": text,
+        "self_rag_verdict": "skipped",
+        # The choices are titles. An erasure finds a trace by its passages, so the ones behind the titles belong to it.
+        "retrieved_chunks": [passage for passage in known if passage["title"] in found.choices],
     }
 
 
 def route_after_crag(state: RAGGraphState) -> str:
     """Conditional edge router after the CRAG Relevance Grader. Good evidence needs no web search."""
     decision = state.get("crag_decision", "sufficient")
+    if decision == "unclear_question":
+        return "end"
     if decision == "ambiguous_web_augmented" and state.get("enable_web_search", True):
         return "external_web_search"
     if decision == "insufficient_web_fallback":  # if the web is not allowed, that step only says so

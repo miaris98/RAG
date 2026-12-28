@@ -299,6 +299,9 @@ class PipelineTrace(BaseModel):
         default=None,
         description="Passages that state different values. Null if DISAGREEMENT_CHECK is off or failed. Only a hint.",
     )
+    ask_back: Optional[Dict[str, Any]] = Field(
+        default=None, description="The `reason` and the `choices` if the app asked back instead of answering (ASK_BACK)."
+    )
     retry_count: int = 0
     critique_history: List[str] = Field(default_factory=list)
     session_id: Optional[str] = None
