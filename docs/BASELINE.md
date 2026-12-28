@@ -640,3 +640,71 @@ Both checks are off by default. They change no answer.
 - **It also lost passages.** Deleting the old vectors while Milvus was down also deleted the list of passages that still had to be stored. A test found it before it was committed.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).
+
+## Measured AI engineering, wave 5
+
+The last ten items of [specification 002](../specs/002-measured-ai-engineering/spec.md). The answers come from local models on one laptop. An AI wrote the questions, the wrong answers and the attacks, and local models graded the claims. No person has labelled anything in this section.
+
+### Where the facts get lost
+
+The [saved answers](../evals/reports/claims-dev.md) were split into single claims. They hold 46% of the facts that they should.
+
+| Of 47 missing facts | |
+| :-- | --: |
+| The search did not find them, by the checker | 37 |
+| ... confirmed by the marked quotes | 22 |
+| ... possible | 12 |
+| ... a mistake of the checker | 3 |
+| The model had them and left them out | 10 |
+
+No passage states 36% of what the answers claim. The checker is a small local model, and it was right in 83% of 96 known cases.
+
+**More context does not help this model.** With only the right passage, 82% of the answers were right. Five useless passages more cost 11 points (1 to 21), ten cost 9 (0 to 19). The model did [not overlook the middle](../evals/reports/useless-passages-dev.md) of its prompt.
+
+### Is a right answer luck?
+
+The agent got [26 questions fifteen times](../evals/reports/agent-reliability.md).
+
+| How it was asked | Always right in 5 tries | Four right in a row |
+| :-- | --: | --: |
+| The same words | 21 of 26 | 81% |
+| The same words, with a less strict choice of words by the model | 16 of 26 | 62% |
+| Other words with the same meaning (typos, no punctuation, polite words) | 11 of 26 | 46% |
+
+So the wording is the risk, not chance. One question fell from 5 of 5 to 0 of 5.
+
+### Can the judge be trusted?
+
+[Length, format and tone](../evals/reports/judge-preferences.md) changed at most 1 of 96 grades when the judge compares one answer with a reference answer, as this project does. With two answers side by side, it took the one shown first in 152 of 216 choices.
+
+### Three new options for answers
+
+All are off by default.
+
+| Option | Result | Price |
+| :-- | :-- | :-- |
+| `SPOTLIGHT=marked` puts a sign between the words of documents | [11% instead of 36%](../evals/reports/spotlight.md) of the planted orders worked | A prompt twice as long, and maybe fewer right answers (-12 points, -26 to 0) |
+| `ASK_BACK` asks what an unclear question means | Rules found [17 of 19](../evals/reports/unclear-questions.md) and asked 1 of 91 clear ones. The language model would have asked 88 of 91 | None, no model is asked |
+| `OPEN_PARTS` says which part of the question the documents do not answer | [All 60 open parts](../evals/reports/open-parts-dev.md) were found, but 87% of the questions that the documents answer completely got a wrong hint | One more search and one short reply for each part |
+
+### Speed
+
+- **[Where the time goes](../evals/reports/waiting-time-dev.md):** the first word is there after 1.1 s and the whole answer after 6.0 s (median). 4.6 s of that is writing.
+- **[A small model first](../evals/reports/cascade-dev.md):** passing 23% of the questions on to the larger model gives as many right answers in 4.1 s instead of 4.6 s, without the time to load a second model. The app does not use it.
+
+### Test questions without users
+
+A local model [wrote 80 questions](../evals/reports/synthetic-questions.md), each from one passage. Filters kept 40 of them. No person has read them, and no other report uses them.
+
+The filters were tried on questions with known mistakes first. They rejected 188 of 204 bad ones, but also 18 of 34 good ones. Rules find questions that point at a text or give the answer away. A wrong answer is hard to notice: 76% were rejected, against 53% of the good questions. So the new questions can show which search is better (both kinds put `hybrid_rrf` first and `sparse` last), but a person has to read them before they count as a test.
+
+### What did not work
+
+- **A broken reply was shown as an answer.** A model can write the same word again and again until its server stops it. After the change that reads replies word by word, the app showed this text. The study on useless passages ran into it on the same day. Now such a reply is never shown.
+- **That change also broke a test.** It was committed after running only the tests around it. The whole suite found it later.
+- **`OPEN_PARTS` is not usable with this model.** Of 42 wrong hints on real questions, 23 came from the search, which did not bring the evidence, and 19 from the model, which had the evidence and did not see it. Asking the model to copy the sentence with the answer did not help in a short try.
+- **Its first version searched for two topics at once.** It called almost every part unanswered. The strange result led to the mistake, and the measurement was repeated.
+- **The better passage is a misleading signal for a cascade.** Questions with a weak best passage gained nothing from the larger model.
+- **A line around foreign text did not stop any more orders** than no marks at all (34% and 36%).
+
+What is still missing is in the [Known Gaps](../README.md#known-gaps).

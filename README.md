@@ -45,6 +45,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.
 - **An MCP client can answer the confirmation by itself.** The server asks before it adds or erases a document, but it cannot check that a person clicked. Give write roles only to clients that you trust.
 - **The pipeline does not notice that a question needs the documents and the web.** If the documents look good enough, it does not search the web, so half of the answer is missing. The agent can use both.
+- **The agent depends on the wording.** It answered 21 of 26 questions right every time when they were repeated in the same words. With typing errors or other small changes it was only 11 ([measured](evals/reports/agent-reliability.md)).
 - **The app uses no fine-tuned model.** A grader and a reranker were trained with QLoRA and LoRA, but neither earned its place ([results](docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)).
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
@@ -357,7 +358,7 @@ The API measures these while it runs. Prometheus and Grafana show them:
 
 ## Features That Are Off by Default (Optional)
 
-Each one was tested, and the result is the reason why it is off. To turn one on, set it to `true` in `.env`.
+Each one was tested, and the result is the reason why it is off. To turn one on, set it to `true` in `.env`, or to the value in the table.
 
 | Setting | What it does | Why it is off |
 | :-- | :-- | :-- |
@@ -367,6 +368,9 @@ Each one was tested, and the result is the reason why it is off. To turn one on,
 | `DOCUMENT_HISTORY` | Answers questions about an earlier date (`as_of`) | It keeps replaced texts readable, and not everybody wants that |
 | `FEEDBACK_CANDIDATES` | Collects badly rated questions, so that a person can turn them into test questions | It stores questions of users for 30 days |
 | `CANARY_MARKS` | Stops an answer that copies the instructions or a restricted document | The effect on normal answers is not measured |
+| `SPOTLIGHT=marked` | Marks the text of documents, so that orders hidden in it work less often | Only 11% instead of 36% of the planted orders worked, but the prompt is twice as long and [answers may get worse](evals/reports/spotlight.md) |
+| `ASK_BACK` | Asks what is meant if a question names no subject or fits several versions of a document | It was right on [test questions that an AI wrote](evals/reports/unclear-questions.md). Nobody has tried it with real users |
+| `OPEN_PARTS` | Says below an answer which part of the question the documents do not answer | [87% of the questions](evals/reports/open-parts-dev.md) that the documents answer completely got a wrong hint |
 
 `TIME_BUDGET_MS` limits the time for one question. With 15000, the app gives up slow steps, so that each answer came [within 15 seconds](evals/reports/time-budget-dev.md) in the test.
 

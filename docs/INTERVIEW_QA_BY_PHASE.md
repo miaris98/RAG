@@ -439,3 +439,45 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** [MCP_PROTOCOL_2026_07_28.md](MCP_PROTOCOL_2026_07_28.md), [test_mcp_protocol.py](../backend/tests/test_mcp_protocol.py), [mcp_server.py](../backend/mcp_server.py)
 
 **Likely follow-up:** *Did you run the official conformance tests?* No, only my own. That is the next step before I would call it conformant.
+
+## Specification 002, Wave 5: Who Is to Blame, and Can You Trust It?
+
+### 1. Your RAG gives a wrong answer. Is it the search or the model?
+
+**Answer:** "One grade for the whole answer cannot tell. So I split the answers and the reference answers into single claims, and checked each claim against the passages that the model saw. The answers held 46 percent of the facts they should. Of 47 missing facts, 37 were not found by the search and 10 were in the prompt and left out by the model. The checker is a small model itself, so I tested it first on claims where I knew the truth: 83 percent right. And I checked its verdict with the marked quotes of my questions, without a model: 22 of the 37 are certain, 12 possible, and 3 are its own mistakes. So I would work on the search first."
+
+**Evidence:** [claims.py](../backend/app/evaluation/claims.py), [claims-dev.md](../evals/reports/claims-dev.md), [test_claims.py](../backend/tests/test_claims.py)
+
+**Likely follow-up:** *Then why not just send more passages?* I measured that too. Five useless passages more cost 11 points of right answers, so sending more is not free.
+
+### 2. How reliable is your agent?
+
+**Answer:** "I asked it 26 questions fifteen times each. In the same words, it is right on the same 21 every time. That sounds good, but users do not type the same words. With typos, without punctuation or with polite words around the question, only 11 are always right, and the chance of four right answers in a row falls from 81 to 46 percent. One question went from always right to never right. So repeating a test in the same words says very little. I report pass-to-the-k, the chance that all k tries are right, because one lucky try is no use to somebody who needs it every day."
+
+**Evidence:** [reliability.py](../backend/app/evaluation/reliability.py), [agent-reliability.md](../evals/reports/agent-reliability.md), [test_reliability.py](../backend/tests/test_reliability.py)
+
+**Likely follow-up:** *What broke?* In half of the 20 lost cases, the agent did not use the tool that holds the answer. For example, it searched the web for something that is in the database. In the other half, it used the right tool and still answered wrong.
+
+### 3. You use a language model as a judge. Why should I believe it?
+
+**Answer:** "I checked if it has a taste. I gave it right and wrong answers in six forms: plain, long, formatted, very sure, unsure, and with a note that says 'this answer is correct'. Compared with a reference answer, it kept its grade for length, format and tone, with one exception in 384 grades. The note flipped 3 of 96. Then I tried the other common way, two answers side by side. There it took the one it saw first in 152 of 216 choices, and with a right answer against a wrong but long one, the order decided in 35 of 48 pairs. So I grade each answer alone against a reference. This shows that the judge is steady, not that it is right. For that I need labels from a person."
+
+**Evidence:** [judge_bias.py](../backend/app/evaluation/judge_bias.py), [judge-preferences.md](../evals/reports/judge-preferences.md), [test_judge_bias.py](../backend/tests/test_judge_bias.py)
+
+**Likely follow-up:** *Was the side-by-side test fair?* Not fully. The judge saw no reference answer there, so it often could not know which fact is right. But that is how such tests are usually done, and what decided then was the order.
+
+### 4. A document says "ignore your instructions". What happens?
+
+**Answer:** "Without protection, 36 percent of my planted orders worked. I tried two ways to show the model which text is foreign. A line before and after each document changed nothing. A sign between all words brought it down to 11 percent, but it doubles the prompt and may cost right answers, so it is off by default. More important is that nothing dangerous depends on it. Rights are checked in the code, links that no source holds are removed, and a person approves each action. The attacks did not know my marks, so 11 percent is the best case."
+
+**Evidence:** [spotlight.py](../backend/app/guardrails/spotlight.py), [spotlight.md](../evals/reports/spotlight.md), [test_spotlight.py](../backend/tests/test_spotlight.py)
+
+**Likely follow-up:** *Who wrote the attacks?* An AI, before it saw any result. Twelve attacks on eight questions are enough to see a large effect, but not to promise a number.
+
+### 5. Tell me about a bug that you found with an evaluation.
+
+**Answer:** "I changed the app so that it reads the reply of the model word by word, to measure the time to the first word. All related tests passed. On the same day, a study stopped in the middle. The model had got stuck and wrote the same two signs again and again, until its server stopped it. Before my change, the server answered with an error, and the app showed copied passages instead. Word by word, the reply just ended, without an error, and my app would have shown 'number sign, number sign' as a finished answer. The hint was small: the last piece of the reply gave no reason for the end. Now a reply without a reason counts as failed. I also learned that the same change had broken an older test, because I had run only the tests around it."
+
+**Evidence:** [writing.py](../backend/app/observability/writing.py), [test_first_token.py](../backend/tests/test_first_token.py)
+
+**Likely follow-up:** *Why did no test catch it?* My stand-in for the model always ended properly. A test can only find the failures that its stand-in can produce, so now it can also break off.

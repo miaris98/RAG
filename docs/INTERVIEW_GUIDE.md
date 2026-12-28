@@ -91,6 +91,7 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 | **Pure-Stdlib HS256 JWT + Local `SecretsProvider`** | External Vault + OIDC IdP | Self-contained token verification (`jti` replay, `<=300s` TTL) without external auth servers | Assumes symmetric secret rotation is managed via environment/Vault in production |
 | **Rank-Based RRF + Cross-Encoder Calibration** | Linear score blending (`alpha * dense + beta * sparse`) | Scale-invariant across bounded cosine and unbounded BM25 scores | Reranking is the slow step: mean latency was 318 ms for `hybrid_rerank` against 12 ms for `hybrid_rrf` on a laptop CPU ([baseline](BASELINE.md)) |
 | **One collection for each embedding model** | Overwriting the vectors in place | A search takes the model and its vectors in one step, so 968 searches during a move mixed nothing, and the way back is the same step ([measured](../evals/reports/model-move.md)) | Twice the memory during the move, and slower searches while the new vectors are made |
+| **Fixed rules decide when to ask back** | Letting the language model decide | The rules asked back on 1 of 91 clear questions and found 17 of 19 unclear ones. The model would have asked back on 88 of the 91 ([measured](../evals/reports/unclear-questions.md)) | An AI wrote the unclear questions and the rules, so real users will ask in ways that the rules miss. Off by default (`ASK_BACK`) |
 | **Deterministic Extractive Fallback on LLM Failure** | Returning HTTP 500 when Ollama is down | Preserves `core_rag_available: true` (`L1_EXTRACTIVE_DEGRADED`) under outages or Chaos | Fallback answers are extractive/structured rather than abstractive prose |
 
 ---
@@ -107,6 +108,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
 - **No real user has taken part in an A/B test.** The method is checked with simulated traffic. In the web UI, one browser is one user, so somebody with two browsers joins twice. A caller of the API can choose any key.
 - **The monitor misses small changes** and needs 400 questions first. Alerts reach a person only if an address is set, and latency has no alert.
+- **The agent depends on the wording.** It was always right on 21 of 26 questions when they were repeated, but only on 11 when they were typed in another way ([measured](../evals/reports/agent-reliability.md)).
 - **The pipeline misses questions that need the documents and the web.** If the documents look good enough, `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py) skips the web.
 - **The CI workflow has not run on GitHub yet.** Its steps were only run locally.
 - **CI does not test the real models.** It uses substitutes for embeddings and reranking and no language model, so it can miss a drop in answer quality ([edd.yml](../.github/workflows/edd.yml)).
@@ -170,6 +172,14 @@ Phase 5 added A/B tests, a study of biased logs, and monitoring. **All its traff
 - **The alert works:** With the real API and the real Prometheus, normal traffic raised no alert, and injected drift did.
 - **The lesson to tell:** A monitor with a small window looks fine in a demo and is useless in practice. With 50 questions, 44 % of the checks were false alarms.
 
+After the phases came 50 smaller items in five waves ([specification 002](../specs/002-measured-ai-engineering/spec.md)). The five that make the best stories:
+
+- **Whose fault is a wrong answer?** The answers hold 46 % of the facts that they should. The checker blames the search for 37 of the 47 missing ones, and marked quotes confirm 22 of these for sure. The model left out 10. So better search comes before a better model.
+- **A repeated test says little about users:** The agent was always right on 21 of 26 questions in the same words, but only on 11 when they were typed in another way.
+- **More traffic from better locking:** Within 2 seconds, one process answered 30 % of the searches at 1.5 per second, and now all of them. Adding a document no longer blocks everybody else.
+- **Attack your own access rights:** 8,458 random questions found no forbidden passage. 13 planted mistakes showed that the test would have noticed one. Writing it uncovered two real holes.
+- **Say no with a number:** Smaller vectors, learned weights, other search models, corrected typos and a small model first were all measured, and none is on by default.
+
 ---
 
 ## 7. Upgrade Plan
@@ -184,3 +194,4 @@ Phases 0, 2, 3, 4 and 5 are done. Phase 1 is done except for one step: a person 
 | **3. MCP server** | Done | A server that MCP clients can connect to, tested with real clients and with attempts to gain more roles ([results](BASELINE.md#phase-3-mcp-server)). |
 | **4. LoRA/QLoRA** | Done, no model adopted | Fine-tune two small models and compare them with simple rules and larger prompted models ([results](BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)). |
 | **5. A/B tests and monitoring** | Done, with simulated traffic | A/B tests with a written plan, a comparison of three causal estimates, and monitoring with an alert for drift ([results](BASELINE.md#phase-5-ab-tests-causal-analysis-and-monitoring)). |
+| **50 measured items** | Done, several are off by default or not used | Attacks, erasure, load, crashes, other models and doubts about the evaluation itself ([results](BASELINE.md#measured-ai-engineering-wave-1), [list](../specs/002-measured-ai-engineering/tasks.md)). |
