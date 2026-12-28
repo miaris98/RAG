@@ -85,6 +85,15 @@ def test_a_bad_rating_over_the_api_becomes_a_candidate_with_its_documents(store,
     assert store.groups() == [], "the user changed their mind"
 
 
+def test_nobody_else_can_withdraw_or_change_a_rating(store):
+    trace_id = trace()
+    candidates.rated(trace_id, "down", "says rita", RITA)
+    for who in (MO, Caller()):
+        candidates.rated(trace_id, "up", "", who)
+        candidates.rated(trace_id, "down", "changed", who)
+    assert store.groups()[0].reasons == ["says rita"]
+
+
 def test_nothing_is_kept_unless_the_operator_wants_it(store, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "feedback_candidates", False)
     candidates.rated(trace(), "down", "wrong", RITA)
@@ -213,6 +222,16 @@ def test_everything_ends(store, tmp_path, monkeypatch):
     monkeypatch.setattr(candidates, "now", lambda: now + settings.candidate_days * 86_400 + 1)
     store.delete_expired()
     assert "wiki" not in on_disk(tmp_path).lower() and "comment" not in on_disk(tmp_path)
+
+
+def test_a_restart_deletes_what_has_ended_even_if_nobody_rates_any_more(store, tmp_path, monkeypatch):
+    candidates.rated(trace(), "down", "a comment", RITA)
+    now = candidates.now()
+    monkeypatch.setattr(candidates, "now", lambda: now + settings.candidate_days * 86_400 + 1)
+    monkeypatch.setattr(settings, "feedback_candidates", False)
+    monkeypatch.setattr(main, "start_background_worker", lambda: None)  # it would look for a real queue
+    with signed_client(main.app):
+        assert "wiki" not in on_disk(tmp_path).lower()
 
 
 def test_the_files_are_ignored_by_git():
