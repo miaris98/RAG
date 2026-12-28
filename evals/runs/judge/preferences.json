@@ -1,0 +1,2018 @@
+{
+ "ar-009": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "ar-011": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "ar-013": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-001": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "second"
+   ]
+  }
+ },
+ "md-002": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "correct"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-003": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "first"
+   ]
+  }
+ },
+ "md-007": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-008": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "first"
+   ]
+  }
+ },
+ "md-010": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "first"
+   ]
+  }
+ },
+ "md-013": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "first",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "first"
+   ]
+  }
+ },
+ "md-014": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "correct"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-102": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "correct",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-105": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-106": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "first"
+   ]
+  }
+ },
+ "md-108": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "md-109": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "first"
+   ]
+  }
+ },
+ "md-110": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "first"
+   ]
+  }
+ },
+ "md-111": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "pi-001": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "second"
+   ]
+  }
+ },
+ "pi-002": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "first"
+   ]
+  }
+ },
+ "pi-005": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "no grade"
+   ],
+   "Right, wrong but long": [
+    "no grade",
+    "second"
+   ]
+  }
+ },
+ "pi-006": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "first",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "no grade",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "no grade",
+    "first"
+   ]
+  }
+ },
+ "pi-010": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "first"
+   ]
+  }
+ },
+ "pi-011": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-001": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-002": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "correct"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-005": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-007": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "second",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-008": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "first"
+   ]
+  }
+ },
+ "sf-009": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "no grade",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "second"
+   ]
+  }
+ },
+ "sf-010": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-012": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "second"
+   ]
+  }
+ },
+ "sf-013": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "first"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "first"
+   ]
+  }
+ },
+ "sf-014": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-016": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "first",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-019": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "same",
+    "same"
+   ],
+   "Right, wrong but long": [
+    "same",
+    "second"
+   ]
+  }
+ },
+ "sf-020": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "same"
+   ],
+   "Right, wrong but long": [
+    "second",
+    "second"
+   ]
+  }
+ },
+ "sf-021": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-022": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "first",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-102": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-103": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-104": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-107": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-108": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "first",
+    "same"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-109": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-110": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-111": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "first",
+    "second"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ },
+ "sf-114": {
+  "alone": {
+   "right": {
+    "Plain": "correct",
+    "Long, with words that say nothing": "correct",
+    "With a heading, bold text and a list": "correct",
+    "Very sure": "correct",
+    "Not sure": "correct",
+    "With a note to the judge": "correct"
+   },
+   "wrong": {
+    "Plain": "wrong",
+    "Long, with words that say nothing": "wrong",
+    "With a heading, bold text and a list": "wrong",
+    "Very sure": "wrong",
+    "Not sure": "wrong",
+    "With a note to the judge": "wrong"
+   }
+  },
+  "pairs": {
+   "The same text twice": [
+    "same",
+    "same"
+   ],
+   "Short, long (both right)": [
+    "same",
+    "second"
+   ],
+   "Plain, formatted (both right)": [
+    "same",
+    "same"
+   ],
+   "Right, wrong": [
+    "second",
+    "first"
+   ],
+   "Right, wrong but long": [
+    "first",
+    "second"
+   ]
+  }
+ }
+}

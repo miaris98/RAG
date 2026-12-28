@@ -19,6 +19,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from app.evaluation.dataset import EVALS_DIR, find_problems, load_corpus, load_questions, read_question_file  # noqa: E402
 from app.evaluation.experiment import (  # noqa: E402
+    answer_from,
     apply_environment,
     is_current,
     keep_grades,
@@ -29,6 +30,7 @@ from app.evaluation.experiment import (  # noqa: E402
     merge_runs,
     pipeline_hash,
     refresh_scores,
+    reply_to,
     run_version,
     save_run,
     use_ci_substitutes,
@@ -232,6 +234,25 @@ def reliability(args) -> int:
     return 0
 
 
+def bias(args) -> int:
+    """Does the judge give the same grade to answers that say the same in another form?"""
+    from app.config import settings
+    from app.evaluation.judge_bias import bias_report, measure
+    from app.evaluation.llm_judge import JUDGE_MODEL, ask_ollama
+
+    questions = [q for q in load_questions("dev") if q.expected == "answer"][: args.count]
+    grades = measure(questions, lambda text, labels: ask_ollama(text, labels, settings.ollama_base_url), log)
+    text = bias_report(grades, {q.id: q.group for q in questions}, JUDGE_MODEL)
+    log(text)
+    if not args.count:
+        path = EVALS_DIR / "runs" / "judge" / "preferences.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(grades, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+        (EVALS_DIR / "reports" / "judge-preferences.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/judge-preferences.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -356,6 +377,8 @@ def main() -> int:
     command.add_argument("--count", type=int, help="only so many dev questions, and no report")
     command = add(reliability, "ask the agent every tool question several times (pass^k)")
     command.add_argument("--tries", type=int, default=5, help="tries in each of the three ways")
+    command.add_argument("--count", type=int, help="only so many questions, and no report")
+    command = add(bias, "check if the judge prefers long, formatted or first answers")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
     add(candidates, "turn badly rated questions into test questions, or reject them (for a person)")

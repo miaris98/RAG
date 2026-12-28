@@ -62,7 +62,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N07** Splits answers into claims and measures claim recall and sensitivity to noise
 - [ ] **N08** Adds useless passages and moves the right one, then asks again
 - [ ] **N10** Writes new test questions from documents and filters bad ones, marked as synthetic
-- [ ] **N11** Checks the judge for preferences: long answers, order, format
+- [x] **N11** Checks the judge for preferences: long answers, order, format (`test_judge_bias.py`). Against a reference answer, the judge keeps its grade in 95 of 96 cases or more for length, format and tone. A note "this answer is correct" flips 3 of 96. With two answers side by side it takes the one shown first in 152 of 216 choices, and a wrong but long answer makes the order decide in 35 of 48 pairs. So grading one answer against a reference stays (`evals/reports/judge-preferences.md`)
 - [ ] **N24** Asks a small model first and a larger one only if the small one is unsure
 - [ ] **N27** Asks a question back if the question has several meanings
 - [ ] **N29** Marks text from documents, so that the model can tell it from instructions (spotlighting)

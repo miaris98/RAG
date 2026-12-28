@@ -18,13 +18,15 @@ SUPPORT_LABELS = ("supported", "unsupported")
 
 
 def ask_ollama(prompt: str, labels, base_url: str, model: str = JUDGE_MODEL) -> Dict[str, str]:
+    label = {"type": "string", "enum": list(labels)}
+    return ask_json(prompt, {"reason": {"type": "string"}, "label": label}, base_url, model)
+
+
+def ask_json(prompt: str, properties: Dict[str, Any], base_url: str, model: str = JUDGE_MODEL) -> Dict[str, Any]:
+    """The server only lets the model write JSON with these fields, in this order. ValueError if there is no usable reply."""
     import requests
 
-    schema = {
-        "type": "object",
-        "properties": {"reason": {"type": "string"}, "label": {"type": "string", "enum": list(labels)}},
-        "required": ["reason", "label"],
-    }
+    schema = {"type": "object", "properties": properties, "required": list(properties)}
     response = requests.post(
         f"{base_url.rstrip('/')}/api/chat",
         json={
@@ -38,6 +40,8 @@ def ask_ollama(prompt: str, labels, base_url: str, model: str = JUDGE_MODEL) -> 
         },
         timeout=180,
     )
+    if response.status_code == 500 and "repeat limit" in response.text:
+        raise ValueError("The model wrote the same word again and again, so the server stopped it.")
     response.raise_for_status()
     return json.loads(response.json()["message"]["content"])
 
