@@ -73,6 +73,7 @@ class QualityMonitor:
         self._loaded = False
         self._first_vectors: List[List[float]] = []
         self._centre: Optional[List[float]] = None
+        self._made_by = ""  # the embedding model of the vectors above
         self._reference: Dict[str, List[float]] = {signal: [] for signal in (*SIGNALS, REFUSED)}
         self._current: Dict[str, Deque[float]] = {signal: deque(maxlen=WINDOW) for signal in (*SIGNALS, REFUSED)}
         self._refused: Deque[bool] = deque(maxlen=WINDOW)  # the last answers, also while the reference is being built
@@ -108,15 +109,21 @@ class QualityMonitor:
                 if not self._loaded:
                     self._load()
                 self._add(REFUSED, float(refused))
-            vector = _unit(ModelRegistry.get_embeddings().embed_query(question))
+            embedder = ModelRegistry.get_embeddings()
+            vector, model = _unit(embedder.embed_query(question)), self._model()
             with self._lock:
-                self._add_embedding(vector)
+                if ModelRegistry.get_embeddings() is embedder:  # or the model changed during the last two lines
+                    self._add_embedding(vector, model)
                 if score is not None:  # the agent can answer without a document search
                     self._add("retrieval_score", score)
         except Exception as error:
             print(f"[quality] a question was not counted: {error}")
 
-    def _add_embedding(self, vector: List[float]) -> None:
+    def _add_embedding(self, vector: List[float], model: str) -> None:
+        if model != self._made_by:  # distances of two models cannot be compared, so a new reference starts
+            self._centre, self._first_vectors, self._made_by = None, [], model
+            self._reference["query_embedding"] = []
+            self._current["query_embedding"].clear()
         if self._centre is not None:
             self._add("query_embedding", self._distance(vector))
             return
@@ -161,7 +168,7 @@ class QualityMonitor:
         if content["model"] != self._model():
             print("[quality] the embedding model has changed, so a new reference starts")
             return
-        self._centre = content["centre"]
+        self._centre, self._made_by = content["centre"], content["model"]
         self._reference.update(content["reference"])
 
     # --- the judge ---

@@ -12,6 +12,7 @@ Why this matters in Staff RAG Interviews:
 import math
 import threading
 import time
+import weakref
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -32,6 +33,7 @@ class SemanticCacheEntry:
     cache_key_scope: Tuple[str, Tuple[str, ...], str, bool, str, str]
     query_text: str
     query_vector: List[float]
+    made_by: Any  # a weak reference to the embedding model. The vectors of another one cannot be compared
     response_payload: Dict[str, Any]
     doc_ids: Set[str] = field(default_factory=set)
     created_at: float = field(default_factory=time.time)
@@ -102,6 +104,8 @@ class SemanticQueryCache:
             for entry in self._entries:
                 if entry.cache_key_scope != scope:
                     continue
+                if entry.made_by() is not embedder:
+                    continue
                 sim = _cosine(q_vec, entry.query_vector)
                 if sim >= self.similarity_threshold and sim > best_sim:
                     best_sim = sim
@@ -144,6 +148,7 @@ class SemanticQueryCache:
                     cache_key_scope=scope,
                     query_text=query,
                     query_vector=q_vec,
+                    made_by=weakref.ref(embedder),
                     response_payload={
                         "answer": response_payload["answer"],
                         "tools": list(response_payload.get("tools", [])),

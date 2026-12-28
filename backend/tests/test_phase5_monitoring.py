@@ -250,7 +250,7 @@ def test_an_old_reference_file_without_refusals_still_works(monitor):
 
 
 def test_a_failing_embedding_model_does_not_hide_refusals(monitor, monkeypatch):
-    monkeypatch.setattr(monitor, "_add_embedding", lambda vector: 1 / 0)
+    monkeypatch.setattr(monitor, "_add_embedding", lambda *_: 1 / 0)
     assert value_of(answers(monitor, 200, refused=2), "rag_refusal_reference") == pytest.approx(0.2, abs=0.01)
 
 

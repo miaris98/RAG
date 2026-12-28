@@ -112,6 +112,8 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/security/verify` | Validates `X-Service-Token` JWT signature, `iss`/`aud`/`exp`, and one-time `jti` replay cache (`401` on failure). |
 | `GET` | `/ops/feature-flags` | Returns Canary percentage feature flags, deterministic evaluation for `subject_key`, and active Blue-Green track. |
 | `POST` | `/ops/feature-flags` | Updates a Canary rollout percentage (`0–100%`) and/or switches `active_release_track` (`blue`/`green`/`canary`). |
+| `GET` | `/ops/embedding-move` | The embedding model in use, the other one during a move, and how many passages have no vector of it yet. For operators. |
+| `POST` | `/ops/embedding-move` | One `step` of the move to another embedding model while questions go on: `begin` with a `model` from `model_versions.json`, `switch` (also the way back), `finish` (deletes the vectors that are not in use). `409` says why a step is not possible now. |
 | `GET` | `/ops/chaos` | Returns gated Chaos Engineering controller status and injected fault/latency counters. |
 | `POST` | `/ops/chaos` | Configures controlled synthetic failure or latency injection for `ollama`, `duckduckgo`, `milvus`, `rabbitmq`, or `sql_opsbot`. |
 

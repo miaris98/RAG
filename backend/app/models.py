@@ -485,6 +485,13 @@ class FeatureFlagUpdateRequest(BaseModel):
     active_release_track: Optional[str] = Field(default=None, max_length=20)
 
 
+class EmbeddingMoveRequest(BaseModel):
+    """One step of the move to another embedding model, see retrieval/model_move.py."""
+
+    step: Literal["begin", "switch", "finish"]
+    model: str = Field(default="", max_length=200, description="Only for `begin`: a name from model_versions.json.")
+
+
 class ChaosConfigRequest(BaseModel):
     """P4.5 Gated Chaos Engineering fault injection configuration."""
 

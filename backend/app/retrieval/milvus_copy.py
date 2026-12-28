@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import socket
 import sqlite3
 import sys
@@ -34,6 +35,8 @@ INDEX, GROUPS, SEARCHED_GROUPS = "IVF_FLAT", 1024, 256
 METRIC = "IP"
 SAMPLE = 20  # so many stored vectors are compared with the embedding model after a start
 EVERYTHING = "*"
+# After a move to another embedding model, this second name shows which collection is in use. See model_move.py
+IN_USE = "__in_use"
 SHORT, LONG = ("title", "source", "section", "access_roles"), ("content", "parent_content", "metadata")
 LENGTHS = {
     **dict.fromkeys(("doc_id", "parent_id", "tenant_id"), 256),
@@ -55,7 +58,10 @@ def of_length_one(vector: List[float]) -> List[float]:
 
 
 class MilvusCopy:
-    def __init__(self, notes_path: Optional[str] = None):
+    def __init__(self, notes_path: Optional[str] = None, model: str = ""):
+        self.model = model  # empty: the one of the settings
+        self.collection = self._name_for(model)
+        self._moved = False
         self.connected = False
         self._notes_path = notes_path or settings.erasures_db
         self._notes: Optional[sqlite3.Connection] = None
@@ -87,17 +93,81 @@ class MilvusCopy:
         """Our chunk ids are texts, so the schema must say so. The short form of create_collection expects numbers."""
         from pymilvus import DataType
 
-        schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema = client.create_schema(auto_id=False, enable_dynamic_field=False, description=self.model)
         schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=256)
         schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=dimension)
         for name, length in LENGTHS.items():
             schema.add_field(field_name=name, datatype=DataType.VARCHAR, max_length=length)
         client.create_collection(
-            collection_name=settings.milvus_collection,
+            collection_name=self.collection,
             schema=schema,
             index_params=self._index_params(),
             timeout=3 * TIMEOUT_S,
         )
+        if self._moved:  # somebody has erased everything, and the second name with it
+            self._point_here(client)
+
+    # --- a move to another embedding model ---
+
+    @staticmethod
+    def _name_for(model: str) -> str:
+        base = settings.milvus_collection
+        return f"{base}__{re.sub(r'[^A-Za-z0-9]+', '_', model)}" if model else base
+
+    def for_model(self, model: str) -> "MilvusCopy":
+        """A place for the vectors of another model. It is empty, or a move that a restart ended has left some there."""
+        other = MilvusCopy(self._notes_path, model)
+        other._loaded = self._loaded  # False without Milvus. Then a move only happens in the memory
+        return other
+
+    def model_in_use(self) -> str:
+        """The model of the last move. Empty if there was none, or if Milvus does not answer."""
+
+        def look(client: Any) -> str:
+            name = settings.milvus_collection + IN_USE
+            self.collection, self.model = settings.milvus_collection, ""  # a move without Milvus does not count here
+            if client.has_collection(name, timeout=TIMEOUT_S):
+                facts = client.describe_collection(name, timeout=TIMEOUT_S)  # Milvus 2.3 has no describe_alias
+                self.collection, self.model, self._moved = facts["collection_name"], facts["description"], True
+            return self.model
+
+        return self._use(look) or ""
+
+    def use_this(self) -> bool:
+        """After a restart, the app takes this collection. False if Milvus lacks a passage or does not answer."""
+        with self._lock:
+            return self._settled and self._use(lambda client: self._point_here(client) or True) is True
+
+    def _point_here(self, client: Any) -> None:
+        name = settings.milvus_collection + IN_USE
+        change = client.alter_alias if client.has_collection(name, timeout=TIMEOUT_S) else client.create_alias
+        change(self.collection, name, timeout=TIMEOUT_S)
+        self._moved = True
+
+    def drop(self) -> bool:
+        """Deletes the vectors of a model that nobody uses any more. False if Milvus does not answer."""
+
+        def delete(client: Any) -> bool:
+            if client.has_collection(self.collection, timeout=TIMEOUT_S):
+                client.drop_collection(self.collection, timeout=TIMEOUT_S)
+            return True
+
+        with self._lock:
+            gone = not self._loaded or self._use(delete) is True
+            if gone:
+                self._waiting.clear()
+            return gone
+
+    def _collections(self, client: Any) -> List[str]:
+        """An erasure must reach the vectors of every model, also those that an ended move has left. A collection of
+        another program can have a similar name, but its description does not lead to that name."""
+
+        def is_ours(name: str) -> bool:
+            if not name.startswith(settings.milvus_collection + "__"):
+                return name == settings.milvus_collection
+            return name == self._name_for(client.describe_collection(name, timeout=TIMEOUT_S)["description"])
+
+        return [name for name in client.list_collections(timeout=TIMEOUT_S) if is_ours(name)]
 
     @staticmethod
     def _index_params() -> Any:
@@ -111,7 +181,7 @@ class MilvusCopy:
         """Makes a collection of an older version fit. False means that there is nothing to load."""
         from pymilvus import DataType
 
-        name = settings.milvus_collection
+        name = self.collection
         if not client.has_collection(name, timeout=TIMEOUT_S):
             return False
         fields = client.describe_collection(name, timeout=TIMEOUT_S)["fields"]
@@ -132,10 +202,9 @@ class MilvusCopy:
         client.load_collection(name, timeout=3 * TIMEOUT_S)
         return True
 
-    @staticmethod
-    def _fields(client: Any) -> List[str]:
+    def _fields(self, client: Any) -> List[str]:
         """A collection from before December 2026 has no field for the metadata."""
-        collection = client.describe_collection(settings.milvus_collection, timeout=TIMEOUT_S)
+        collection = client.describe_collection(self.collection, timeout=TIMEOUT_S)
         found = {field["name"] for field in collection["fields"]}
         return [name for name in FIELDS if name in found]
 
@@ -146,7 +215,7 @@ class MilvusCopy:
         if self._reachable():
             try:
                 self._connection = self._connection or self._client()
-                self._connection.has_collection(settings.milvus_collection, timeout=SEARCH_TIMEOUT_S)  # it may hang
+                self._connection.has_collection(self.collection, timeout=SEARCH_TIMEOUT_S)  # it may hang
                 self.connected = True
                 return action(self._connection)
             except Exception as error:
@@ -182,9 +251,11 @@ class MilvusCopy:
             return [row[0] for row in self._db().execute("SELECT doc_id FROM erasures ORDER BY since")]
 
     def _finish_erasures(self, client: Any) -> List[str]:
-        done, collection = [], settings.milvus_collection
+        done = []
         for doc_id in self._open_erasures():
-            if client.has_collection(collection, timeout=TIMEOUT_S):
+            if doc_id == EVERYTHING:
+                client.drop_alias(settings.milvus_collection + IN_USE, timeout=TIMEOUT_S)  # no error if there is none
+            for collection in self._collections(client):
                 if doc_id == EVERYTHING:
                     client.drop_collection(collection, timeout=TIMEOUT_S)
                     self._usable = True
@@ -210,11 +281,15 @@ class MilvusCopy:
     def erase(self, doc_id: str) -> str:
         with self._lock:
             self._note(doc_id)
+            self.forget_waiting(doc_id)
+            self._use(self._finish_erasures)
+            return "waiting for Milvus" if doc_id in self._open_erasures() else "erased"
+
+    def forget_waiting(self, doc_id: str) -> None:
+        with self._lock:
             for key, (chunk, _) in list(self._waiting.items()):
                 if doc_id in (chunk.doc_id, EVERYTHING):
                     del self._waiting[key]
-            self._use(self._finish_erasures)
-            return "waiting for Milvus" if doc_id in self._open_erasures() else "erased"
 
     # --- searching ---
 
@@ -231,7 +306,7 @@ class MilvusCopy:
         def ask(client: Any) -> Optional[List[Dict[str, float]]]:
             for groups in (SEARCHED_GROUPS, GROUPS):
                 answers = client.search(
-                    settings.milvus_collection,
+                    self.collection,
                     data=[of_length_one(vector) for vector in vectors],
                     # json.dumps, so that no name can add its own conditions to the filter
                     filter=f"tenant_id == {json.dumps(tenant_id)} and access_roles in {json.dumps(sorted(roles))}",
@@ -280,14 +355,14 @@ class MilvusCopy:
     def _store_waiting(self, client: Any) -> None:
         self._finish_late_erasures(client)  # first, or it would erase a document that was added again
         waiting = list(self._waiting.items())
-        if waiting and not client.has_collection(settings.milvus_collection, timeout=TIMEOUT_S):
+        if waiting and not client.has_collection(self.collection, timeout=TIMEOUT_S):
             self._create(client, len(waiting[0][1][1]))
         fields = self._fields(client) if waiting else []
         for start in range(0, len(waiting), BATCH):
             part = waiting[start : start + BATCH]
             rows = [{"id": key, "vector": of_length_one(vec), **self._row(chunk)} for key, (chunk, vec) in part]
             rows = [{name: row[name] for name in fields} for row in rows]
-            client.upsert(settings.milvus_collection, data=rows, timeout=TIMEOUT_S)
+            client.upsert(self.collection, data=rows, timeout=TIMEOUT_S)
             for key, _ in part:
                 del self._waiting[key]
 
@@ -304,6 +379,10 @@ class MilvusCopy:
             "new documents are not stored. Clear the corpus and add the documents again to change that.",
             file=sys.stderr,
         )
+
+    @property
+    def loaded(self) -> bool:
+        return self._loaded
 
     @property
     def _settled(self) -> bool:
@@ -329,7 +408,7 @@ class MilvusCopy:
         rows: List[Dict[str, Any]] = []
         if not self._loaded and EVERYTHING not in erased and self._prepare(client):
             parts = client.query_iterator(
-                settings.milvus_collection,
+                self.collection,
                 batch_size=BATCH,
                 output_fields=self._fields(client),
                 consistency_level="Strong",

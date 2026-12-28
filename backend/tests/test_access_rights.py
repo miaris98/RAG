@@ -67,6 +67,8 @@ OPERATIONS = [
     ("POST", "/evaluate", {"seed_golden_corpus": False}),
     ("POST", "/ops/feature-flags", {"flag_name": "x"}),
     ("POST", "/ops/chaos", {"enabled": False}),
+    ("GET", "/ops/embedding-move", None),
+    ("POST", "/ops/embedding-move", {"step": "finish"}),
     ("POST", "/discovery/register", {"service_name": "x", "instance_id": "1", "host": "h", "port": 1}),
     ("POST", "/discovery/heartbeat/x/1", None),
     ("POST", "/security/token", {"subject": "eve", "roles": ["admin"]}),

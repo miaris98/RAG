@@ -3,9 +3,12 @@
   python scripts/load_test.py measure after
   python scripts/load_test.py report
   python scripts/load_test.py budget
+  python scripts/load_test.py move --milvus-port 19531
 
 `measure` saves the numbers under a name, `report` compares everything that was saved. No language model is used.
 `budget` asks the dev questions with different time budgets. It simulates the language model.
+`move` changes the embedding model and goes back while questions arrive. It needs a Milvus only for this test, writes
+the corpus into collections of its own there and deletes them at the end.
 """
 
 import argparse
@@ -25,6 +28,7 @@ from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noq
 from app.evaluation.load import (  # noqa: E402
     Reply, arrivals, budget_report, budget_row, load_report, percentile, summarize,
 )  # fmt: skip
+from app.evaluation.move_study import Answer  # noqa: E402
 
 PORT = 8765
 RATES, SECONDS, GOAL = (1, 1.5, 2, 2.5, 3), 30, 2.0
@@ -35,14 +39,21 @@ BUDGETS = (2, 5, 15)  # seconds
 BUDGET_REPORT = EVALS_DIR / "reports" / "time-budget-dev.md"
 
 
-def index_the_corpus() -> dict:
+MOVE_REPORT = EVALS_DIR / "reports" / "model-move.md"
+MOVE_COLLECTION = "load_test_model_move"
+MOVE_TO = "BAAI/bge-small-en-v1.5"
+PHASE, FAST_SWITCHES = 60, 20  # seconds, switches there and back one after the other
+
+
+def index_the_corpus(documents: int = 10_000, **environment: str) -> dict:
     import evaluate as ev
     from app.evaluation.experiment import index_corpus
 
     version = ev.load_version("baseline")
     ev.apply_environment(version)
+    os.environ.update(environment)
     ev.use_real_models(EVALS_DIR / ".cache")
-    index_corpus(version, load_corpus())
+    index_corpus(version, load_corpus()[:documents])
     return version
 
 
@@ -95,6 +106,192 @@ def serve() -> None:
     import main
 
     uvicorn.run(main.app, host="127.0.0.1", port=PORT, log_level="error")
+
+
+def similarities_of(question: str, spaces: dict) -> dict:
+    """What each model says about the question and every passage, calculated here and not in Milvus."""
+    import numpy as np
+
+    result = {}
+    for model, (embedder, vectors) in spaces.items():
+        asked = np.asarray(embedder.embed_query(question), dtype=np.float32)
+        asked = asked / np.linalg.norm(asked)
+        result[model] = {passage: float(vector @ asked / np.linalg.norm(vector)) for passage, vector in vectors.items()}
+    return result
+
+
+async def ask_during_the_move(old: str) -> dict:
+    """Everything happens through the API. Returns the answers and when the steps began and ended."""
+    import httpx
+
+    from app.security.zero_trust import zero_trust_auth
+
+    questions = [question.question for question in load_questions("dev")][:QUESTIONS]
+    answers, switches, marks, start = [], [], {}, time.perf_counter()
+
+    def operator() -> dict:  # a token works for one request
+        return {"X-Service-Token": zero_trust_auth.issue_token("load-test", roles=["admin"], tenant_id="default")}
+
+    def now() -> float:
+        return time.perf_counter() - start
+
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{PORT}", timeout=60) as client:
+
+        async def ask(question: str, planned: float) -> Answer:
+            began = now()
+            try:
+                reply = await client.post("/retrieve", json={"query": question, "top_k": 5})
+                results = reply.raise_for_status().json()["results"]
+            except Exception as error:
+                print("no answer:", type(error).__name__, str(error)[:200], flush=True)
+                results = []
+            scores = {one["chunk_id"]: one["dense_score"] for one in results if one["dense_score"] is not None}
+            return Answer(question, planned, began, now(), scores, tuple(one["chunk_id"] for one in results))
+
+        async def step(name: str, **more) -> dict:
+            reply = await client.post("/ops/embedding-move", json={"step": name, **more}, headers=operator())
+            if reply.status_code != 200:
+                raise SystemExit(f"The step {name} failed: {reply.text[:300]}")
+            return reply.json()
+
+        async def state() -> dict:
+            return (await client.get("/ops/embedding-move", headers=operator())).raise_for_status().json()
+
+        async def switch() -> None:
+            began = now()
+            model = (await step("switch"))["in_use"]
+            switches.append((began, now(), model))
+
+        async def traffic(stop: asyncio.Event) -> None:
+            running = set()
+            for number, planned in enumerate(arrivals(1, 7200, seed=48)):
+                try:
+                    await asyncio.wait_for(stop.wait(), max(0.0, planned - now()))
+                    break
+                except asyncio.TimeoutError:
+                    running.add(asyncio.create_task(ask(questions[number % QUESTIONS], planned)))
+            answers.extend(await asyncio.gather(*running))
+
+        for _ in range(60):
+            try:
+                await client.get("/health")
+                break
+            except httpx.TransportError:
+                await asyncio.sleep(1)
+        for question in questions:  # loads what is only loaded once
+            await ask(question, now())
+        stop = asyncio.Event()
+        start = time.perf_counter()
+        asking = asyncio.create_task(traffic(stop))
+        await asyncio.sleep(PHASE)
+        marks["begin"] = now()
+        await step("begin", model=MOVE_TO)
+        marks["begun"] = now()
+        while (seen := await state())["missing"]:
+            print(f"{now():.0f} s: {seen['missing']} of {seen['passages']} missing {seen['error']}", flush=True)
+            await asyncio.sleep(10)
+        marks["ready"] = now()
+        await switch()
+        await asyncio.sleep(PHASE)
+        marks["back"] = now()
+        await switch()
+        await asyncio.sleep(PHASE)
+        marks["fast"] = now()
+        for _ in range(FAST_SWITCHES):
+            await switch()
+            await asyncio.sleep(1.5)
+        marks["stop"] = now()
+        stop.set()
+        await asking
+        error = (await state())["error"]
+    return {"answers": answers, "switches": switches, "marks": marks, "questions": questions, "error": error}
+
+
+def measure_move(port: str, documents: int) -> None:
+    """The API runs in a thread of this process, so that its vectors can be read afterwards."""
+    import threading
+
+    index_the_corpus(documents, MILVUS_PORT=port, MILVUS_COLLECTION=MOVE_COLLECTION)
+    import uvicorn
+
+    import main
+    from app.evaluation.move_study import could_use, made_by, move_report, row, MIXED
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.hybrid import model_move, retrieval_engine
+
+    old = ModelRegistry.embedding_model()
+    if not retrieval_engine.stats()["total_chunks"] or not retrieval_engine._stored.loaded:
+        raise SystemExit(f"There is no Milvus at port {port}.")
+    server = uvicorn.Server(uvicorn.Config(main.app, host="127.0.0.1", port=PORT, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    try:
+        run = asyncio.run(ask_during_the_move(old))
+        engine, marks, switches = retrieval_engine, run["marks"], run["switches"]
+        spaces = {
+            ModelRegistry.embedding_model(): (engine._embedder, engine._dense_vectors),
+            engine.other.model: (engine.other.embedder, engine.other.vectors),
+        }
+        similar = {question: similarities_of(question, spaces) for question in run["questions"]}
+        alone = {question: {} for question in run["questions"]}
+        for _ in range(2):
+            for question in alone:
+                alone[question][ModelRegistry.embedding_model()] = passages(question)[0]
+            model_move.switch()
+        right, engine._embedder = engine._embedder, engine.other.embedder  # a mix on purpose, only in this process
+        mixes = [(question, *passages(question)) for question in run["questions"]]
+        engine._embedder = right
+        by_similarity = [made_by(scores, similar[question]) == MIXED for question, _, scores in mixes]
+        by_passages = [found not in alone[question].values() for question, found, _ in mixes]
+        model_move.finish()
+    finally:
+        server.should_exit = True
+        delete_the_collections(port)
+    phases = (
+        ("Before the move", 0, "begin"), ("While the new vectors are made", "begin", "ready"),
+        ("After the switch", "ready", "back"), ("After the way back", "back", "fast"),
+        (f"{FAST_SWITCHES} switches, one after the other", "fast", "stop"),
+    )  # fmt: skip
+    times = {0: 0.0, **marks}
+    result = {
+        "old": old, "new": MOVE_TO, "passages": engine.stats()["total_chunks"], "cores": os.cpu_count(), "rate": 1,
+        "goal": GOAL, "questions": len(run["questions"]), "error": run["error"],
+        "rows": [
+            row(name, run["answers"], times[begin], times[end], similar, alone, switches, old, GOAL) for name, begin, end in phases
+        ],
+        "making_s": marks["ready"] - marks["begun"], "begin_s": marks["begun"] - marks["begin"],
+        "switches_s": [ended - began for began, ended, _ in switches],
+        "during_a_switch": sum(len(could_use(one.started, one.finished, switches, old)) > 1 for one in run["answers"]),
+        "same_passages": sum(set(both[old]) == set(both[MOVE_TO]) for both in alone.values()),
+        "control": {
+            "noticed": sum(map(max, by_similarity, by_passages)), "by_similarity": sum(by_similarity), "of": len(mixes),
+        },
+    }  # fmt: skip
+    print(json.dumps(result, indent=1), flush=True)
+    if documents < len(load_corpus()):
+        print(move_report(result))  # a trial changes no report
+        return
+    MOVE_REPORT.write_text(move_report(result), encoding="utf-8", newline="\n")
+    print(f"wrote {MOVE_REPORT.relative_to(ROOT)}")
+
+
+def passages(question: str) -> tuple:
+    """The passages in their order, and the similarity of those that the vector search found."""
+    from app.retrieval.hybrid import retrieval_engine
+
+    found = retrieval_engine.retrieve(queries=[question], top_k=5, promote_parents=True, user_roles=["public"])
+    scores = {one.chunk_id: one.dense_score for one in found if one.dense_score is not None}
+    return tuple(one.chunk_id for one in found), scores
+
+
+def delete_the_collections(port: str) -> None:
+    from pymilvus import MilvusClient
+
+    client = MilvusClient(uri=f"http://127.0.0.1:{port}")
+    for name in client.list_collections():
+        if name == MOVE_COLLECTION or name.startswith(f"{MOVE_COLLECTION}__"):
+            client.drop_collection(name)
+            print(f"deleted {name}", flush=True)
+    client.drop_alias(f"{MOVE_COLLECTION}__in_use")
 
 
 async def send_all(times, call) -> list:
@@ -186,9 +383,16 @@ def main() -> int:
     commands.add_parser("report", help="write the report")
     commands.add_parser("serve", help="used by measure")
     commands.add_parser("budget", help="ask the dev questions with different time budgets")
+    move = commands.add_parser("move", help="change the embedding model while questions arrive")
+    move.add_argument("--milvus-port", required=True, help="a Milvus on this computer that is only used for this test")
+    move.add_argument("--documents", type=int, default=10_000, help="fewer documents, for a short trial without a report")
     args = parser.parse_args()
     if args.command == "serve":
         serve()
+        return 0
+    if args.command == "move":
+        os.environ.setdefault("ZERO_TRUST_JWT_SECRET", os.urandom(32).hex())
+        measure_move(args.milvus_port, args.documents)
         return 0
     if args.command == "budget":
         os.environ.setdefault("ZERO_TRUST_JWT_SECRET", os.urandom(32).hex())

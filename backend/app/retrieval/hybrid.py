@@ -7,7 +7,8 @@
 - Stage 2: Cross-Encoder Joint Reranking + Calibrated Relevance Gating
 
 Many threads search at the same time. A search takes a snapshot of the index and needs no lock after that. Changes are
-made one after the other (`_writing`), and the searches only stop while the finished new index is put in place (`_lock`).
+made one after the other (`writing`), and the searches only stop while the finished new index is put in place (`_lock`).
+The snapshot also holds the embedding model and the collection in Milvus, because vectors of two models cannot be compared.
 """
 
 import math
@@ -29,6 +30,7 @@ from app.retrieval.entity_graph import EntityKnowledgeGraph, entity_graph, extra
 from app.retrieval.explain import SearchWatch
 from app.retrieval.history import DocumentHistory, Identity, NotInMilvus, Passage, identity_of, valid_from
 from app.retrieval.milvus_copy import EVERYTHING, SAMPLE, MilvusCopy, Stored, of_length_one, stored_roles
+from app.retrieval.model_move import LATE_WINDOW, ModelMove, MoveRefused, Space, vectors_for
 from app.retrieval.poisoning import limit_floods
 from app.retrieval.postprocessor import context_postprocessor
 from app.retrieval.reranker import CrossEncoderReranker, tokenize_content_words
@@ -107,7 +109,7 @@ class HybridRetrievalEngine:
     """Coordinates Pre-Filtered RBAC, Milvus Dense Search, BM25, Entity Graph, RRF, and Cross-Encoder Reranking."""
 
     def __init__(self):
-        self._writing = threading.RLock()  # always taken before _lock
+        self.writing = threading.RLock()  # always taken before _lock
         self._lock = threading.RLock()
         self._chunks_by_id: Dict[str, ChunkRecord] = {}
         self._shard_index: Dict[str, Set[str]] = {}
@@ -117,6 +119,8 @@ class HybridRetrievalEngine:
         self._index = self._index_of([])
         self._reranker = CrossEncoderReranker(relevance_threshold=settings.relevance_threshold)
         self._stored = MilvusCopy()
+        self._embedder: Any = None  # the model that made the vectors in the memory
+        self.other: Optional[Space] = None  # the vectors of a second model during a move, see model_move.py
         self._loaded_from: Optional[MilvusCopy] = None
         self._funnels = threading.local()
         self._history = DocumentHistory()
@@ -141,7 +145,7 @@ class HybridRetrievalEngine:
         if not chunks:
             return 0, 0
 
-        with self._writing:
+        with self.writing:
             self._load_stored_copy()
             for chk in chunks:
                 known = self._chunks_by_id.get(chk.chunk_id)
@@ -152,12 +156,12 @@ class HybridRetrievalEngine:
             if not new_chunks:
                 return 0, skipped
 
-            embedder = ModelRegistry.get_embeddings()
+            embedder = self._embedder = ModelRegistry.get_embeddings()
             texts = [c.content for c in new_chunks]
             vectors = embedder.embed_documents(texts)
 
             if document_context_text and document_context_text.strip():
-                doc_window = document_context_text.strip()[:2500]
+                doc_window = document_context_text.strip()[:LATE_WINDOW]
                 doc_vec = embedder.embed_documents([doc_window])[0]
                 alpha = max(0.05, min(0.5, float(late_chunking_alpha)))
                 blended_vectors: List[List[float]] = []
@@ -208,19 +212,21 @@ class HybridRetrievalEngine:
         A search does not wait if somebody else is adding a document. Only the first load after a start stops all.
         """
         first = self._loaded_from is not self._stored
-        if not (first or self._stored.behind) or not self._writing.acquire(blocking=wait or first):
+        if not (first or self._stored.behind) or not self.writing.acquire(blocking=wait or first):
             return
         try:
+            if not self._stored.loaded and (model := self._stored.model_in_use()):
+                self._start_with(model)
             stored = [one for one in self._stored.catch_up() if one[0].chunk_id not in self._chunks_by_id]
             if stored:
                 self._take_in(self._with_vectors_of_this_model(stored))
             self._loaded_from = self._stored
         finally:
-            self._writing.release()
+            self.writing.release()
 
     def _with_vectors_of_this_model(self, stored: List[Stored]) -> List[Stored]:
         """Somebody may have changed the embedding model. A sample shows it, and then all vectors are made again."""
-        embedder = ModelRegistry.get_embeddings()
+        embedder = self._embedder = ModelRegistry.get_embeddings()
         sample = stored[:: max(1, len(stored) // SAMPLE)][:SAMPLE]
         fresh = embedder.embed_documents([chunk.content for chunk, _ in sample])
         if all(
@@ -231,11 +237,101 @@ class HybridRetrievalEngine:
             return stored
         chunks = [chunk for chunk, _ in stored]
         renewed = list(zip(chunks, embedder.embed_documents([chunk.content for chunk in chunks])))
-        if len(fresh[0]) == len(stored[0][1]):
+        if len(fresh[0]) == len(stored[0][1]) and self._stored.model in ("", ModelRegistry.embedding_model()):
             self._stored.save(renewed)
         else:
             self._stored.refuse_vectors()
         return renewed
+
+    # --- a move to another embedding model, see model_move.py ---
+
+    def open_space(self, model: str, embedder: Any) -> None:
+        self._load_stored_copy()
+        with self.writing:
+            self.other = Space(model, embedder, self._stored.for_model(model))
+
+    def missing_in(self, space: Space) -> List[ChunkRecord]:
+        """The passages without a vector of this model, also those of old versions."""
+        with self._lock:
+            records = [self._chunks_by_id[cid] for cid in self._index.order]
+            records += [one.record for old in self._history.versions for one in old.passages]
+        return [record for record in records if record.chunk_id not in space.vectors]
+
+    def beginnings(self, chunks: Iterable[ChunkRecord]) -> Dict[str, str]:
+        """About the first 2500 letters of the documents with late chunking. Their whole text is not kept, so this puts
+        the passages together again."""
+        wanted = {chunk.doc_id for chunk in chunks if chunk.metadata.get("late_chunking_applied")}
+        if not wanted:
+            return {}
+        texts: Dict[str, Dict[str, None]] = {doc_id: {} for doc_id in wanted}
+        with self._lock:
+            old = [one.record for version in self._history.versions for one in version.passages]
+            for chunk in [*(self._chunks_by_id[cid] for cid in self._index.order), *old]:
+                if chunk.doc_id in wanted:
+                    texts[chunk.doc_id][chunk.parent_content] = None
+        return {doc_id: "\n\n".join(parts)[:LATE_WINDOW] for doc_id, parts in texts.items()}
+
+    def keep_in(self, space: Space, chunks: List[ChunkRecord], vectors: List[np.ndarray]) -> None:
+        """Without the passages that somebody has erased since the model began to read them."""
+        with self.writing:
+            if self.other is not space:
+                return
+            old = {one.record.chunk_id for version in self._history.versions for one in version.passages}
+            made = [(chunk, vector) for chunk, vector in zip(chunks, vectors)]
+            current = [(chunk, vector) for chunk, vector in made if chunk.chunk_id in self._chunks_by_id]
+            space.stored.save([(chunk, vector.tolist()) for chunk, vector in current])
+            space.vectors.update({chunk.chunk_id: vector for chunk, vector in current})
+            space.vectors.update({chunk.chunk_id: vector for chunk, vector in made if chunk.chunk_id in old})
+
+    def change_model(self) -> None:
+        """Puts the other model in the place of the current one. The caller holds `writing`, and no vector is missing."""
+        new = self.other
+        if self._stored.loaded and not new.stored.use_this():
+            raise MoveRefused("Milvus does not answer or lacks a passage of the other model. Try again later.")
+        self.other = self._put_in_place(new)
+
+    def _put_in_place(self, new: Space) -> Space:
+        """Everything is prepared first. A search sees either all of the old model or all of the new one."""
+        order = self._index.order
+        index = self._index._replace(vectors=np.stack([new.vectors[cid] for cid in order])) if order else self._index
+        clusters: Dict[str, Set[str]] = {}
+        names = {}
+        for cid in order:
+            chk = self._chunks_by_id[cid]
+            names[cid] = compute_semantic_id(f"{chk.title} {chk.content}", new.vectors[cid].tolist(), chk.entities)
+            clusters.setdefault(names[cid], set()).add(cid)
+        old = Space(ModelRegistry.embedding_model(), self._embedder, self._stored, self._dense_vectors)
+        versions = []
+        for version in self._history.versions:
+            old.vectors.update({one.record.chunk_id: one.vector for one in version.passages})
+            passages = tuple(one._replace(vector=new.vectors[one.record.chunk_id]) for one in version.passages)
+            versions.append(version._replace(passages=passages))
+        with self._lock:
+            self._index, self._dense_vectors, self._embedder = index, new.vectors, new.embedder
+            self._stored, self._loaded_from = new.stored, new.stored
+            self._history.versions, self._semantic_clusters = tuple(versions), clusters
+            for cid, name in names.items():
+                self._chunks_by_id[cid].semantic_id = name
+            ModelRegistry.use_embeddings(new.model, new.embedder)
+        return old
+
+    def _start_with(self, model: str) -> None:
+        """After a restart, Milvus says which model made its vectors. EMBEDDING_MODEL may still name the one before."""
+        if model == ModelRegistry.embedding_model():
+            return
+        try:
+            space = Space(model, ModelRegistry.load_embeddings(model), self._stored)
+        except Exception as error:  # the memory then makes new vectors with the other model
+            print(f"[HybridRetrievalEngine] The passages were moved to {model}, which does not load: {error}")
+            return
+        print(f"[HybridRetrievalEngine] The passages were moved to {model}, so this model is used.")
+        chunks = [self._chunks_by_id[cid] for cid in self._index.order]  # added while Milvus did not answer
+        if chunks:
+            made = vectors_for(chunks, self.beginnings(chunks), space.embedder)
+            space.vectors.update({chunk.chunk_id: vector for chunk, vector in zip(chunks, made)})
+            self._stored.save([(chunk, vector.tolist()) for chunk, vector in zip(chunks, made)])
+        self._put_in_place(space)
+        self.other = None  # a move that began without Milvus
 
     @staticmethod
     def _similar_in_memory(index: Index, vector: List[float], ids: Collection[str], limit: int) -> Dict[str, float]:
@@ -250,14 +346,14 @@ class HybridRetrievalEngine:
         vectors: List[List[float]],
         authorized: Dict[str, ChunkRecord],
         tenant_id: str,
-        milvus_can_filter: bool,
+        stored: Optional[MilvusCopy],
     ) -> Tuple[List[Ranking], str]:
-        """For each vector the most similar passages, and where they were searched."""
+        """For each vector the most similar passages, and where they were searched. `stored`: None if Milvus cannot filter."""
         limit, found = SPARE * settings.retrieval_top_k_dense, None
-        extra = authorized.keys() & self._stored.not_stored  # Milvus does not have these
-        if milvus_can_filter:
+        extra = authorized.keys() & stored.not_stored if stored else set()  # Milvus does not have these
+        if stored:
             roles = {stored_roles(chk) for chk in authorized.values()}
-            found = self._stored.search(vectors, tenant_id, roles, authorized.keys() - extra, limit)
+            found = stored.search(vectors, tenant_id, roles, authorized.keys() - extra, limit)
         where = "memory" if found is None else "milvus"
         if found is None:
             found = [self._similar_in_memory(index, vector, authorized, limit) for vector in vectors]
@@ -345,7 +441,7 @@ class HybridRetrievalEngine:
         substage_latencies: Dict[str, float] = {}
         t_rbac = time.perf_counter()
         with self._lock:
-            index = self._index
+            index, stored, embedder = self._index, self._stored, self._embedder
             authorized, routed_shards, pruned_shards_count = self._authorized_chunk_ids(
                 tenant_id, user_roles, semantic_id_prefix=semantic_id_prefix
             )
@@ -424,8 +520,7 @@ class HybridRetrievalEngine:
 
             try:
                 # Not in the slot: the searches wait for each other here, and a slot is lost after 0.2 s
-                embedder = ModelRegistry.get_embeddings()
-                vectors = [embedder.embed_query(q) for q in clean_queries]
+                vectors = [(embedder or ModelRegistry.get_embeddings()).embed_query(q) for q in clean_queries]
                 with bulkhead_registry.get("milvus_vector").slot(timeout_sec=0.2):
                     chaos_controller.maybe_inject("milvus")
                     rankings, dense_search_in = self._dense_rankings(
@@ -433,7 +528,7 @@ class HybridRetrievalEngine:
                         vectors,
                         authorized,
                         tenant_id,
-                        milvus_can_filter=not semantic_id_prefix,  # it does not know the semantic ids
+                        stored=None if semantic_id_prefix else stored,  # Milvus does not know the semantic ids
                     )
                 for ranking in rankings:
                     best = self._best(ranking, authorized, settings.retrieval_top_k_dense)
@@ -700,7 +795,7 @@ class HybridRetrievalEngine:
         past._graph, past._stored, past._reranker = EntityKnowledgeGraph(), NotInMilvus(), self._reranker
         past._loaded_from, past._moment = past._stored, datetime.fromisoformat(as_of).timestamp()
         with self._lock:
-            index, records = self._index, dict(self._chunks_by_id)
+            index, records, past._embedder = self._index, dict(self._chunks_by_id), self._embedder
             allowed = self._authorized_chunk_ids(tenant_id, user_roles)[0]
             forbidden = {identity_of(chk) for cid, chk in records.items() if cid not in allowed}
             old = self._history.at(past._moment, {identity_of(chk) for chk in allowed.values()} - forbidden)
@@ -803,13 +898,23 @@ class HybridRetrievalEngine:
 
         Its old versions go too. With `keep_until`, the document is replaced at that time and becomes an old version.
         """
-        with self._writing:
+        with self.writing:
             self._load_stored_copy()
             old = self._history.erase(doc_id, self._identities(doc_id)) if keep_until is None else 0
-            return old + self._remove_from_memory(doc_id, keep_until), self._stored.erase(doc_id)
+            removed = self._remove_from_memory(doc_id, keep_until)
+            if self.other:
+                self.other.stored.forget_waiting(doc_id)
+                self._forget_vectors()
+            return old + removed, self._stored.erase(doc_id)
+
+    def _forget_vectors(self) -> None:
+        """The vectors of the other model, of passages that are no longer there."""
+        old = {one.record.chunk_id for version in self._history.versions for one in version.passages}
+        for cid in [cid for cid in self.other.vectors if cid not in self._chunks_by_id and cid not in old]:
+            del self.other.vectors[cid]
 
     def _remove_from_memory(self, doc_id: str, keep_until: Optional[float] = None) -> int:
-        with self._writing:
+        with self.writing:
             gone = {cid for cid, chk in self._chunks_by_id.items() if chk.doc_id == doc_id}
             if not gone:
                 return 0
@@ -906,13 +1011,13 @@ class HybridRetrievalEngine:
             return documents
 
     def clear_everywhere(self) -> str:
-        """Also clears the copy in Milvus. Tests and evaluations call clear(), which must not touch it."""
-        with self._writing:
+        """Also clears the copy in Milvus and ends a move. Tests and evaluations call clear(), which must not touch it."""
+        with self.writing:
             self.clear()
             return self._stored.erase(EVERYTHING)
 
     def clear(self) -> None:
-        with self._writing, self._lock:
+        with self.writing, self._lock:
             self._chunks_by_id.clear()
             self._shard_index.clear()
             self._semantic_clusters.clear()
@@ -920,8 +1025,10 @@ class HybridRetrievalEngine:
             self._words.clear()
             self._index = self._index_of([])
             self._stored.forget()
+            self._embedder = self.other = None
             self._history.clear()
             entity_graph.clear()
 
 
 retrieval_engine = HybridRetrievalEngine()
+model_move = ModelMove(retrieval_engine)

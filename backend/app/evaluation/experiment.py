@@ -40,6 +40,7 @@ LLM_TIMEOUT_S = 180
 ISOLATED_ENV = {
     "MILVUS_HOST": "127.0.0.1",
     "MILVUS_PORT": "1",
+    "RABBITMQ_PORT": "1",
     "LANGFUSE_PUBLIC_KEY": "",
     "LANGFUSE_SECRET_KEY": "",
     "ENABLE_GLINER_PII": "false",  # this large model would take hours on the corpus; the regex rules stay on

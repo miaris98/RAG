@@ -13,6 +13,7 @@ from api_client import signed_client
 from pymilvus import DataType
 
 import main
+from app.config import settings
 from app.data.erasure import erase_document
 from app.guardrails.audit import audit_logger
 from app.ingestion.pipeline import ingestion_pipeline
@@ -33,7 +34,13 @@ class FakeMilvus:
 
     def has_collection(self, name, timeout):
         """No call may leave the timeout out: the client then waits for hours if Milvus hangs."""
-        return self.rows is not None
+        return self.rows is not None and not name.endswith(milvus_copy.IN_USE)
+
+    def list_collections(self, timeout):
+        return [] if self.rows is None else [settings.milvus_collection]
+
+    def drop_alias(self, alias, timeout):
+        pass  # Milvus 2.3 does not complain if there is none
 
     def describe_collection(self, name, timeout):
         return {"fields": [{"name": field, "type": self.id_type} for field in self.fields]}

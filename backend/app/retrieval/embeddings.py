@@ -109,10 +109,27 @@ class ModelRegistry:
     _lock = threading.Lock()
     _embeddings = None
     _embeddings_backend: str = "uninitialized"
+    _embedding_model: str = ""  # set by a move to another model, see model_move.py
     _reranker = None
     _reranker_backend: str = "uninitialized"
     reranker_gate = ModelGate()
     _llm = None
+
+    @classmethod
+    def embedding_model(cls) -> str:
+        return cls._embedding_model or settings.embedding_model
+
+    @staticmethod
+    def load_embeddings(name: str) -> SharedEmbeddings:
+        from langchain_huggingface import HuggingFaceEmbeddings
+
+        return SharedEmbeddings(HuggingFaceEmbeddings(model_name=name, model_kwargs={"revision": pinned_revision(name)}))
+
+    @classmethod
+    def use_embeddings(cls, name: str, embedder: Any) -> None:
+        with cls._lock:
+            cls._embeddings, cls._embedding_model = embedder, name
+            cls._embeddings_backend = f"HuggingFaceEmbeddings({name})"
 
     @classmethod
     def get_embeddings(cls):
@@ -121,11 +138,7 @@ class ModelRegistry:
             with cls._lock:
                 if cls._embeddings is None:
                     try:
-                        from langchain_huggingface import HuggingFaceEmbeddings
-
-                        version = {"revision": pinned_revision(settings.embedding_model)}
-                        model = HuggingFaceEmbeddings(model_name=settings.embedding_model, model_kwargs=version)
-                        cls._embeddings = SharedEmbeddings(model)
+                        cls._embeddings = cls.load_embeddings(settings.embedding_model)
                         cls._embeddings_backend = f"HuggingFaceEmbeddings({settings.embedding_model})"
                     except Exception as exc:
                         print(f"[ModelRegistry] Falling back to DeterministicFallbackEmbeddings: {exc}")
@@ -172,7 +185,7 @@ class ModelRegistry:
     def status(cls) -> dict:
         """Returns diagnostic metadata about currently loaded models."""
         return {
-            "embedding_model": settings.embedding_model,
+            "embedding_model": cls.embedding_model(),
             "embeddings_backend": cls._embeddings_backend,
             "reranker_model": settings.reranker_model,
             "reranker_backend": cls._reranker_backend,

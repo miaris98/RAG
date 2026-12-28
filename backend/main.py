@@ -45,6 +45,7 @@ from app.models import (
     CDCEventRequest,
     ChaosConfigRequest,
     DocumentInput,
+    EmbeddingMoveRequest,
     EvaluationRequest,
     FeatureFlagUpdateRequest,
     OrchestrateRequest,
@@ -87,7 +88,8 @@ from app.security.access import (
 from app.security.zero_trust import MCP_AUDIENCE
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.explain import ExplainRequest, explain_search
-from app.retrieval.hybrid import retrieval_engine
+from app.retrieval.hybrid import model_move, retrieval_engine
+from app.retrieval.model_move import MoveRefused
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.prefix_cache import prefix_cache
 from app.retrieval.semantic_cache import semantic_cache
@@ -800,6 +802,29 @@ def update_progressive_delivery_feature_flag(req: FeatureFlagUpdateRequest):
         return feature_flags.snapshot()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/ops/embedding-move", dependencies=[Depends(operator)])
+def get_embedding_move():
+    """Which embedding model is in use, and how far the move to another one is."""
+    return model_move.status()
+
+
+@app.post("/ops/embedding-move")
+def step_of_embedding_move(req: EmbeddingMoveRequest, who: Caller = Depends(operator)):
+    """Moves to another embedding model while the app answers questions: `begin`, `switch` (also the way back), `finish`."""
+    try:
+        state = {"begin": lambda: model_move.begin(req.model), "switch": model_move.switch, "finish": model_move.finish}[req.step]()
+    except MoveRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit_logger.log_event(
+        event_type="embedding_move",
+        actor_tenant=who.tenant_id,
+        actor_roles=list(who.roles),
+        summary=f"Step '{req.step}': {state['in_use']} is in use, the other model is {state['other']}",
+        metadata=state,
+    )
+    return state
 
 
 @app.get("/ops/chaos")
