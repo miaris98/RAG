@@ -113,6 +113,19 @@ def test_the_new_scores_get_the_range_of_the_old_ones_and_keep_their_order():
     assert mc.same_range([3.0, 3.0], [1.0, 2.0])(3.0) == 1.5
 
 
+def test_a_question_for_colbert_has_its_mark_and_is_filled_with_masks_that_the_model_does_not_read():
+    ids, read = mc.late_question([5, 6, 7])
+    assert ids[:5] == [mc.CLS, mc.QUESTION_MARK, 5, 6, 7] and ids[5] == mc.SEP
+    assert len(ids) == len(read) == 32 and set(ids[6:]) == {mc.MASK} and read == [1] * 6 + [0] * 26
+    assert len(mc.late_question(list(range(200, 240)))[0]) == 48, "the next multiple of 16"
+
+
+def test_a_passage_for_colbert_is_cut_and_punctuation_gets_no_vector():
+    ids, kept = mc.late_passage([5, 9, 6], skipped={9})
+    assert ids == [mc.CLS, mc.PASSAGE_MARK, 5, 9, 6, mc.SEP] and kept == [0, 1, 2, 4, 5]
+    assert len(mc.late_passage(list(range(1000)), skipped=set())[0]) == mc.LATE_LONGEST
+
+
 # --- time and length ---
 
 

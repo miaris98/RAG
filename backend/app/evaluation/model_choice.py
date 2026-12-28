@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from statistics import median
-from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -149,6 +149,24 @@ class LearnedWordSearch:
 
 
 # --- late interaction ---
+
+
+CLS, SEP, MASK, QUESTION_MARK, PASSAGE_MARK = 101, 102, 103, 1, 2  # numbers of the tokens in the vocabulary of BERT
+LATE_LONGEST = 512
+
+
+def late_question(tokens: Sequence[int]) -> Tuple[List[int], List[int]]:
+    """The tokens for ColBERT, and which of them the model reads. The masks at the end get vectors too: the model learned
+    to put words there that would fit. The length is 32 or the next multiple of 16, as the model card recommends."""
+    ids = [CLS, QUESTION_MARK, *tokens[: LATE_LONGEST - 3], SEP]
+    empty = max(32, -(-len(ids) // 16) * 16) - len(ids)
+    return ids + [MASK] * empty, [1] * len(ids) + [0] * empty
+
+
+def late_passage(tokens: Sequence[int], skipped: Collection[int]) -> Tuple[List[int], List[int]]:
+    """The tokens for ColBERT, and the places that get a vector. Punctuation gets none."""
+    ids = [CLS, PASSAGE_MARK, *tokens[: LATE_LONGEST - 3], SEP]
+    return ids, [place for place, token in enumerate(ids) if token not in skipped]
 
 
 def maxsim(question: np.ndarray, passage: np.ndarray) -> float:
