@@ -13,6 +13,7 @@ from app.agent.operations import Caller
 from app.config import RAGSettings, settings
 from app.guardrails.audit import audit_logger
 from app.ingestion import entry_check
+from app.ingestion.pdf_parser import extract_structured_markdown_from_pdf
 from app.ingestion.quality import Finding, check_pages, check_text, similarity, sketch
 from app.retrieval.hybrid import retrieval_engine
 from app.worker.consumer import JOBS
@@ -297,6 +298,13 @@ def test_a_pdf_reports_its_empty_pages(api):
     assert result["pdf_parser_backend"] == "pypdf"
     [finding] = result["document_check"]["findings"]
     assert (finding["kind"], finding["place"]) == ("empty_page", "page 2")
+
+
+def test_the_pages_after_an_empty_one_keep_their_numbers():
+    """A source names the page, so a reader would look at the wrong one."""
+    parsed = extract_structured_markdown_from_pdf(pdf_of(CLEAN, "", CLEAN.upper()))
+    assert parsed["page_count"] == 3
+    assert [line for line in parsed["markdown"].splitlines() if line.startswith("## ")] == ["## Page 1", "## Page 3"]
 
 
 # --- the setting ---

@@ -73,7 +73,6 @@ def extract_structured_markdown_from_pdf(pdf_bytes: bytes, filename: str = "docu
     if not pdf_bytes:
         raise ValueError("Uploaded PDF payload is empty.")
 
-    pages_raw: List[str] = []
     pages: List[str] = []
     backend = "pypdf"
     try:
@@ -87,31 +86,30 @@ def extract_structured_markdown_from_pdf(pdf_bytes: bytes, filename: str = "docu
             except TypeError:
                 txt = page.extract_text() or ""
             pages.append(txt)
-            if txt.strip():
-                pages_raw.append(txt)
     except Exception:
-        backend = "pure_python_fallback"
-        pages_raw = _extract_pages_fallback(pdf_bytes)
+        pages = []
 
-    if not pages_raw:
-        pages_raw = _extract_pages_fallback(pdf_bytes)
+    if not any(page.strip() for page in pages):
+        pages = _extract_pages_fallback(pdf_bytes)
         backend = "pure_python_fallback"
 
-    if not pages_raw:
+    if not pages:
         raise ValueError(f"No extractable text found in PDF '{filename}'.")
 
     md_sections: List[str] = [f"# {filename}"]
     total_tables = 0
-    for page_num, raw_text in enumerate(pages_raw, start=1):
+    for page_num, raw_text in enumerate(pages, start=1):
+        if not raw_text.strip():
+            continue  # it still counts, so that the next page keeps its number
         structured_body, t_count = _reconstruct_layout_and_tables(raw_text)
         total_tables += t_count
         md_sections.append(f"## Page {page_num}\n{structured_body}")
 
     return {
         "filename": filename,
-        "page_count": len(pages_raw),
+        "page_count": len(pages),
         "tables_detected": total_tables,
         "parser_backend": backend,
         "markdown": "\n\n".join(md_sections),
-        "pages": pages if backend == "pypdf" else pages_raw,  # also the empty ones
+        "pages": pages,  # also the empty ones
     }
