@@ -193,7 +193,8 @@ def mcp(args) -> int:
 
 
 def _need_a_person() -> None:
-    if not sys.stdin.isatty():
+    # The output too: on Windows the empty device NUL says that it is a terminal
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise SystemExit("This command is for a person at a terminal. An AI agent must not give human labels.")
 
 
@@ -202,6 +203,22 @@ def review(args) -> int:
 
     _need_a_person()
     log(str(review_questions(EVALS_DIR / "questions" / f"{args.split}.jsonl")))
+    return 0
+
+
+def candidates(args) -> int:
+    from app.evaluation.candidates import CandidateStore, review_candidates
+
+    _need_a_person()
+    store = CandidateStore()
+    if store.unused:
+        log("There are no candidates here. FEEDBACK_CANDIDATES_DB must name the file of the app, and the app only")
+        log("writes one with FEEDBACK_CANDIDATES=true. With Docker it is backend/feedback_candidates.sqlite.")
+        return 1
+    result = review_candidates(store)
+    log(f"{result}. Accepted questions are in {store.accepted_file} and still count for nothing.")
+    log("Copy the value of `question` as one line into a file in evals/questions, give it a free id, and then run:")
+    log("python scripts/evaluate.py validate, and python scripts/evaluate.py review")
     return 0
 
 
@@ -281,6 +298,7 @@ def main() -> int:
     command = add(speed, "compare the speed of the agent and the fixed pipeline, taking turns")
     command.add_argument("--count", type=int, default=16, help="number of dev questions")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
+    add(candidates, "turn badly rated questions into test questions, or reject them (for a person)")
     command = add(label, "label answers to check the LLM judge (for a person)")
     command.add_argument("--count", type=int, default=50)
     command = add(agreement, "how well the LLM judge agrees with the human labels")

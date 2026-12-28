@@ -76,8 +76,9 @@ class Question(BaseModel):
     check_sql: str = Field(default="", description="A query on the live database whose result proves the reference answer.")
     web_results: str = Field(default="", description="Simulated web search results, used instead of the internet.")
     drafted_by: str = "claude"
-    # Only a person may approve or reject. "ai_checked" means that an AI read the question again.
-    review: Literal["pending", "ai_checked", "approved", "rejected"] = "pending"
+    # Only a person may approve or reject. "ai_checked" means that an AI read the question again. "candidate" comes from
+    # a bad rating, see candidates.py, and does not count before a person approves it.
+    review: Literal["candidate", "pending", "ai_checked", "approved", "rejected"] = "pending"
     notes: str = ""
 
 
@@ -137,9 +138,9 @@ def read_question_file(path: Path) -> List[Question]:
 
 
 def load_questions(split: Split, evals_dir: Path = EVALS_DIR) -> List[Question]:
-    """Loads one split without the questions that a person rejected."""
+    """Loads one split without the questions that a person rejected or has not approved as a candidate yet."""
     questions = read_question_file(evals_dir / "questions" / f"{split}.jsonl")
-    return [q for q in questions if q.review != "rejected"]
+    return [q for q in questions if q.review not in ("rejected", "candidate")]
 
 
 def questions_hash(questions: Iterable[Question]) -> str:

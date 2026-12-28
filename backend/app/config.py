@@ -82,6 +82,14 @@ class RAGSettings:
     experiment: str = field(default_factory=lambda: os.getenv("EXPERIMENT", ""))
     experiments_db: str = field(default_factory=lambda: os.getenv("EXPERIMENTS_DB", "experiments.sqlite"))
 
+    # Keeps badly rated questions as candidates for test questions, see evaluation/candidates.py. Off by default, because
+    # it writes questions of users to the disk for a new purpose, and the operator has to decide that.
+    feedback_candidates: bool = field(default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES", "false").lower() == "true")
+    feedback_candidates_db: str = field(
+        default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES_DB", "feedback_candidates.sqlite")
+    )
+    candidate_days: float = field(default_factory=lambda: float(os.getenv("FEEDBACK_CANDIDATE_DAYS", "30")))
+
     # Own prices of models, in the form of app/observability/model_prices.json. Empty: only the built-in list.
     model_prices_file: str = field(default_factory=lambda: os.getenv("MODEL_PRICES_FILE", ""))
 

@@ -168,7 +168,7 @@ def review_questions(
 ) -> Dict[str, int]:
     """Lets a person approve or reject the drafted questions. Saves after each decision."""
     questions = read_question_file(path)
-    waiting = [q for q in questions if q.review in ("pending", "ai_checked")]
+    waiting = [q for q in questions if q.review in ("candidate", "pending", "ai_checked")]
     for number, question in enumerate(waiting, start=1):
         evidence = "\n".join(f"- {e.doc}: \"{e.quote}\"" for e in question.evidence) or "- none"
         show(f"\n{LINE}\n{path.stem} question {number} of {len(waiting)}: {question.id}, {question.type}")

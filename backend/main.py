@@ -32,6 +32,7 @@ from app.agent.sessions import agent_sessions
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
 from app.data.erasure import erase_document, erase_person
+from app.evaluation import candidates
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.experiments.assignment import record_outcome
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
@@ -103,6 +104,7 @@ from mcp_server import McpEndpoint
 async def lifespan(app: FastAPI):
     """Prepares the signing key, and starts the RabbitMQ worker, the MCP server, the quality monitor and the export of traces."""
     zero_trust_auth.prepare()
+    candidates.candidate_store.delete_expired()
     start_background_worker()
     quality.quality_monitor.enabled = True
     otel.start()
@@ -411,6 +413,7 @@ def record_user_feedback(req: UserFeedbackRequest, who: Caller = Depends(caller)
         comment=req.comment,
     )
     record_outcome(req.trace_id, "satisfied", float(req.rating == "up"))
+    candidates.rated(req.trace_id, req.rating, req.comment, who)
     audit_logger.log_event(
         event_type="user_feedback_recorded",
         actor_tenant=who.tenant_id,
