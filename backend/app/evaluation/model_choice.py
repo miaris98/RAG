@@ -16,7 +16,7 @@ import numpy as np
 from app.evaluation.scoring import Estimate, bootstrap_difference
 
 # The rule. It was committed before the first real run.
-LARGEST_LOSS = 0.05  # "equal" means that the interval excludes a larger loss of evidence recall than this
+LARGEST_LOSS = 0.05  # a cheaper model may replace the current one only if the interval excludes a larger loss than this
 CHEAPER = 0.5  # clearly cheaper: at most half of the time or half of the memory
 OTHER_COST = 1.5  # and the other of the two costs may grow at most by this factor
 
@@ -72,11 +72,11 @@ def decide(old: Scores, new: Scores, groups: Mapping[str, str], old_cost: Cost, 
     if verdict(recall) == "better":
         return Decision(True, "it finds clearly more evidence")
     if recall is not None and recall.low < -LARGEST_LOSS:
-        return Decision(False, f"not clearly better, and not shown to be equal: a loss of {-recall.low:.3f} is possible")
+        return Decision(False, f"it is not clearly better, and a loss of {-recall.low:.3f} evidence recall is possible")
     ms, megabytes = new_cost.ms / old_cost.ms, new_cost.megabytes / old_cost.megabytes
     if min(ms, megabytes) <= CHEAPER and max(ms, megabytes) <= OTHER_COST:
-        return Decision(True, "it finds as much evidence and is clearly cheaper")
-    return Decision(False, f"it finds as much evidence, but is not clearly cheaper ({ms:.2g}x time, {megabytes:.2g}x memory)")
+        return Decision(True, "it loses little or no evidence and is clearly cheaper")
+    return Decision(False, f"it is neither clearly better nor clearly cheaper ({ms:.2g}x time, {megabytes:.2g}x memory)")
 
 
 # --- word search ---
@@ -285,8 +285,8 @@ def report(
         "one if its MRR is not clearly worse, and one of these holds:",
         "",
         "- Its evidence recall is clearly better.",
-        f"- Its evidence recall is equal, and it needs at most {CHEAPER:.0%} of the time or of the memory, and at most "
-        f"{OTHER_COST} times the other one. Equal means that the interval excludes a loss of more than {LARGEST_LOSS}.",
+        f"- It loses little or nothing, which means that the interval excludes a loss of more than {LARGEST_LOSS} evidence "
+        f"recall. And it needs at most {CHEAPER:.0%} of the time or of the memory, and at most {OTHER_COST} times the other one.",
         "",
         "## Time and size",
         "",
@@ -312,7 +312,8 @@ def report(
         "## How far to trust this",
         "",
         f"- {count} questions are few. One question more or less changes a score by about {1 / count:.3f}.",
-        f"- {len(rows) - 1} candidates were compared. The more there are, the more likely one looks better or worse by luck.",
+        f"- {len(rows) - 1} candidate{'s were' if len(rows) > 2 else ' was'} compared. The more there are, the more likely one looks better or worse by luck.",
+        "- **Not clear** does not mean that there is no difference. So few questions cannot show a small one.",
         "- The questions were drafted by Claude. Real users may ask in other words.",
         "- The times were measured on the CPU of one laptop, on which other programs can run at the same time.",
         *(f"- {line}" for line in limits),

@@ -313,13 +313,12 @@ class Bench:
                     watches[question.id] = watch
         return scores
 
-    def speed(self, read) -> str:
-        """Passages per second."""
-        import time
+    def reading(self, readers: dict, size: int = 16) -> dict:
+        """Passages per second. The models take turns, because other programs can slow down one of them."""
+        from app.evaluation.model_choice import milliseconds
 
-        begin = time.perf_counter()
-        read(self.sample)
-        return f"{len(self.sample) / (time.perf_counter() - begin):.0f}"
+        parts = [self.sample[start : start + size] for start in range(0, len(self.sample) - size + 1, size)]
+        return {name: f"{1000 * size / ms:.0f}" for name, ms in milliseconds(readers, parts, rounds=1).items()}
 
     def texts_of_questions(self) -> list:
         return [question.question for question in self.questions]
@@ -346,7 +345,7 @@ def sparse(args) -> int:
     index = mc.InvertedIndex.of(mc.bm25_weights(usual.bm25), count)
     rows = [("BM25", "none needed", bench.ask("sparse", ALONE_TOP), bench.ask(), index, 0.0, {
         "Model on disk (MB)": "0", "Postings per passage": f"{index.postings / count:.0f}",
-        "Passages indexed per second": "no model", "Passages cut": "0",
+        "Passages indexed per second": "", "Passages cut": "0",
     })]  # fmt: skip
 
     def words_of(text):
@@ -355,7 +354,7 @@ def sparse(args) -> int:
             found[word] = found.get(word, 0.0) + 1.0
         return found
 
-    ways = {
+    readers, ways = {}, {
         "BM25": lambda text: index.scores(words_of(text)),
         "app": lambda text: usual.bm25.get_scores(tokenize_content_words(text)),
     }
@@ -364,12 +363,12 @@ def sparse(args) -> int:
         hybrid.tokenize_content_words = mc.remembering(tokenize_content_words)
         for candidate in mc.SPARSE_MODELS:
             name, model = _short(candidate["model"]), study_models.SparseModel(candidate)
-            speed = bench.speed(model.passages)
+            readers[name] = model.passages
             learned = mc.InvertedIndex.of(model.passages(bench.texts), count)
             engine._index = usual._replace(bm25=mc.LearnedWordSearch(learned, model.question))
             facts = {
                 "Model on disk (MB)": f"{model.on_disk:.0f}", "Postings per passage": f"{learned.postings / count:.0f}",
-                "Passages indexed per second": speed,
+                "Passages indexed per second": "",
                 "Passages cut": str(mc.cut_passages(model.lengths(bench.texts), model.longest)),
             }  # fmt: skip
             rows.append(
@@ -379,7 +378,9 @@ def sparse(args) -> int:
             log(f"{name} is measured")
     finally:
         hybrid.tokenize_content_words, engine._index = tokenize_content_words, usual
-    times = mc.milliseconds(ways, bench.texts_of_questions())
+    times, reading = mc.milliseconds(ways, bench.texts_of_questions()), bench.reading(readers)
+    for name, *_, facts in rows:
+        facts["Passages indexed per second"] = reading.get(name, "no model")
     table = [
         mc.Row(name, licence, mc.Cost(times[name], index.nbytes / 1e6 + megabytes), alone, whole, facts)
         for name, licence, alone, whole, index, megabytes, facts in rows
@@ -478,7 +479,7 @@ def late(args) -> int:
         }),
         mc.Row(name, _licence(mc.LATE_MODEL["model"]), mc.Cost(times["stored"], model.megabytes + stored), alone(new), new_whole, {
             "Model on disk (MB)": f"{model.on_disk:.0f}", "Stored vectors (MB)": f"{stored:.0f}",
-            "Passages indexed per second": bench.speed(model.passages),
+            "Passages indexed per second": bench.reading({"": model.passages})[""],
             "Cut": f"{mc.cut_passages(model.lengths(bench.texts), model.longest)} passages",
         }),
     ]  # fmt: skip
@@ -506,6 +507,8 @@ def late(args) -> int:
         [
             "The app was built around its reranker: the limit for relevant passages fits its scores. ColBERT would need a new "
             "limit, and that was not measured here.",
+            "ColBERT saves time and costs memory. Somebody with enough memory could set other limits. The limits here were not "
+            "changed after the result was known.",
             "ColBERT can also search all passages by itself. Here it only sorts what the other searches found.",
             "Real ColBERT indexes pack the vectors into 1 or 2 bits per number. That needs less memory and was not tried.",
         ],
@@ -522,11 +525,12 @@ def embedders(args) -> int:
     from app.evaluation import study_models, vector_size
 
     engine, usual, app_model, rows, ways = bench.engine, bench.engine._index, bench.models._embeddings, [], {}
+    readers = {}
     everyone = np.arange(len(bench.texts))
     try:
         for candidate in mc.EMBEDDING_MODELS:
             name, model = _short(candidate["model"]), study_models.Embedder(candidate)
-            speed = bench.speed(model.embed_documents)
+            readers[name] = model.embed_documents
             if rows:
                 version = f"{candidate['model']}@{supply_chain.model(candidate['model'])['revision']}|{candidate['passage']}"
                 kept = experiment.CachedEmbeddings(model, version, EVALS_DIR / ".cache" / "embeddings.sqlite")
@@ -539,7 +543,7 @@ def embedders(args) -> int:
                 assert np.sum(same * known, axis=1).min() > 0.999, "the study loads another model than the app"
             facts = {
                 "Dimensions": str(vectors.shape[1]), "Model on disk (MB)": f"{model.on_disk:.0f}",
-                "Passages indexed per second": speed, "Longest input (tokens)": str(model.longest),
+                "Passages indexed per second": "", "Longest input (tokens)": str(model.longest),
                 "Passages cut": str(mc.cut_passages(model.lengths(bench.texts), model.longest)),
             }  # fmt: skip
             megabytes = model.megabytes + vectors.nbytes / 1e6
@@ -551,7 +555,9 @@ def embedders(args) -> int:
             log(f"{name} is measured")
     finally:
         engine._index, bench.models._embeddings = usual, app_model
-    times = mc.milliseconds(ways, bench.texts_of_questions())
+    times, reading = mc.milliseconds(ways, bench.texts_of_questions()), bench.reading(readers)
+    for name, *_, facts in rows:
+        facts["Passages indexed per second"] = reading[name]
     table = [
         mc.Row(name, licence, mc.Cost(times[name], megabytes), alone, whole, facts)
         for name, licence, megabytes, alone, whole, facts in rows

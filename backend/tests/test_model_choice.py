@@ -39,7 +39,7 @@ def test_not_clear_is_not_the_same_as_equal():
     """The interval holds 0, but it also holds a large loss. Few questions must not count as a proof."""
     unsure = scores([1.0, 0.0] * 7 + [0.0, 1.0] * 3)
     decision = decide(unsure, ms=0.1)
-    assert not decision.replace and "not shown to be equal" in decision.reason
+    assert not decision.replace and "is possible" in decision.reason
 
 
 def test_a_clear_loss_in_the_order_blocks_a_change():
@@ -176,9 +176,9 @@ def test_the_report_shows_both_searches_the_rule_and_every_decision():
     assert "| new | 1.000 | +0.500" in text and "better" in text and "worse" in text
     assert "One search alone" in text and "The whole search" in text and "Dimensions" in text
     assert "**new:** a candidate to replace now" in text and "**bad:** keep now" in text
-    assert "20 of the 65" in text and "2 candidates" in text and "\u2014" not in text
+    assert "20 of the 65" in text and "2 candidates were" in text and "\u2014" not in text
 
 
 def test_the_report_says_so_if_nothing_changed():
     text = mc.report("Title", [], [row("now", [1.0, 0.0] * 10), row("new", [1.0, 0.0] * 10)], GROUPS, 65, [], [])
-    assert "none on any question" in text and "**new:** keep now" in text
+    assert "none on any question" in text and "**new:** keep now" in text and "1 candidate was" in text
