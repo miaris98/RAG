@@ -254,6 +254,59 @@ def bias(args) -> int:
     return 0
 
 
+def cascade(args) -> int:
+    """Would a small model be enough for some questions, and can the app tell for which ones?"""
+    version = load_version("baseline")
+    apply_environment(version)
+    from app.config import settings
+    from app.evaluation import experiment
+    from app.evaluation.cascade import Row, cascade_report, is_right, sureness
+    from app.retrieval.embeddings import ModelRegistry
+
+    questions = load_questions("dev")[: args.count]
+    use_real_models(EVALS_DIR / ".cache")
+    experiment.index_corpus(version, load_corpus())
+    searches = [experiment._retrieve_only(experiment._query_input(version, q))["trace"]["retrieved_chunks"] for q in questions]
+    client = ModelRegistry.get_llm()
+
+    def ask_all(name: str) -> list:
+        class Asked:
+            """Keeps the reply, because the app does not hand on how sure the model was."""
+
+            def invoke(self, prompt, **options):
+                self.reply = model.invoke(prompt, **options)
+                return self.reply
+
+        model, ModelRegistry._llm, answers = client.bind(model=name, logprobs=True), Asked(), []
+        model.invoke("Reply with OK.")  # so that loading the model is not part of the first time
+        for number, (question, found) in enumerate(zip(questions, searches), start=1):
+            passages = context_postprocessor.lost_in_the_middle_reorder([RetrievedChunk(**c) for c in found if c["is_relevant"]])
+            reply = answer_from(question.question, [c.model_dump() for c in passages])
+            sure = 0.0 if reply["stuck"] else sureness(ModelRegistry._llm.reply)  # the app notices a loop
+            if sure is None:
+                raise SystemExit("The server does not say how sure the model is.")
+            answers.append((not reply["stuck"] and is_right(question, reply["answer"]), reply["seconds"], sure))
+            if number % 10 == 0 or number == len(questions):
+                log(f"{name}: {number}/{len(questions)}, {sum(right for right, *_ in answers)} right")
+        return answers
+
+    from app.models import RetrievedChunk
+    from app.retrieval.postprocessor import context_postprocessor
+
+    large, results = ask_all(settings.llm_model), {}
+    for name in args.small:
+        results[name] = [
+            Row(q.id, q.group, max((c["calibrated_prob"] for c in found), default=0.0), sure, right, large_right, seconds, large_seconds)
+            for q, found, (right, seconds, sure), (large_right, large_seconds, _) in zip(questions, searches, ask_all(name), large)
+        ]  # fmt: skip
+    text = cascade_report(results, settings.llm_model)
+    log(text)
+    if not args.count:
+        (EVALS_DIR / "reports" / "cascade-dev.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/cascade-dev.md")
+    return 0
+
+
 def claims(args) -> int:
     """Splits the saved answers into claims, to see if the search or the model loses the facts."""
     from app.config import settings
@@ -516,6 +569,9 @@ def main() -> int:
     command.add_argument("--count", type=int, help="only so many dev questions, and no report")
     command = add(reliability, "ask the agent every tool question several times (pass^k)")
     command.add_argument("--tries", type=int, default=5, help="tries in each of the three ways")
+    command.add_argument("--count", type=int, help="only so many questions, and no report")
+    command = add(cascade, "ask a small model first and a larger one only if needed: cost and right answers")
+    command.add_argument("--small", nargs="+", default=["granite4:1b-h", "granite4:350m-h"], help="models to try first")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     command = add(claims, "split the saved answers into claims: does the search or the model lose the facts?")
     command.add_argument("--count", type=int, help="only so many answers, and no report")
