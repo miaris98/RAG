@@ -61,6 +61,49 @@ def breaking_point(table: Sequence[Dict[str, Any]], share: float = 0.95) -> Opti
     return held
 
 
+def budget_row(budget: Optional[float], answers: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """`answers` hold the seconds and the skipped steps of each question."""
+    times = [answer["seconds"] for answer in answers]
+    skipped = [step for answer in answers for step in answer["skipped"]]
+    return {
+        "budget": budget,
+        "questions": len(answers),
+        "p50": percentile(times, 0.5),
+        "p95": percentile(times, 0.95),
+        "slowest": max(times),
+        "in_time": sum(budget is None or time <= budget for time in times) / len(times),
+        "from_the_model": 1 - sum("model_answer" in answer["skipped"] for answer in answers) / len(answers),
+        "skipped": {step: skipped.count(step) for step in sorted(set(skipped))},
+    }
+
+
+def budget_report(rows: Sequence[Dict[str, Any]], passages: int) -> str:
+    lines = [
+        "# What a Time Budget Does",
+        "",
+        f"Measured with `scripts/load_test.py budget` on {rows[0]['questions']} dev questions and {passages:,} passages, "
+        "one question at a time. Search and reranker are real. **The language model is simulated:** it waits as long as "
+        "the local model needed for the same question in the saved baseline run and then repeats that answer. The row "
+        "without a budget holds the times of that saved run.",
+        "",
+        "| Budget | Median | 95 % within | Slowest | Within the budget | Written by the model | Steps given up |",
+        "| :-- | --: | --: | --: | --: | --: | :-- |",
+    ]
+    for row in rows:
+        steps = ", ".join(f"{step} {number}" for step, number in row["skipped"].items()) or "none"
+        lines.append(
+            f"| {'none' if row['budget'] is None else format(row['budget'], 'g') + ' s'} | {row['p50']:.2f} s | "
+            f"{row['p95']:.2f} s | {row['slowest']:.2f} s | {'-' if row['budget'] is None else format(row['in_time'], '.0%')} | "
+            f"{row['from_the_model']:.0%} | {steps} |"
+        )
+    lines += [
+        "",
+        "An answer that the model did not write consists of copied passages with their sources. This table says nothing "
+        "about how good the answers are.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def load_report(runs: Dict[str, Dict[str, Any]]) -> str:
     first = next(iter(runs.values()))
     lines = [

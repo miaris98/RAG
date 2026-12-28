@@ -2,8 +2,10 @@
 
   python scripts/load_test.py measure after
   python scripts/load_test.py report
+  python scripts/load_test.py budget
 
 `measure` saves the numbers under a name, `report` compares everything that was saved. No language model is used.
+`budget` asks the dev questions with different time budgets. It simulates the language model.
 """
 
 import argparse
@@ -20,26 +22,74 @@ sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "scripts")]
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noqa: E402
-from app.evaluation.load import Reply, arrivals, load_report, percentile, summarize  # noqa: E402
+from app.evaluation.load import (  # noqa: E402
+    Reply, arrivals, budget_report, budget_row, load_report, percentile, summarize,
+)  # fmt: skip
 
 PORT = 8765
 RATES, SECONDS, GOAL = (1, 1.5, 2, 2.5, 3), 30, 2.0
 QUESTIONS = 20
 SAVED = EVALS_DIR / "runs" / "load"
 REPORT = EVALS_DIR / "reports" / "load-test.md"
+BUDGETS = (2, 5, 15)  # seconds
+BUDGET_REPORT = EVALS_DIR / "reports" / "time-budget-dev.md"
 
 
-def serve() -> None:
-    import uvicorn
-
+def index_the_corpus() -> dict:
     import evaluate as ev
     from app.evaluation.experiment import index_corpus
-    from app.retrieval.embeddings import ModelRegistry
 
     version = ev.load_version("baseline")
     ev.apply_environment(version)
     ev.use_real_models(EVALS_DIR / ".cache")
     index_corpus(version, load_corpus())
+    return version
+
+
+def measure_budgets() -> None:
+    from app.agent.graph import execute_rag_pipeline
+    from app.agent.nodes import own_words
+    from app.evaluation.experiment import _query_input as query_input_for
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.hybrid import retrieval_engine
+
+    version = index_the_corpus()
+    ModelRegistry._embeddings = ModelRegistry._embeddings._model  # a real question has no saved vector
+    records = json.loads((EVALS_DIR / "runs" / "dev" / "baseline.json").read_text(encoding="utf-8"))["records"]
+    questions = {question.id: question for question in load_questions("dev")}
+
+    class SimulatedModel:
+        def invoke(self, prompt, timeout=None):
+            needed = saved["latency_s"] - (time.perf_counter() - began)
+            time.sleep(max(0.0, needed if timeout is None else min(needed, timeout)))
+            if timeout is not None and needed > timeout:
+                raise TimeoutError("simulated: the model needs longer")
+            return type("Reply", (), {"content": own_words(saved["answer"]), "usage_metadata": None})()
+
+    ModelRegistry._llm = SimulatedModel()
+    began, saved = time.perf_counter(), records[0]
+    execute_rag_pipeline(query_input_for(version, questions[saved["id"]]))  # loads what is only loaded once
+    rows = [budget_row(None, [{"seconds": record["latency_s"], "skipped": []} for record in records])]
+    for budget in BUDGETS:
+        answers = []
+        for saved in records:
+            question = query_input_for(version, questions[saved["id"]])
+            began = time.perf_counter()
+            trace = execute_rag_pipeline(question.model_copy(update={"time_budget_ms": budget * 1000}))["trace"]
+            answers.append({"seconds": time.perf_counter() - began, "skipped": trace["skipped_steps"]})
+        rows.append(budget_row(budget, answers))
+        print(rows[-1], flush=True)
+    text = budget_report(rows, len(retrieval_engine._chunks_by_id))
+    BUDGET_REPORT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {BUDGET_REPORT.relative_to(ROOT)}")
+
+
+def serve() -> None:
+    import uvicorn
+
+    from app.retrieval.embeddings import ModelRegistry
+
+    index_the_corpus()
     # Without the saved vectors from here on, because a new document has to be embedded
     ModelRegistry._embeddings = ModelRegistry._embeddings._model
     import main
@@ -135,9 +185,15 @@ def main() -> int:
     commands.add_parser("measure", help="start an API and measure it").add_argument("name")
     commands.add_parser("report", help="write the report")
     commands.add_parser("serve", help="used by measure")
+    commands.add_parser("budget", help="ask the dev questions with different time budgets")
     args = parser.parse_args()
     if args.command == "serve":
         serve()
+        return 0
+    if args.command == "budget":
+        os.environ.setdefault("ZERO_TRUST_JWT_SECRET", os.urandom(32).hex())
+        os.environ.update(AGENT_SESSIONS_DB=":memory:", ERASURES_DB=":memory:", ENABLE_GLINER_PII="false", MILVUS_PORT="1")
+        measure_budgets()
         return 0
     if args.command == "measure":
         # Both processes need the same signing key, and nobody else needs it

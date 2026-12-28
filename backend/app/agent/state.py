@@ -2,6 +2,8 @@
 
 from typing import Any, Dict, List, Optional, TypedDict
 
+from app.resilience.time_budget import TimeBudget
+
 
 class RAGGraphState(TypedDict, total=False):
     """State dictionary flowing through the LangGraph StateGraph nodes."""
@@ -20,6 +22,7 @@ class RAGGraphState(TypedDict, total=False):
     session_id: str
     max_retries: int
     relevance_threshold: float  # only set by an A/B test
+    time_budget: Optional[TimeBudget]
 
     # Cyclic Self-Correction State
     retry_count: int

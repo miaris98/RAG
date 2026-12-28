@@ -244,6 +244,13 @@ class QueryInput(BaseModel):
         le=3,
         description="Maximum cyclic Self-RAG retry loops if faithfulness falls below threshold.",
     )
+    time_budget_ms: Optional[int] = Field(
+        default=None,
+        ge=200,
+        le=600_000,
+        description="Answer within this time. Steps that take too long are given up, and `trace.skipped_steps` names "
+        "them. Without it: TIME_BUDGET_MS of the server, or no limit. In a queue, the time starts with the work.",
+    )
 
 
 class RetrieveDebugRequest(BaseModel):
@@ -289,6 +296,8 @@ class PipelineTrace(BaseModel):
     session_id: Optional[str] = None
     stage_latencies_ms: Dict[str, float] = Field(default_factory=dict)
     total_latency_ms: float = 0.0
+    time_budget_ms: Optional[int] = None
+    skipped_steps: List[str] = Field(default_factory=list, description="Given up, because the time ran out.")
     tokens_in: int = 0
     tokens_out: int = 0
     llm_model: str = ""

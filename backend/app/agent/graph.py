@@ -29,6 +29,7 @@ from app.observability import cost, otel, quality
 from app.observability.metrics import metrics_collector
 from app.observability.tracing import trace_collector
 from app.prompts import in_use
+from app.resilience.time_budget import TimeBudget, budget_for
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.semantic_cache import semantic_cache
@@ -74,8 +75,11 @@ def build_rag_state_graph():
 rag_compiled_graph = build_rag_state_graph()
 
 
-def _build_initial_state(query_input: QueryInput, visit: Optional[Visit] = None) -> RAGGraphState:
+def _build_initial_state(
+    query_input: QueryInput, visit: Optional[Visit] = None, budget: Optional[TimeBudget] = None
+) -> RAGGraphState:
     return {
+        "time_budget": budget,
         "query": query_input.text,
         "retrieval_mode": query_input.retrieval_mode,
         "top_k": query_input.top_k,
@@ -133,6 +137,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         query_input.tenant_id, query_input.user_roles,
     )
     citation_models = [CitationItem(**c) for c in citations_raw]
+    budget = final_state.get("time_budget")
 
     trace = PipelineTrace(
         original_query=query_input.text,
@@ -155,6 +160,8 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         session_id=query_input.session_id,
         stage_latencies_ms=final_state.get("stage_latencies_ms") or {},
         total_latency_ms=total_ms,
+        time_budget_ms=budget.milliseconds if budget else None,
+        skipped_steps=list(budget.skipped) if budget else [],
         tokens_in=final_state.get("tokens_in", 0),
         tokens_out=final_state.get("tokens_out", 0),
         **cost.cost_for_trace(
@@ -186,6 +193,7 @@ def _record_observability_and_audit(
         crag_decision=trace["crag_decision"],
         retry_count=trace.get("retry_count", 0),
         guardrail_flags=trace.get("guardrail_flags", []),
+        skipped_steps=trace.get("skipped_steps", []),
     )
     cost.cost_counter.record(query_input.tenant_id, trace)
     if query_input.session_id and not query_input.as_of:  # or names from the past get into the next questions
@@ -223,7 +231,7 @@ def _save_in_cache(
     """Keeps the answer for the next person with the same question and the same rights."""
     if not query_input.enable_semantic_cache or query_input.session_id:
         return
-    if canary.LEAK in output["trace"]["guardrail_flags"]:
+    if canary.LEAK in output["trace"]["guardrail_flags"] or output["trace"]["skipped_steps"]:
         return  # the next person may get a proper answer
     documents = {passage["chunk_id"]: passage.get("doc_id") for passage in passages}
     semantic_cache.store(
@@ -254,6 +262,7 @@ def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
 
 def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     t_start = time.perf_counter()
+    budget = budget_for(query_input.time_budget_ms)
 
     # 0. Vetted Golden Labeled-Query Sidecar (Block / Instacart pattern)
     vetted = None
@@ -302,7 +311,7 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             _record_observability_and_audit(query_input, out, visit)
             return out
 
-    final_state: RAGGraphState = rag_compiled_graph.invoke(_build_initial_state(query_input, visit))
+    final_state: RAGGraphState = rag_compiled_graph.invoke(_build_initial_state(query_input, visit, budget))
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     output = _package_output(query_input, final_state, total_ms)
 
@@ -320,6 +329,7 @@ def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
 
 def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
     t_start = time.perf_counter()
+    budget = budget_for(query_input.time_budget_ms)
 
     visit = enter(query_input)
     if query_input.enable_semantic_cache and not query_input.session_id:
@@ -345,7 +355,7 @@ def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
             yield f"data: {json.dumps({'event': 'final', **out})}\n\n"
             return
 
-    state = _build_initial_state(query_input, visit)
+    state = _build_initial_state(query_input, visit, budget)
     for step in rag_compiled_graph.stream(state):
         for node_name, updates in step.items():
             if isinstance(updates, dict):

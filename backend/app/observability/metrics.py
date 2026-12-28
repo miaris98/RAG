@@ -72,6 +72,7 @@ class MetricsCollector:
         self.self_rag_retries: int = 0
         self.guardrail_triggers: int = 0
         self.gdpr_erasures: int = 0
+        self.steps_out_of_time: Dict[str, int] = {}
 
     def record_query(
         self,
@@ -80,6 +81,7 @@ class MetricsCollector:
         crag_decision: str = "sufficient",
         retry_count: int = 0,
         guardrail_flags: list = None,
+        skipped_steps: list = None,
     ) -> None:
         with self._lock:
             self.total_queries += 1
@@ -91,6 +93,9 @@ class MetricsCollector:
             self.self_rag_retries += int(retry_count)
             if guardrail_flags:
                 self.guardrail_triggers += 1
+            if not cache_hit:
+                for step in skipped_steps or []:
+                    self.steps_out_of_time[step] = self.steps_out_of_time.get(step, 0) + 1
 
     def record_gdpr_erasure(self) -> None:
         with self._lock:
@@ -107,6 +112,7 @@ class MetricsCollector:
                 "self_rag_retries_total": self.self_rag_retries,
                 "guardrail_triggers_total": self.guardrail_triggers,
                 "gdpr_erasures_total": self.gdpr_erasures,
+                "steps_out_of_time": dict(self.steps_out_of_time),
                 "latency_ms": {
                     "p50": _percentile(vals, 50),
                     "p95": _percentile(vals, 95),
@@ -152,6 +158,9 @@ class MetricsCollector:
                 "# HELP rag_gdpr_erasures_total Total GDPR Article 17 surgical document erasures.",
                 "# TYPE rag_gdpr_erasures_total counter",
                 f"rag_gdpr_erasures_total {self.gdpr_erasures}",
+                "# HELP rag_steps_out_of_time_total Steps given up because the time budget of the question ran out.",
+                "# TYPE rag_steps_out_of_time_total counter",
+                *(f'rag_steps_out_of_time_total{{step="{step}"}} {n}' for step, n in self.steps_out_of_time.items()),
                 "# HELP rag_latency_ms_p50 Rolling 50th percentile query latency in milliseconds.",
                 "# TYPE rag_latency_ms_p50 gauge",
                 f"rag_latency_ms_p50 {lat['p50']}",  # type: ignore[index]

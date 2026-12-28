@@ -2,7 +2,7 @@
 
 import re
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from app.agent import web_tool
 from app.agent.state import RAGGraphState
@@ -15,6 +15,7 @@ from app.observability import otel, service_goals
 from app.observability.metrics import llm_circuit_breaker
 from app.prompts import prompt
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
+from app.resilience.time_budget import HALF, OutOfTime, within
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.postprocessor import context_postprocessor
@@ -23,6 +24,11 @@ from app.retrieval.reranker import tokenize_content_words
 
 TECHNICAL_ID_PATTERN = re.compile(r"\b[A-Z]{2,}(?:_[A-Z0-9]+)+|\b[A-Z]{2,}-[A-Z0-9-]{2,}\b")
 MULTIHOP_CONNECTORS = re.compile(r"\b(compare|versus|vs\.?|difference between|and also|both)\b", re.IGNORECASE)
+SECOND_ROUND = ("hybrid_retrieval_rerank_ms", "generation_ms")
+SEARCH_TOO_SLOW = (
+    "The search in the internal documents did not finish in time, so I cannot say what they contain. "
+    "Please ask again, or allow more time."
+)
 CONCEPTUAL_PREFIX = re.compile(r"^(explain|how does|why does|describe|what is the architecture)\b", re.IGNORECASE)
 
 
@@ -119,17 +125,28 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
     tenant_id = state.get("tenant_id", "default")
     user_roles = state.get("user_roles")
 
-    chunks: List[RetrievedChunk] = retrieval_engine.retrieve(
-        queries=queries,
-        mode=mode,  # type: ignore[arg-type]
-        top_k=top_k,
-        promote_parents=True,
-        tenant_id=tenant_id,
-        user_roles=user_roles,
-        dense_weight=float(state.get("dense_weight", settings.dense_weight)),
-        sparse_weight=float(state.get("sparse_weight", settings.sparse_weight)),
-        as_of=state.get("as_of"),
-    )
+    budget = state.get("time_budget")
+
+    def search() -> Tuple[List[RetrievedChunk], Dict[str, Any]]:
+        found = retrieval_engine.retrieve(
+            queries=queries,
+            mode=mode,  # type: ignore[arg-type]
+            top_k=top_k,
+            promote_parents=True,
+            tenant_id=tenant_id,
+            user_roles=user_roles,
+            dense_weight=float(state.get("dense_weight", settings.dense_weight)),
+            sparse_weight=float(state.get("sparse_weight", settings.sparse_weight)),
+            as_of=state.get("as_of"),
+            **({"budget": budget} if budget else {}),
+        )
+        return found, retrieval_engine.get_last_funnel()  # it only knows the search of its own thread
+
+    try:
+        chunks, retrieval_funnel = within(budget, "search", search)
+    except OutOfTime:  # a second round keeps what the first one found
+        spent = round((time.perf_counter() - t0) * 1000.0, 2)
+        return {"stage_latencies_ms": {**(state.get("stage_latencies_ms") or {}), "hybrid_retrieval_rerank_ms": spent}}
     if "relevance_threshold" in state:
         for chunk in chunks:
             chunk.is_relevant = chunk.calibrated_prob >= state["relevance_threshold"]
@@ -144,14 +161,14 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
 
     serialized_all = [c.model_dump() for c in chunks]
     serialized_relevant = [c.model_dump() for c in relevant_objs]
-    retrieval_funnel = retrieval_engine.get_last_funnel()
 
     tools = list(state.get("tools_used") or [])
     if "document_retriever" not in tools:
         tools.append("document_retriever")
     if mode == "hybrid_graph_rerank" and "entity_knowledge_graph" not in tools:
         tools.append("entity_knowledge_graph")
-    if mode in ("hybrid_rerank", "hybrid_graph_rerank") and "cross_encoder_reranker" not in tools:
+    reranked = mode in ("hybrid_rerank", "hybrid_graph_rerank") and not (budget and "reranker" in budget.skipped)
+    if reranked and "cross_encoder_reranker" not in tools:
         tools.append("cross_encoder_reranker")
 
     latencies = dict(state.get("stage_latencies_ms") or {})
@@ -205,21 +222,25 @@ def external_web_search(state: RAGGraphState) -> Dict[str, Any]:
     t0 = time.perf_counter()
     query = state.get("query", "")
     web_text = ""
+    asked = state.get("enable_web_search", True)
 
-    if state.get("enable_web_search", True):
-        web_text = web_tool.search_web(query)
+    if asked:
+        try:
+            web_text = within(state.get("time_budget"), "web_search", lambda: web_tool.search_web(query), share=HALF)
+        except OutOfTime:
+            asked, web_text = False, "External web search skipped (no time left)."
     else:
         web_text = "External web search disabled by request configuration."
 
     tools = list(state.get("tools_used") or [])
-    if state.get("enable_web_search", True) and "internet_search" not in tools:
+    if asked and "internet_search" not in tools:
         tools.append("internet_search")
 
     latencies = dict(state.get("stage_latencies_ms") or {})
     latencies["web_search_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     return {
-        "web_search_triggered": bool(state.get("enable_web_search", True)),
+        "web_search_triggered": bool(asked),
         "web_results": web_text,
         "tools_used": tools,
         "stage_latencies_ms": latencies,
@@ -342,6 +363,10 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     query = state.get("query", "")
     relevant_chunks = state.get("relevant_chunks") or []
     web_results = state.get("web_results") or "External web search was not executed."
+    budget = state.get("time_budget")
+    if budget and "search" in budget.skipped and not relevant_chunks:
+        service_goals.note_fallback()
+        return {"draft_answer": SEARCH_TOO_SLOW, "final_answer": SEARCH_TOO_SLOW}
 
     if relevant_chunks:
         formatted_context_blocks = []
@@ -380,11 +405,20 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         try:
             def _invoke_llm() -> str:
                 nonlocal tokens_in, tokens_out, uncounted_calls
+                limit = {"timeout": budget.left()} if budget else {}  # else it goes on writing for nobody
+                if budget and budget.left() <= 0:
+                    raise OutOfTime("model_answer")
                 with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
                     chaos_controller.maybe_inject("ollama")
                     llm = ModelRegistry.get_llm()
                     uncounted_calls += 1  # until the numbers are here: a call that breaks off may cost money too
-                    response = llm.invoke(full_prompt)
+                    try:
+                        response = llm.invoke(full_prompt, **limit)
+                    except Exception as error:
+                        if budget and budget.from_caller and budget.left() <= 0:
+                            # The caller had little time. That says nothing about the model, so it stays on for others.
+                            raise OutOfTime("model_answer") from error
+                        raise
                     otel.note_reply(response)
                     usage = getattr(response, "usage_metadata", None) or {}
                     if usage.get("input_tokens") and usage.get("output_tokens") is not None:
@@ -394,13 +428,14 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     return own_words(str(response.content)).strip()
 
             with otel.chat(prompt("pipeline_answer")):
-                draft = retry_with_backoff(
+                draft = within(budget, "model_answer", lambda: retry_with_backoff(
                     _invoke_llm,
                     max_attempts=2,
                     base_delay_sec=0.01,
                     jitter_ratio=0.1,
                     circuit_breaker=llm_circuit_breaker,
-                )
+                    give_up_on=(OutOfTime,),
+                ))  # fmt: skip
             if not draft:
                 draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
         except Exception as exc:
@@ -485,7 +520,14 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
     critique_history = list(state.get("critique_history") or [])
     top_k = int(state.get("top_k", settings.rerank_top_k))
 
-    if enable_self_rag and relevant_chunks and faithfulness < 0.75 and retry_count < max_retries:
+    again = enable_self_rag and relevant_chunks and faithfulness < 0.75 and retry_count < max_retries
+    budget = state.get("time_budget")
+    if again and budget and budget.left() * 1000 < sum(latencies.get(step, 0) for step in SECOND_ROUND):
+        again = False
+        if "model_answer" not in budget.skipped:  # else the trace already says why
+            budget.note("second_round")
+
+    if again:
         critique_history.append(
             f"Retry {retry_count + 1}: faithfulness={faithfulness:.3f} < 0.75; broadening top_k from {top_k} to {min(10, top_k + 2)}."
         )

@@ -22,6 +22,7 @@ import numpy as np
 from app.config import settings
 from app.models import ChunkRecord, RetrievalMode, RetrievedChunk, point_in_time
 from app.observability import otel
+from app.resilience.time_budget import HALF, OutOfTime, TimeBudget, within
 from app.retrieval import spelling
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.entity_graph import EntityKnowledgeGraph, entity_graph, extract_entities
@@ -324,11 +325,13 @@ class HybridRetrievalEngine:
         semantic_id_prefix: Optional[str] = None,
         watch: Optional[SearchWatch] = None,
         as_of: Optional[str] = None,
+        budget: Optional[TimeBudget] = None,
     ) -> List[RetrievedChunk]:
         """Executes pre-filtered RBAC + Tenant Shard Routing + Tri-Modal retrieval + RRF + Reranking.
 
         `watch` writes down every step for an explanation. It changes nothing in the result.
         `as_of` searches the documents as they were at that time, see history.py.
+        With a `budget`, a slow reranker is given up, and the passages keep the order of the first search.
         """
         otel.note(gen_ai__retrieval__top_k=top_k)
         self._funnels.last = {}
@@ -337,7 +340,7 @@ class HybridRetrievalEngine:
             return self._retrieve_as_of(
                 point_in_time(as_of), queries, tenant_id, user_roles, mode=mode, top_k=top_k,
                 promote_parents=promote_parents, dense_weight=dense_weight, sparse_weight=sparse_weight,
-                graph_weight=graph_weight, semantic_id_prefix=semantic_id_prefix, watch=watch,
+                graph_weight=graph_weight, semantic_id_prefix=semantic_id_prefix, watch=watch, budget=budget,
             )  # fmt: skip
         substage_latencies: Dict[str, float] = {}
         t_rbac = time.perf_counter()
@@ -605,7 +608,14 @@ class HybridRetrievalEngine:
         if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
             pool_limit = max(top_k * 3, 12)
             pool = limit_floods(candidates, text_of=lambda c: c.content, limit=pool_limit)
-            ranked = self._reranker.rerank(primary_query, pool, top_k=len(pool))
+            # It writes into the passages. If it is given up, it must not go on with those of the answer.
+            own = pool if budget is None else [c.model_copy() for c in pool]
+            try:
+                ranked = within(
+                    budget, "reranker", lambda: self._reranker.rerank(primary_query, own, top_k=len(own)), share=HALF
+                )
+            except OutOfTime:
+                ranked = pool
             if watch is not None:
                 watch.pool, watch.pool_limit, watch.threshold = pool, pool_limit, self._reranker.relevance_threshold
                 watch.reranked = [(c.chunk_id, c.calibrated_prob) for c in ranked]

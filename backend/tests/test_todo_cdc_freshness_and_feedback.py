@@ -187,7 +187,7 @@ def test_a_job_keeps_every_field_of_the_question(monkeypatch):
     asked = QueryInput(
         text="q", retrieval_mode="dense", top_k=7, tenant_id="acme", user_roles=["hr"], enable_query_expansion=False,
         enable_web_search=False, enable_self_rag=False, enable_semantic_cache=False, enable_guardrails=False,
-        session_id="s1", user_key="u1", as_of="2026-03-10", max_retries=2,
+        session_id="s1", user_key="u1", as_of="2026-03-10", max_retries=2, time_budget_ms=5000,
     )  # fmt: skip
     assert set(QueryInput.model_fields) == asked.model_fields_set, "a new field belongs in this test"
     answered = []

@@ -121,8 +121,12 @@ def retry_with_backoff(
     retryable_exceptions: Tuple[Type[BaseException], ...] = (Exception,),
     circuit_breaker: Optional[CircuitBreaker] = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    give_up_on: Tuple[Type[BaseException], ...] = (),
 ) -> T:
-    """Executes fn with exponential backoff and randomized jitter, cooperating with an optional CircuitBreaker."""
+    """Executes fn with exponential backoff and randomized jitter, cooperating with an optional CircuitBreaker.
+
+    An exception in `give_up_on` ends it at once and says nothing about the health of the dependency.
+    """
     attempts = max(1, int(max_attempts))
     last_exc: Optional[BaseException] = None
 
@@ -135,6 +139,8 @@ def retry_with_backoff(
                 circuit_breaker.record_success()
             retry_telemetry.record(retries_used=attempt, succeeded=True)
             return res
+        except give_up_on:
+            raise
         except retryable_exceptions as exc:
             last_exc = exc
             if circuit_breaker is not None:
