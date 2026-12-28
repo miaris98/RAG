@@ -14,6 +14,10 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import Runnable
 
 
+class BrokenOff(Exception):
+    """The server stopped the reply in the middle, for example because the model wrote the same word again and again."""
+
+
 class Writing(BaseCallbackHandler):
     raise_error = True  # otherwise the library would only log the end of the time
 
@@ -58,4 +62,9 @@ def ask(model: Any, prompt: Any, **options: Any) -> Tuple[Any, Writing]:
     writing = Writing(options.get("timeout") or _limit_of(model))
     if isinstance(model, Runnable):
         options.update(stream=True, stream_usage=True, config={"callbacks": [writing]})
-    return model.invoke(prompt, **options), writing
+    reply = model.invoke(prompt, **options)
+    # With a whole reply, the server would answer with an error. Word by word, it just ends without saying why.
+    about = getattr(reply, "response_metadata", None)
+    if about and not about.get("finish_reason"):
+        raise BrokenOff("The model server stopped the reply before its end.")
+    return reply, writing

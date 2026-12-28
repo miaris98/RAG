@@ -443,7 +443,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     base_delay_sec=0.01,
                     jitter_ratio=0.1,
                     circuit_breaker=llm_circuit_breaker,
-                    give_up_on=(OutOfTime,),
+                    give_up_on=(OutOfTime, writing_times.BrokenOff),  # asked again, it would break off again
                 ))  # fmt: skip
             if not draft:
                 draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)

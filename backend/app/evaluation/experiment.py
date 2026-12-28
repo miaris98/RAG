@@ -290,6 +290,51 @@ def measure_mcp(
     return result
 
 
+def _is_stuck(error: Any) -> bool:
+    """The model wrote the same word again and again, so the server stopped it."""
+    from app.observability.writing import BrokenOff
+
+    return isinstance(error, BrokenOff) or "repeat limit" in str(error)
+
+
+def answer_from(question: str, passages: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The step of the app that writes the answer, with passages that a study chose.
+
+    A model that gets stuck in a loop gives no answer here. The app would show copied passages, which may hold the key
+    facts although the model did not find them. Any other failure ends the study.
+    """
+    from app.agent import nodes
+
+    failures: List[Any] = []
+    original_fallback = nodes._build_extractive_fallback_answer
+    nodes._build_extractive_fallback_answer = lambda *_: failures.append(sys.exc_info()[1]) or ""
+    nodes.llm_circuit_breaker.record_success()  # or a failure on one question would block the next ones
+    started = time.perf_counter()
+    try:
+        state = nodes.synthesize_cited_answer({"query": question, "relevant_chunks": passages})
+    finally:
+        nodes._build_extractive_fallback_answer = original_fallback
+    stuck = any(map(_is_stuck, failures))
+    if not stuck and not state["tokens_out"]:
+        raise SystemExit("The language model failed. Is Ollama running?")
+    return {
+        "answer": "" if stuck else state["draft_answer"], "tokens_in": None if stuck else state["tokens_in"],
+        "seconds": time.perf_counter() - started, "stuck": stuck,
+    }  # fmt: skip
+
+
+def reply_to(text: str) -> str:
+    """What the model of the app replies. Nothing if it gets stuck in a loop."""
+    from app.retrieval.embeddings import ModelRegistry
+
+    try:
+        return str(ModelRegistry.get_llm().invoke(text).content)
+    except Exception as error:
+        if _is_stuck(error):
+            return ""
+        raise
+
+
 def _retrieve_only(query_input) -> Dict[str, Any]:
     from app.agent.graph import _build_initial_state
     from app.agent.nodes import analyze_and_expand_query, retrieve_and_rerank

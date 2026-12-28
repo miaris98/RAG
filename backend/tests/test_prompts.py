@@ -108,9 +108,9 @@ def test_a_changed_prompt_is_visible_in_the_report(clean_pipeline):  # noqa: F81
     version = {"name": "a", "description": "x", "env": {}, "ingest": {}, "query": {}}
     a, b = (experiment.run_version(version, [question(901)], DOCUMENTS, answers=False, log=lambda *_: None) for _ in "ab")
     assert a["environment"]["prompts"] == prompts.in_use()
-    assert "prompt" not in compare_runs(a, b).lower()
+    assert "The prompts differ" not in compare_runs(a, b)
     b["environment"]["prompts"] = {**prompts.in_use(), "agent_rules": "v2-12345678"}
     text = compare_runs(a, b)
-    assert "agent_rules" in text and "v2-12345678" in text and "judge_support" not in text
+    assert "The prompts differ" in text and "agent_rules" in text and "v2-12345678" in text and "judge_support" not in text
     del a["environment"]["prompts"]  # a run from before this change
     assert "did not record its prompts" in compare_runs(a, b)

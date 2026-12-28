@@ -4,8 +4,8 @@ import json
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from test_phase1_experiment import DOCUMENTS, VERSION, clean_pipeline, fresh_circuit_breaker, question  # noqa: F401
 
 from app.agent import web_tool
@@ -23,13 +23,19 @@ class FakeChatModel(GenericFakeChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         return ChatResult(generations=[ChatGeneration(message=next(self.messages))])
 
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        whole = next(self.messages)
+        yield ChatGenerationChunk(message=AIMessageChunk(
+            content=whole.content, usage_metadata=whole.usage_metadata, response_metadata=whole.response_metadata
+        ))  # fmt: skip
+
 
 def reply(text="", *calls):
     return AIMessage(
         content=text,
         tool_calls=[{"name": name, "args": args, "id": f"c{i}"} for i, (name, args) in enumerate(calls)],
         usage_metadata={"input_tokens": 1000, "output_tokens": 10, "total_tokens": 1010},
-        response_metadata={"model_name": "fake"},
+        response_metadata={"model_name": "fake", "finish_reason": "stop"},  # each server says why a reply ended
     )
 
 

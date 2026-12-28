@@ -9,14 +9,15 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
-from test_time_budget import QUESTION, pipeline  # noqa: F401
+from test_time_budget import QUESTION, passage, pipeline  # noqa: F401
 
 from app.agent import graph
+from app.evaluation.experiment import answer_from, reply_to
 from app.evaluation.waiting import waiting_report
 from app.models import QueryInput
 from app.observability import otel
 from app.observability.metrics import MetricsCollector, metrics_collector
-from app.observability.writing import ask
+from app.observability.writing import BrokenOff, ask
 from app.retrieval.semantic_cache import semantic_cache
 
 ANSWER = "The backup runs at night [Doc 1]."
@@ -29,6 +30,7 @@ class SlowWriter(GenericFakeChatModel):
     messages: object = iter(())
     before: float = 0.2
     between: float = 0.02
+    end: dict = {"model_provider": "openai", "finish_reason": "stop"}  # what the library makes of the last piece
     seen: list = []
     ended: list = []
 
@@ -40,7 +42,7 @@ class SlowWriter(GenericFakeChatModel):
             for word in ANSWER.split(" "):
                 yield ChatGenerationChunk(message=AIMessageChunk(content=word + " "))
                 time.sleep(self.between)
-            yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=USAGE))
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=USAGE, response_metadata=self.end))
         finally:
             self.ended.append(time.perf_counter())
 
@@ -95,7 +97,25 @@ def test_the_usual_limit_of_the_model_counts_too(writer, where):
         ask(model, "When?")
 
 
+def test_a_reply_that_breaks_off_is_an_error(writer):
+    """A model can write the same word again and again. The server then stops it. If the reply is read word by word, there is
+    no error, only no reason for the end."""
+    writer.end = {"model_provider": "openai"}
+    with pytest.raises(BrokenOff):
+        ask(writer, "When?")
+
+
 # --- in the pipeline ---
+
+
+def test_a_reply_that_breaks_off_is_never_shown_and_does_not_block_the_model(pipeline, writer):  # noqa: F811
+    writer.end = {"model_provider": "openai"}
+    pipeline.model = writer
+    for _ in range(3):  # the breaker opens after two failures
+        output = pipeline.ask(budget=None)
+        assert ANSWER not in output["answer"] and "The backup runs at night" in output["answer"], "the passage is copied"
+        assert output["trace"]["first_token_ms"] is None, "the user sees no word of the model"
+    assert len(writer.seen) == 6, "each question has two rounds. In a round, the same prompt leads to the same loop"
 
 
 def test_the_trace_says_where_the_waiting_comes_from(pipeline, writer, monkeypatch):  # noqa: F811
@@ -169,3 +189,44 @@ def test_the_report_splits_the_waiting_into_its_parts():
     assert "| Checks after it | 1.9 s | 3.4 s |" in text
     assert "0.5 s for each 1,000 tokens" in text and "20 tokens per second" in text
     assert "after 2.1 s instead of 10.0 s" in text
+
+
+# --- the studies ---
+
+
+class Server500(Exception):
+    def __str__(self):
+        return "Error code: 500 - prediction aborted, token repeat limit reached"
+
+
+@pytest.mark.parametrize("streams", [True, False])
+def test_a_study_counts_a_model_that_is_stuck_as_no_answer(pipeline, writer, monkeypatch, streams):  # noqa: F811
+    """The app would show copied passages. They can hold the key facts, but the model did not find them."""
+    writer.end = {"model_provider": "openai"}
+
+    def fail(self, prompt, **options):
+        raise Server500
+
+    pipeline.model = writer if streams else type("Old", (), {"invoke": fail})()
+    passages = [{**passage("c1", "The backup runs at night.", 0.9).model_dump()}]
+    for _ in range(3):  # and the next questions are asked too
+        found = answer_from(QUESTION, passages)
+        assert found["answer"] == "" and found["stuck"] is True and found["tokens_in"] is None
+    assert reply_to("Is it so?") == "" if not streams else True
+
+
+def test_a_study_ends_if_the_model_is_gone(pipeline):  # noqa: F811
+    def fail(self, prompt, **options):
+        raise ConnectionError("refused")
+
+    pipeline.model = type("Gone", (), {"invoke": fail})()
+    with pytest.raises(SystemExit):
+        answer_from(QUESTION, [passage("c1", "The backup runs at night.", 0.9).model_dump()])
+    with pytest.raises(ConnectionError):
+        reply_to("Is it so?")
+
+
+def test_a_study_gets_the_answer_of_the_model(pipeline, writer):  # noqa: F811
+    pipeline.model = writer
+    found = answer_from(QUESTION, [passage("c1", "The backup runs at night.", 0.9).model_dump()])
+    assert found["answer"] == ANSWER and found["tokens_in"] == 90 and found["stuck"] is False and found["seconds"] > 0.2
