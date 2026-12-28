@@ -57,7 +57,7 @@ class KnownDocuments:
                 known = sketch(texts)
                 with self._lock:
                     self._sketches[other] = known
-            if (share := similarity(own, known)) >= SAME_FROM:
+            if (share := similarity(own, known, SAME_FROM)) >= SAME_FROM:
                 found.append((share, other))
         for gone in retrieval_engine.missing_documents(list(self._sketches)):  # erased while this ran, or all cleared
             self.forget(gone)

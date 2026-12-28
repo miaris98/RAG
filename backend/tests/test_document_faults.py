@@ -54,6 +54,8 @@ def test_no_family_of_documents_is_in_both_halves():
 def test_pages_hold_the_whole_text():
     text = "\n".join(f"line {n} " + "x" * 50 for n in range(500))
     assert "\n".join(study.pages_of(text)) == text
+    exact = "\n".join(["x" * 99] * 30) + "\n"
+    assert study.pages_of(exact) == [exact], "an empty rest is no page"
 
 
 def test_the_study_counts_missed_faults_and_false_alarms(monkeypatch):

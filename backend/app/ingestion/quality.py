@@ -280,9 +280,12 @@ def sketch(texts: Iterable[str]) -> FrozenSet[int]:
     return frozenset(heapq.nsmallest(SKETCH_SIZE, hashes))
 
 
-def similarity(a: FrozenSet[int], b: FrozenSet[int]) -> float:
-    """About which share of all groups of five words stands in both texts, from 0 to 1. The error is about 0.03."""
-    if not a or not b:
+def similarity(a: FrozenSet[int], b: FrozenSet[int], at_least: float = 0.0) -> float:
+    """About which share of all groups of five words stands in both texts, from 0 to 1. The error is about 0.03.
+
+    A result below `at_least` may come back as 0. That is faster, and most documents have nothing in common.
+    """
+    if not a or not b or len(a & b) < at_least * min(SKETCH_SIZE, max(len(a), len(b))):
         return 0.0
     smallest = heapq.nsmallest(SKETCH_SIZE, a | b)
     return sum(one in a and one in b for one in smallest) / len(smallest)

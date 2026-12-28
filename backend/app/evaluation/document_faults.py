@@ -64,6 +64,8 @@ def pages_of(text: str) -> List[str]:
         if size >= PAGE_LETTERS:
             pages.append("\n".join(lines))
             lines, size = [], 0
+    if pages and not "".join(lines).strip():  # an empty rest is no page
+        return [*pages[:-1], "\n".join([pages[-1], *lines])]
     return [*pages, "\n".join(lines)] if lines else pages
 
 
@@ -203,12 +205,14 @@ def measure(documents: Sequence[CorpusDocument], seeds: Sequence[int] = SEEDS) -
     for doc in documents:
         pages = pages_of(doc.text)
         groups += [pages[at:at + PAGES] for at in range(0, len(pages) - PAGES + 1, PAGES)]
-    alarms = [finding.kind for group in groups for finding in quality.check_pages(group)]
+    before = [{finding.kind for finding in quality.check_pages(group)} for group in groups]
     rows = []
     for fault in FAULTS:
         row = {"kind": fault.kind, "strength": fault.strength, "planted": 0, "found": 0, "right_page": 0, "other": 0}
         for seed in seeds:
             for number, group in enumerate(groups):
+                if fault.kind in before[number]:
+                    continue  # a false alarm must not count as a fault that was found
                 rng = random.Random(f"{seed} {number}")
                 planted = fault.plant(list(group), rng.randrange(PAGES), rng)
                 if planted is None:
@@ -217,12 +221,12 @@ def measure(documents: Sequence[CorpusDocument], seeds: Sequence[int] = SEEDS) -
                 row["planted"] += 1
                 row["found"] += fault.kind in found
                 row["right_page"] += fault.kind in found and found[fault.kind].place == planted[1]
-                row["other"] += bool(set(found) - {fault.kind})
+                row["other"] += bool(set(found) - {fault.kind} - before[number])
         rows.append(row)
     sketches = [quality.sketch(group) for group in groups]
     pairs = [quality.similarity(a, b) for a, b in combinations(sketches, 2)]
     return {
-        "clean": {"documents": len(groups), "pages": sum(map(len, groups)), "alarms": dict(Counter(alarms))},
+        "clean": {"documents": len(groups), "pages": sum(map(len, groups)), "alarms": dict(Counter(kind for kinds in before for kind in kinds))},
         "faults": rows,
         "copies": _copies(groups, seeds),
         "pairs": {"count": len(pairs), "alarms": sum(share >= quality.SAME_FROM for share in pairs), "highest": max(pairs, default=0.0)},
@@ -256,6 +260,7 @@ def quality_report(
     result = measure([doc for doc in documents if doc.id in MEASURED_ON], seeds)
     clean, pairs = result["clean"], result["pairs"]
     faulty = [row for row in corpus["documents"] if row["findings"]]
+    alarms = f" (`{'`, `'.join(clean['alarms'])}`)" if clean["alarms"] else ""
     checked, whole = sum(row["check_ms"] for row in timing), sum(row["all_ms"] for row in timing)
 
     lines = [
@@ -287,7 +292,13 @@ def quality_report(
         "independent, so read the numbers as rough.",
         "",
         f"**False alarms:** {sum(clean['alarms'].values())} findings in {clean['documents']} clean documents with "
-        f"{clean['pages']} pages.",
+        f"{clean['pages']} pages{alarms}. On the half used for tuning there are {sum(tuned['clean']['alarms'].values())} in "
+        f"{tuned['clean']['documents']}. These documents are left out below for the same kind of fault.",
+        "",
+        "The false alarms were looked at after the first run. SP 800-171 repeats short subheadings such as REFERENCES, and "
+        "some of them stand near the borders of the pages, where the rule for headers and footers looks. The rule was not "
+        "changed afterwards, because this half would then no longer be new to it. Only a mistake of the study was "
+        "corrected: it had counted an empty rest at the end of one document as a page.",
         "",
         "| Fault | Strength | Planted | Found | With the right page | Found on the half used for tuning |",
         "|---|---|---:|---:|---:|---:|",
@@ -324,7 +335,8 @@ def quality_report(
         "",
         "## Time",
         "",
-        "Measured once on a laptop without a graphics card, with the real embedding model. The detector for personal data "
+        "Measured once on a laptop, with the real embedding model on the processor, while other programs were working. "
+        "The detector for personal data "
         "was off, because it needs a second large model. With it, the ingestion takes longer and the share of the check "
         "is smaller.",
         "",

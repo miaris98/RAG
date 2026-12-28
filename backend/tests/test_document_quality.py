@@ -162,6 +162,16 @@ def test_the_similarity_is_close_to_the_exact_share_of_word_groups():
     assert similarity(whole, sketch([""])) == 0.0
 
 
+def test_the_fast_way_never_hides_a_copy():
+    words = [f"word{n}" for n in range(600)]
+    texts = [" ".join(words[start:start + length]) for start in range(0, 400, 50) for length in (8, 40, 150, 300)]
+    sketches = [sketch([text]) for text in texts]
+    for a in sketches:
+        for b in sketches:
+            exact, fast = similarity(a, b), similarity(a, b, 0.5)
+            assert fast == exact if exact >= 0.5 else fast in (0.0, exact)
+
+
 # --- the ways in ---
 
 
@@ -216,12 +226,13 @@ def test_a_near_duplicate_never_tells_that_an_unreadable_document_exists(api):
 
 
 def test_every_way_in_reports_the_findings(api):
-    """A way in that forgets the check would take in everything."""
-    add(api)
+    """The document that is there needs a role, so a way in that forgets the check or the caller's roles finds nothing."""
+    original = add(api, access_roles=["compliance"]).json()["doc_id"]
     copy = CLEAN + "One more line."
     event = {"external_id": "p1", "title": "By CDC", "content": copy}
     answers = {
         "cdc": api.post("/ingest/cdc", json=event).json(),
+        "pdf": api.post("/ingest/pdf", files={"file": ("a.pdf", pdf_of(copy))}).json(),
         "saga": api.post("/saga/ingest", json={"title": "By saga", "content": copy}).json(),
     }
     job_id = api.post("/ingest-async", json={"title": "By job", "content": copy}).json()["job_id"]
@@ -233,8 +244,10 @@ def test_every_way_in_reports_the_findings(api):
     approved = operations.describe_addition("By agent", copy, who)
     answers["agent and MCP"] = operations.add_document("By agent", copy, who, approved)
     for way, answer in answers.items():
-        assert {f["kind"] for f in answer["document_check"]["findings"]} == {"near_duplicate"}, way
-    assert last_event("saga_document_ingested")["metadata"]["document_check"] == {"near_duplicate": 2}
+        findings = answer["document_check"]["findings"]
+        assert {f["kind"] for f in findings} == {"near_duplicate"}, way
+        assert original in {f["place"] for f in findings}, way
+    assert last_event("saga_document_ingested")["metadata"]["document_check"] == {"near_duplicate": 3}
     JOBS.pop(job_id)
 
 
