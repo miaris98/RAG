@@ -249,6 +249,33 @@ def stability(args) -> int:
     return save("question-stability-dev.md", study.stability_report(result, len(questions), study.SEEDS, extra))
 
 
+def disagreements(args) -> int:
+    version, run = prepare(), experiment.load_run(EVALS_DIR / "runs" / "dev" / "baseline.json")
+    import json
+
+    from app.evaluation import disagreement_study as study
+    from app.guardrails.sentence_check import entailment
+    from app.retrieval.embeddings import ModelRegistry
+
+    lines = (EVALS_DIR / "ai_grades" / "disagreements.jsonl").read_text("utf-8").splitlines()
+    rows = [row for row in map(json.loads, lines) if args.test or row["split"] == "dev"]
+    embed = ModelRegistry.get_embeddings().embed_documents
+    judged = study.judge_pairs(rows, embed, lambda pairs: [float(row[0]) for row in entailment.scores(pairs)])
+    of_source, reader, asked = {document.source: document.id for document in load_corpus()}, load_questions("dev")[0], []
+    for about in dict.fromkeys(row["about"] for row in rows if row["disagree"]):
+        question = reader.model_copy(update={"question": study.QUESTIONS[about], "user_roles": ["public", "compliance"]})
+        trace = experiment._retrieve_only(experiment._query_input(version, question))["trace"]
+        passages = [{**chunk, "doc_id": of_source[chunk["source"]]} for chunk in trace["relevant_chunks"]]
+        asked.append(study.asked_question(about, passages, rows, embed))
+        for pair in asked[-1]["pairs"]:
+            log(f"{about}:\n  - {pair[0][:300]}\n  - {pair[1][:300]}")
+    text = study.disagreement_report(rows, judged, study.saved_questions(run, embed), asked)
+    if not args.test:
+        log(text)
+        return 0
+    return save("disagreement-check.md", text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -256,8 +283,12 @@ def main() -> int:
         (vectors, "compare smaller vectors with the exact ones"),
         (weights, "learn the weights of the three searches with cross-validation"),
         (stability, "ask the same questions with typos, in capitals and in other forms"),
+        (disagreements, "check the hints about documents that state different values"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
+    commands.choices["disagreements"].add_argument(
+        "--test", action="store_true", help="also use the test pairs, once, and write the report"
+    )
     args = parser.parse_args()
     if os.environ.get("PYTHONHASHSEED") != REPEATABLE["PYTHONHASHSEED"]:
         return subprocess.run([sys.executable, __file__, *sys.argv[1:]], env={**os.environ, **REPEATABLE}).returncode

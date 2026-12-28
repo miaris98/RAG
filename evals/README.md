@@ -83,6 +83,8 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 
 `ai_grades/sentences.jsonl` holds what Claude Opus 5.6 said about single sentences of the baseline answers: does a cited passage prove the sentence? It is **not from a person** either. `python scripts/analyse.py sentences` compares the check of the app with it. If you are going to label answers, do that before you open the file.
 
+`ai_grades/disagreements.jsonl` holds pairs of sentences from two NIST documents with different values for the same unit, and what Claude Opus 5.6 said about them: do the documents really disagree? This is **not from a person** either. `python scripts/search_study.py disagreements` compares the check of the app with the `dev` pairs. With `--test` it also uses the `test` pairs and writes the report.
+
 ## How to read a report
 
 - Each score has a 95 % bootstrap interval. It shows how much the score could change with other questions of the same kind.

@@ -295,6 +295,10 @@ class PipelineTrace(BaseModel):
     unproven_sentences: List[Dict[str, Any]] = Field(
         default_factory=list, description="A hint and no proof of an error: about half of them are fine."
     )
+    disagreements: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="Passages that state different values. Null if DISAGREEMENT_CHECK is off or failed. Only a hint.",
+    )
     retry_count: int = 0
     critique_history: List[str] = Field(default_factory=list)
     session_id: Optional[str] = None

@@ -119,6 +119,7 @@ services:
       - CORRECT_TYPOS=${CORRECT_TYPOS:-}
       - TIME_BUDGET_MS=${TIME_BUDGET_MS:-}
       - SENTENCE_CHECK=${SENTENCE_CHECK:-}
+      - DISAGREEMENT_CHECK=${DISAGREEMENT_CHECK:-}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     healthcheck:

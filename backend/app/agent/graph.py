@@ -157,6 +157,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         citation_count=int(final_state.get("citation_count", 0)),
         checked_sentences=None if leak_flags else final_state.get("checked_sentences"),
         unproven_sentences=[] if leak_flags else final_state.get("unproven_sentences") or [],
+        disagreements=None if leak_flags else final_state.get("disagreements"),
         retry_count=int(final_state.get("retry_count", 0)),
         critique_history=list(final_state.get("critique_history") or []),
         session_id=query_input.session_id,
@@ -233,7 +234,7 @@ def _save_in_cache(
     """Keeps the answer for the next person with the same question and the same rights."""
     if not query_input.enable_semantic_cache or query_input.session_id:
         return
-    shortened = set(output["trace"]["skipped_steps"]) - {"sentence_check"}  # that one only adds a hint
+    shortened = set(output["trace"]["skipped_steps"]) - {"sentence_check", "disagreement_check"}  # they only add hints
     if canary.LEAK in output["trace"]["guardrail_flags"] or shortened:
         return  # the next person may get a proper answer
     documents = {passage["chunk_id"]: passage.get("doc_id") for passage in passages}

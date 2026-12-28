@@ -547,3 +547,11 @@ def test_the_saved_answers_of_this_repository_can_be_labelled(tmp_path):
     label_answers(runs, evaluate.all_questions(), tmp_path / "answers.jsonl", 50, ask=lambda _: "q", show=shown.append)
     assert "Answer 1 of 50" in shown[0]
     assert read_labels(tmp_path / "answers.jsonl") == []
+
+
+def test_a_study_that_reads_the_settings_too_early_stops(monkeypatch):
+    """It would use the real database, and a large model for personal data on the whole corpus."""
+    before = dict(experiment.os.environ)
+    with pytest.raises(SystemExit, match="read before"):
+        experiment.apply_environment({"env": {"MILVUS_PORT": "2"}})  # here, the app has been imported long ago
+    assert dict(experiment.os.environ) == before

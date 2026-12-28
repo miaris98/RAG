@@ -13,6 +13,7 @@ import platform
 import secrets
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from array import array
@@ -66,7 +67,10 @@ def load_version(name: str, evals_dir: Path = EVALS_DIR) -> Dict[str, Any]:
 
 
 def apply_environment(version: Dict[str, Any]) -> None:
-    """Call this before any other part of the app is imported."""
+    """Call this before any other part of the app is imported. Later it would do nothing, because the settings are
+    read once. Then a study would use the real database and the large model for personal data."""
+    if "app.config" in sys.modules:
+        raise SystemExit("The settings of the app were read before the ones of the evaluation. Import the app later.")
     os.environ.update(ISOLATED_ENV)
     os.environ.update(version.get("env", {}))
 

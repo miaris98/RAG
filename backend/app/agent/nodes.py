@@ -548,10 +548,15 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
     sentences = _check_sentences(state)  # only the answer that the user gets, and not a draft before another round
     if sentences:
         latencies["sentence_check_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+    t0 = time.perf_counter()
+    disagreements, hint = _find_disagreements(state)
+    if disagreements:
+        latencies["disagreement_check_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     return {
         **sentences,
-        "final_answer": final_answer,
+        **disagreements,
+        "final_answer": final_answer + hint,
         "self_rag_verdict": verdict,
         "faithfulness_score": faithfulness,
         "citation_count": citation_count,
@@ -585,6 +590,34 @@ def _check_sentences(state: RAGGraphState) -> Dict[str, Any]:
             if not one.proven
         ],
     }
+
+
+def _find_disagreements(state: RAGGraphState) -> Tuple[Dict[str, Any], str]:
+    """The passages that state different values, and the hint for the user. A failure must not cost the answer."""
+    if not settings.disagreement_check:
+        return {}, ""
+    from app.guardrails.disagreement import find_disagreements, note
+
+    def look() -> list:
+        return find_disagreements(
+            state.get("relevant_chunks") or [], lambda texts: ModelRegistry.get_embeddings().embed_documents(texts)
+        )
+
+    try:
+        found = within(state.get("time_budget"), "disagreement_check", look)
+    except Exception as exc:
+        print(f"[disagreement_check] No result: {type(exc).__name__}: {exc}")
+        return {"disagreements": None}, ""
+    rows = [
+        {
+            "similarity": one.similarity,
+            "statements": [
+                {"doc_id": side.document, "title": side.title, "sentence": side.sentence} for side in (one.first, one.second)
+            ],
+        }
+        for one in found
+    ]
+    return {"disagreements": rows}, note(found)
 
 
 def route_after_self_rag(state: RAGGraphState) -> str:
