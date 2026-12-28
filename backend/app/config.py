@@ -137,6 +137,9 @@ class RAGSettings:
     # Hidden marks that raise an alarm if a prompt or a restricted document leaks, see guardrails/canary.py.
     canary_marks: bool = field(default_factory=lambda: os.getenv("CANARY_MARKS", "false").lower() == "true")
 
+    # Says below an answer which part of the question the documents do not answer, see guardrails/open_parts.py.
+    open_parts: bool = field(default_factory=lambda: os.getenv("OPEN_PARTS", "false").lower() == "true")
+
     # Asks the user what they mean if a question has several meanings, see agent/ask_back.py.
     ask_back: bool = field(default_factory=lambda: os.getenv("ASK_BACK", "false").lower() == "true")
 

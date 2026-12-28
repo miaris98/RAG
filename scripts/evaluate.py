@@ -492,6 +492,53 @@ def spotlight(args) -> int:
     return 0
 
 
+def parts(args) -> int:
+    """Does the app tell the user which half of a question it could not answer?"""
+    version = load_version("baseline")
+    apply_environment(version)
+    from app.agent.graph import _build_initial_state, execute_rag_pipeline
+    from app.agent.nodes import retrieve_and_rerank
+    from app.config import settings
+    from app.evaluation import experiment
+    from app.evaluation.parts_study import join_questions, measure, parts_report, why_open
+    from app.models import QueryInput
+    from app.observability.metrics import llm_circuit_breaker
+    from app.prompts import prompt
+    from app.guardrails.open_parts import says_yes
+
+    options = {"top_k": experiment.TOP_K, "enable_web_search": False, "enable_semantic_cache": False}
+    joined = join_questions(load_questions("dev"))
+    joined = joined[:: max(1, len(joined) // args.count)] if args.count else joined
+    use_real_models(EVALS_DIR / ".cache")
+    experiment.index_corpus(version, load_corpus())
+
+    def answer(question: str) -> str:
+        llm_circuit_breaker.record_success()
+        return execute_rag_pipeline(QueryInput(text=question, **options))["answer"]
+
+    def find(part) -> str:
+        state = _build_initial_state(QueryInput(text=part.search, **options))
+        found = retrieve_and_rerank({**state, "expanded_queries": [part.search]})["relevant_chunks"]
+        return "\n\n---\n\n".join(chunk["parent_content"] for chunk in found)
+
+    def answered(part, passages: str) -> bool:
+        return says_yes(reply_to(prompt("part_check").fill(passages=passages, question=part.search)))
+
+    def look(part) -> dict:
+        passages = find(part)
+        return {"search": not passages, "model": bool(passages) and not answered(part, passages)}
+
+    used = {name for item in joined for name in item.id.split("+")}
+    known = [q for q in load_questions("dev") if q.id in used and q.expected == "answer"]
+    causes = why_open(known, find, answered)
+    text = parts_report(measure(joined, answer, look, log), causes, settings.llm_model)
+    log(text)
+    if not args.count:
+        (EVALS_DIR / "reports" / "open-parts-dev.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/open-parts-dev.md")
+    return 0
+
+
 def unclear(args) -> int:
     """Does the app ask back when a question has several meanings, and only then?"""
     version = load_version("baseline")
@@ -661,6 +708,8 @@ def main() -> int:
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     command = add(spotlight, "plant orders in documents: do marks around foreign text stop them?")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
+    command = add(parts, "join questions: does the app say which part the documents do not answer?")
+    command.add_argument("--count", type=int, help="only about so many questions, and no report")
     add(unclear, "does the app ask back when a question has several meanings, and only then?")
     command = add(bias, "check if the judge prefers long, formatted or first answers")
     command.add_argument("--count", type=int, help="only so many questions, and no report")

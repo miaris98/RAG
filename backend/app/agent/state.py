@@ -62,6 +62,7 @@ class RAGGraphState(TypedDict, total=False):
     checked_sentences: Optional[int]
     unproven_sentences: List[Dict[str, Any]]
     disagreements: Optional[List[Dict[str, Any]]]
+    open_parts: Optional[List[str]]
 
     # Telemetry & Tool Audit
     tools_used: List[str]

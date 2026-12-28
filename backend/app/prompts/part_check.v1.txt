@@ -1,0 +1,11 @@
+Read the passages. Do they state the answer to the question?
+
+Reply with one word:
+- yes: a passage states the answer.
+- no: the passages are only about the same topic, or answer something else.
+
+PASSAGES:
+{passages}
+
+QUESTION:
+{question}

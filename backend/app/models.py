@@ -302,6 +302,10 @@ class PipelineTrace(BaseModel):
     ask_back: Optional[Dict[str, Any]] = Field(
         default=None, description="The `reason` and the `choices` if the app asked back instead of answering (ASK_BACK)."
     )
+    open_parts: Optional[List[str]] = Field(
+        default=None,
+        description="Parts of the question for which nothing was found. Null if OPEN_PARTS is off or failed. Only a hint.",
+    )
     retry_count: int = 0
     critique_history: List[str] = Field(default_factory=list)
     session_id: Optional[str] = None

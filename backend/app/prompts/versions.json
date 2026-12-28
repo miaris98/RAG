@@ -64,5 +64,11 @@
     "fingerprints": {
       "v1": "d0a5ab8a"
     }
+  },
+  "part_check": {
+    "use": "v1",
+    "fingerprints": {
+      "v1": "134c972b"
+    }
   }
 }

@@ -610,10 +610,16 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
     if disagreements:
         latencies["disagreement_check_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
+    t0 = time.perf_counter()
+    open_parts, missing = _find_open_parts(state)
+    if open_parts:
+        latencies["open_parts_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
     return {
         **sentences,
         **disagreements,
-        "final_answer": final_answer + hint,
+        **open_parts,
+        "final_answer": final_answer + missing + hint,
         "self_rag_verdict": verdict,
         "faithfulness_score": faithfulness,
         "citation_count": citation_count,
@@ -675,6 +681,39 @@ def _find_disagreements(state: RAGGraphState) -> Tuple[Dict[str, Any], str]:
         for one in found
     ]
     return {"disagreements": rows}, note(found)
+
+
+def _find_open_parts(state: RAGGraphState) -> Tuple[Dict[str, Any], str]:
+    """The parts of the question for which nothing was found, and the hint for the user. A failure must not cost the answer."""
+    if not settings.open_parts:
+        return {}, ""
+    from app.guardrails.open_parts import find_open_parts, note
+
+    budget = state.get("time_budget")
+    used = {"tokens_in": state.get("tokens_in", 0), "tokens_out": state.get("tokens_out", 0),
+            "uncounted_calls": state.get("uncounted_calls", 0)}  # fmt: skip
+
+    def search(part: str) -> List[Dict[str, Any]]:
+        found = retrieve_and_rerank({**state, "query": part, "expanded_queries": [part], "time_budget": None})  # type: ignore[typeddict-item]
+        return found.get("relevant_chunks") or []
+
+    def ask(text: str) -> str:
+        used["uncounted_calls"] += 1  # until the numbers are here
+        with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
+            reply = ModelRegistry.get_llm().invoke(text, **({"timeout": max(0.1, budget.left())} if budget else {}))
+        usage = getattr(reply, "usage_metadata", None) or {}
+        if usage.get("input_tokens") and usage.get("output_tokens") is not None:
+            used["uncounted_calls"] -= 1
+            used["tokens_in"] += usage["input_tokens"]
+            used["tokens_out"] += usage["output_tokens"]
+        return str(reply.content)
+
+    try:
+        found = within(budget, "open_parts", lambda: find_open_parts(state.get("query", ""), search, ask))
+    except Exception as exc:
+        print(f"[open_parts] No result: {type(exc).__name__}: {exc}")
+        return {"open_parts": None, **used}, ""
+    return {"open_parts": found, **used}, note(found)
 
 
 def route_after_self_rag(state: RAGGraphState) -> str:
