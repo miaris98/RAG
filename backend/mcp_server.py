@@ -66,6 +66,7 @@ class Added(BaseModel):
     doc_id: Optional[str]
     title: str
     readable_for: List[str]
+    document_check: Dict[str, Any]
 
 
 class Erased(BaseModel):

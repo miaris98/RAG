@@ -116,8 +116,16 @@ class RAGSettings:
         default_factory=lambda: os.getenv("DOCUMENT_HISTORY", "false").lower() == "true"
     )
 
+    # What happens to a document with faults: off, warn or refuse, see ingestion/entry_check.py. The default only warns:
+    # a rule can be wrong, and the documents that people add today must still enter tomorrow.
+    document_check: str = field(default_factory=lambda: os.getenv("DOCUMENT_CHECK", "").strip().lower() or "warn")
+
     # Hidden marks that raise an alarm if a prompt or a restricted document leaks, see guardrails/canary.py.
     canary_marks: bool = field(default_factory=lambda: os.getenv("CANARY_MARKS", "false").lower() == "true")
+
+    def __post_init__(self) -> None:
+        if self.document_check not in ("off", "warn", "refuse"):
+            raise ValueError("DOCUMENT_CHECK must be off, warn or refuse.")
 
     @property
     def llm_api_base(self) -> str:

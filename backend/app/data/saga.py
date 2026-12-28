@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from app.data.cqrs import cqrs_read_model
 from app.data.erasure import remove_everywhere
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
+from app.ingestion import entry_check
 from app.ingestion.chunking import ChunkingEngine
 from app.models import DocumentInput
 from app.retrieval.hybrid import retrieval_engine
@@ -90,11 +91,13 @@ _orchestrator = SagaOrchestrator()
 def execute_ingestion_saga(
     doc_input: DocumentInput,
     inject_failure_step: Optional[str] = None,
+    added_by: Sequence[str] = ("public",),
 ) -> Dict[str, Any]:
     """Coordinates multi-store ingestion (Chunk -> Vector/BM25/Graph -> CQRS -> Audit) with full rollback on error."""
     ctx: Dict[str, Any] = {"doc_input": doc_input}
 
     def step_chunk_and_sanitize(c: Dict[str, Any]) -> None:
+        findings = entry_check.check(doc_input)
         raw = doc_input.content
         flags: List[str] = []
         if doc_input.apply_guardrails:
@@ -117,6 +120,7 @@ def execute_ingestion_saga(
         c["guardrail_flags"] = flags
         c["chunks"] = chunks
         c["doc_id"] = chunks[0].doc_id if chunks else None
+        c["findings"] = findings + entry_check.near_duplicates(raw, c["doc_id"], doc_input.tenant_id, added_by)
 
     def step_index_vector_and_lexical(c: Dict[str, Any]) -> None:
         added, skipped = retrieval_engine.add_chunks(
@@ -154,6 +158,7 @@ def execute_ingestion_saga(
             actor_roles=doc_input.access_roles,
             doc_ids=[c["doc_id"]] if c.get("doc_id") else [],
             summary=f"Saga committed '{doc_input.title}' ({c.get('added', 0)} chunks)",
+            metadata={"document_check": entry_check.for_audit(c["findings"])},
         )
         c["audit_event_hash"] = ev["event_hash"]
 
@@ -189,4 +194,5 @@ def execute_ingestion_saga(
         "duration_ms": result["duration_ms"],
         "chunks_indexed_new": ctx.get("added", 0) if result["saga_status"] == "committed" else 0,
         "audit_event_hash": ctx.get("audit_event_hash"),
+        "document_check": entry_check.for_answer(ctx.get("findings", [])),
     }

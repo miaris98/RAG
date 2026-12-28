@@ -188,7 +188,7 @@ def ingest_document(doc: DocumentInput, who: Caller = Depends(writer)):
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
     try:
-        return ingestion_pipeline.ingest(doc)
+        return ingestion_pipeline.ingest(doc, added_by=who.roles)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -201,7 +201,7 @@ def ingest_document_async(doc: DocumentInput, who: Caller = Depends(writer)):
     doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
-    return enqueue_ingestion_job(doc, owner=(who.tenant_id, who.subject))
+    return enqueue_ingestion_job(doc, owner=(who.tenant_id, who.subject), added_by=who.roles)
 
 
 @app.delete("/documents/{doc_id}")
@@ -375,6 +375,7 @@ def ingest_pdf_document(
             enable_contextual_enrichment=enable_contextual_enrichment,
             apply_guardrails=apply_guardrails,
             pii_policy=pii_policy,
+            added_by=who.roles,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -390,7 +391,7 @@ def ingest_cdc_webhook(event: CDCEventRequest, who: Caller = Depends(writer)):
     if any(doc["doc_id"] in replaced and not may_erase(doc, who) for doc in retrieval_engine.list_documents()):
         raise HTTPException(status_code=403, detail="Your token does not allow to replace this document.")
     try:
-        return ingestion_pipeline.process_cdc_event(event)
+        return ingestion_pipeline.process_cdc_event(event, added_by=who.roles)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -715,7 +716,7 @@ def ingest_document_via_saga(doc: DocumentInput, inject_failure_step: str = "", 
     doc = within_rights(doc, who)
     if not doc.content or not doc.content.strip():
         raise HTTPException(status_code=400, detail="Document content cannot be empty.")
-    return execute_ingestion_saga(doc, inject_failure_step=inject_failure_step or None)
+    return execute_ingestion_saga(doc, inject_failure_step=inject_failure_step or None, added_by=who.roles)
 
 
 @app.get("/cqrs/read-model")

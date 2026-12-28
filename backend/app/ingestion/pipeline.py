@@ -1,13 +1,14 @@
 """Idempotent Document Ingestion Pipeline & Sample Enterprise Corpus."""
 
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
 
 from app.config import settings
 from app.data.cqrs import cqrs_read_model
 from app.data.erasure import remove_everywhere
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
+from app.ingestion import entry_check
 from app.ingestion.chunking import ChunkingEngine
 from app.ingestion.pdf_parser import extract_structured_markdown_from_pdf
 from app.models import CDCEventRequest, DocumentInput
@@ -68,12 +69,21 @@ class IngestionPipeline:
     def __init__(self):
         self.chunker = ChunkingEngine()
 
-    def ingest(self, doc_input: DocumentInput, begun: Optional[Callable[[str], None]] = None) -> dict:
+    def ingest(
+        self,
+        doc_input: DocumentInput,
+        begun: Optional[Callable[[str], None]] = None,
+        added_by: Sequence[str] = ("public",),
+        pages: Optional[Sequence[str]] = None,
+    ) -> dict:
         """Chunks, sanitizes via guardrails, deduplicates, and indexes a document idempotently.
 
         `begun` gets the id of the document right before it is stored.
+        `added_by` are the roles of the person who adds it. They decide which near duplicates the answer may name.
+        `pages` are the pages of a PDF, also the empty ones.
         """
         t0 = time.perf_counter()
+        findings = entry_check.check(doc_input, pages)
         content_to_index = doc_input.content
         guardrail_flags: List[str] = []
         pii_backend = "disabled"
@@ -106,6 +116,9 @@ class IngestionPipeline:
             extra_metadata=enriched_meta,
             enable_contextual_enrichment=doc_input.enable_contextual_enrichment,
             use_llm_contextualizer=doc_input.use_llm_contextualizer,
+        )
+        findings += entry_check.near_duplicates(
+            content_to_index, chunks[0].doc_id if chunks else None, doc_input.tenant_id, added_by
         )
         if begun and chunks:
             begun(chunks[0].doc_id)
@@ -147,6 +160,7 @@ class IngestionPipeline:
                 "contextual_enrichment_enabled": doc_input.enable_contextual_enrichment,
                 "late_chunking_enabled": doc_input.enable_late_chunking,
                 "code_symbols_count": len(extracted_symbols),
+                "document_check": entry_check.for_audit(findings),
             },
         )
 
@@ -158,6 +172,7 @@ class IngestionPipeline:
             "source": doc_input.source,
             "tenant_id": doc_input.tenant_id,
             "access_roles": doc_input.access_roles,
+            "document_check": entry_check.for_answer(findings),
             "guardrail_flags": guardrail_flags,
             "pii_backend": pii_backend,
             "pii_redacted_count": pii_redacted_count,
@@ -188,6 +203,7 @@ class IngestionPipeline:
         enable_contextual_enrichment: bool = True,
         apply_guardrails: bool = True,
         pii_policy: str | None = None,
+        added_by: Sequence[str] = ("public",),
     ) -> dict:
         """#10 NVIDIA layout/table-aware PDF ingestion into the hybrid RAG corpus."""
         parsed = extract_structured_markdown_from_pdf(pdf_bytes=pdf_bytes, filename=filename)
@@ -208,7 +224,9 @@ class IngestionPipeline:
                     "pdf_tables_detected": parsed["tables_detected"],
                     "pdf_parser_backend": parsed["parser_backend"],
                 },
-            )
+            ),
+            added_by=added_by,
+            pages=parsed["pages"],
         )
         return {
             **res,
@@ -217,10 +235,24 @@ class IngestionPipeline:
             "pdf_parser_backend": parsed["parser_backend"],
         }
 
-    def process_cdc_event(self, event: CDCEventRequest) -> dict:
+    def process_cdc_event(self, event: CDCEventRequest, added_by: Sequence[str] = ("public",)) -> dict:
         """Shopify/Notion-style incremental CDC handler: atomically supersedes or deletes by external_id."""
         if event.action == "upsert" and not (event.content or "").strip():
             raise ValueError("CDC upsert requires non-empty content.")  # before the current version is removed
+        document = None
+        if event.action == "upsert":
+            document = DocumentInput(
+                content=event.content,
+                title=event.title,
+                source=event.source,
+                chunking_strategy=event.chunking_strategy,
+                tenant_id=event.tenant_id,
+                access_roles=event.access_roles,
+                version=event.version,
+                enable_contextual_enrichment=event.enable_contextual_enrichment,
+                metadata={**(event.metadata or {}), "external_id": event.external_id},
+            )
+            entry_check.check(document)  # a refused version must not remove the good one
         superseded_doc_ids = retrieval_engine.find_doc_ids_by_external_id(
             external_id=event.external_id, tenant_id=event.tenant_id
         )
@@ -233,7 +265,7 @@ class IngestionPipeline:
             deleted_chunks += removed["chunks_deleted"]
             invalidated_cache += removed["cache_evicted"]
 
-        if event.action == "delete":
+        if document is None:
             audit_logger.log_event(
                 event_type="cdc_delete",
                 actor_tenant=event.tenant_id,
@@ -252,22 +284,7 @@ class IngestionPipeline:
                 "corpus_stats": retrieval_engine.stats(),
             }
 
-        merged_meta = dict(event.metadata or {})
-        merged_meta["external_id"] = event.external_id
-        ingest_res = self.ingest(
-            DocumentInput(
-                content=event.content,
-                title=event.title,
-                source=event.source,
-                chunking_strategy=event.chunking_strategy,
-                tenant_id=event.tenant_id,
-                access_roles=event.access_roles,
-                version=event.version,
-                updated_at=changed_at,
-                enable_contextual_enrichment=event.enable_contextual_enrichment,
-                metadata=merged_meta,
-            )
-        )
+        ingest_res = self.ingest(document.model_copy(update={"updated_at": changed_at}), added_by=added_by)
         audit_logger.log_event(
             event_type="cdc_upsert",
             actor_tenant=event.tenant_id,

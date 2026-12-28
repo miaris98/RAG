@@ -356,7 +356,7 @@ def test_another_tenant_sees_nothing_of_the_past(three_versions):
 def test_if_the_current_version_is_missing_nobody_reads_the_old_ones(three_versions, monkeypatch):
     """The new version fails after the current one was removed, so nothing says who may read it."""
     with monkeypatch.context() as failing, pytest.raises(OSError):
-        failing.setattr(ingestion_pipeline, "ingest", lambda *_: (_ for _ in ()).throw(OSError("the model is missing")))
+        failing.setattr(ingestion_pipeline, "ingest", lambda *_, **__: (_ for _ in ()).throw(OSError("the model is missing")))
         change(0, "2026-07-01")
     assert search(FIRST) == [] == search()
     delete()

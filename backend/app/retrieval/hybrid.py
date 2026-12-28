@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from datetime import datetime
-from typing import Any, Collection, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Collection, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -848,6 +848,20 @@ class HybridRetrievalEngine:
                 "bm25_ready": self._index.bm25 is not None,
                 "entity_graph": entity_graph.stats(),
             }
+
+    def texts_of_documents(self, tenant_id: str, user_roles: Sequence[str]) -> Dict[str, List[str]]:
+        """The passages of each document that these roles may read. Overlapping passages share some text."""
+        self._load_stored_copy(wait=False)
+        found: Dict[str, Dict[str, None]] = {}
+        with self._lock:
+            for chk in self._authorized_chunk_ids(tenant_id, list(user_roles))[0].values():
+                found.setdefault(chk.doc_id, {})[chk.parent_content or chk.content] = None
+        return {doc_id: list(texts) for doc_id, texts in found.items()}
+
+    def missing_documents(self, doc_ids: Collection[str]) -> List[str]:
+        with self._lock:
+            there = {chk.doc_id for chk in self._chunks_by_id.values()}
+        return [doc_id for doc_id in doc_ids if doc_id not in there]
 
     def list_documents(self) -> List[Dict[str, object]]:
         """Aggregates indexed chunks by doc_id for the Compliance & Document Inventory API."""

@@ -74,6 +74,7 @@ def extract_structured_markdown_from_pdf(pdf_bytes: bytes, filename: str = "docu
         raise ValueError("Uploaded PDF payload is empty.")
 
     pages_raw: List[str] = []
+    pages: List[str] = []
     backend = "pypdf"
     try:
         from pypdf import PdfReader
@@ -85,6 +86,7 @@ def extract_structured_markdown_from_pdf(pdf_bytes: bytes, filename: str = "docu
                 txt = page.extract_text(extraction_mode="layout") or ""
             except TypeError:
                 txt = page.extract_text() or ""
+            pages.append(txt)
             if txt.strip():
                 pages_raw.append(txt)
     except Exception:
@@ -111,4 +113,5 @@ def extract_structured_markdown_from_pdf(pdf_bytes: bytes, filename: str = "docu
         "tables_detected": total_tables,
         "parser_backend": backend,
         "markdown": "\n\n".join(md_sections),
+        "pages": pages if backend == "pypdf" else pages_raw,  # also the empty ones
     }
