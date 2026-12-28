@@ -54,7 +54,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [x] **N16** Compares the reranker with a late-interaction model (ColBERT) (`test_model_choice.py`). ColBERT finds the same evidence (0.698) in a fourteenth of the time, but it needs 2.4 times the memory, and the rule, written before the first run, allowed 1.5 times. So the reranker stays: evals/reports/late-interaction-dev.md
 - [x] **N20** Compares small embedding models on the same questions (`test_model_choice.py`). Four other models find 0.01 to 0.04 more evidence, which is not clear with 48 questions, and need 1.7 to 1.9 times the time. So the model stays: evals/reports/embedding-models-dev.md
 - [x] **N37** Checks each sentence against its source with a small model for entailment (`test_sentence_check.py`). `SENTENCE_CHECK=true` adds the sentences without a proof to the trace. On the saved answers with AI labels, 54 % of its flags were right, and it found 5 of 5 bad sentences of a random sample (word rule: 2). With simulated errors: 92 to 100 % found, word rule 0 to 2 %: evals/reports/sentence-check-dev.md
-- [ ] **N48** Moves to a new embedding model without a pause, and back
+- [x] **N48** Moves to a new embedding model without a pause, and back (`test_model_move.py`). Steps at `/ops/embedding-move`: begin, switch, finish. With a real Milvus and one search per second, all 968 searches during the move were answered and none mixed two models. While the new vectors were made (13 minutes), the median search took 1.43 s instead of 0.72 s: evals/reports/model-move.md
 
 ## Wave 5
 

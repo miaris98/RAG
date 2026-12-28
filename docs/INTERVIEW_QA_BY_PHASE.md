@@ -397,3 +397,45 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 **Evidence:** [question-stability-dev.md](../evals/reports/question-stability-dev.md), [spelling.py](../backend/app/retrieval/spelling.py), [test_spelling.py](../backend/tests/test_spelling.py)
 
 **Likely follow-up:** *When would you turn it on?* If real questions are short. In a question of three words, one typo hits much more. My test questions are long, so I would measure it again with real ones.
+
+## Specification 002, Wave 4: Other Models, Time and Doubt
+
+### 1. You want to use a better embedding model in production. How do you change it?
+
+**Answer:** "The danger is that nothing complains. Two models can have vectors of the same length, so the database accepts a question from one and passages from the other, and the search just returns nonsense. So each model has its own collection. While the questions still use the old one, a thread makes the new vectors. Then one step switches, and a search takes the model, the vectors and the collection together, so it uses all of the old or all of the new. The old vectors are kept up to date, so the way back is the same step. I tested it with a real Milvus and one search per second: 968 searches, 22 switches, no answer lost and none mixed. To trust that zero, I mixed the models on purpose, and the check noticed 20 of 20. The price was speed. For 13 minutes, the median search took 1.4 seconds instead of 0.7, because the new model used the same processor."
+
+**Evidence:** [model_move.py](../backend/app/retrieval/model_move.py), [model-move.md](../evals/reports/model-move.md), [test_model_move.py](../backend/tests/test_model_move.py)
+
+**Likely follow-up:** *What if there are ten copies of the app?* They would switch at different moments. Each single search would still be right, because each process takes model and collection together, but this version knows only one process. I would put the name of the active model in the database and let every process look there. After a restart it does that already.
+
+### 2. Did you try better models for the search?
+
+**Answer:** "Yes, seven of them, and I kept the old ones. I compared four embedding models, two learned sparse models and ColBERT. Before the first run I wrote down what a new model has to show: clearly more evidence, or the same at half of the cost. All four embedding models found a little more, but I have 48 questions, and one question moves the score by two points. So I cannot say that it is not luck. ColBERT was the closest. It is about 14 times faster than my reranker with the same evidence, but it needs 2.4 times the memory, my rule allowed 1.5, and I did not change the rule afterwards. The most useful result was a side effect: my keyword search is slow because of its plain Python code. A better index gives the same scores in half a millisecond instead of 38."
+
+**Evidence:** [embedding-models-dev.md](../evals/reports/embedding-models-dev.md), [sparse-model-dev.md](../evals/reports/sparse-model-dev.md), [late-interaction-dev.md](../evals/reports/late-interaction-dev.md)
+
+**Likely follow-up:** *What would you do to get a clear answer?* More questions. With 48, only a large difference can be shown. I would write a few hundred for the kinds of questions where the models differ, and not test more models on the same 48.
+
+### 3. An answer sometimes takes a minute. What do you do for the user?
+
+**Answer:** "I let the caller say how long they can wait, and the app plans with that. An optional step, such as the reranker or a second search, may use at most half of the time that is left. If the language model is not done in time, the user gets the best passages with their sources, and the reply says which steps were left out. In my test, the slowest answer took 57 seconds without a limit. With 15 seconds, all 65 answers came in time, and the model still wrote 68 percent of them. With 2 seconds, it wrote none. The language model in this test only waits as long as the real one did, so it shows the time and not the quality."
+
+**Evidence:** [time_budget.py](../backend/app/resilience/time_budget.py), [time-budget-dev.md](../evals/reports/time-budget-dev.md), [test_time_budget.py](../backend/tests/test_time_budget.py)
+
+**Likely follow-up:** *Do you cache a shortened answer?* No. Otherwise the next user would get the short version, even with enough time.
+
+### 4. How do you know that a sentence in an answer is really in the source?
+
+**Answer:** "My first check compared words, and it is blind to the worst errors. If the source says 'must' and the answer says 'must not', all the words are still there. So a small model for entailment now reads each sentence together with the passage it cites. I planted errors: it noticed every added 'not' and 92 percent of the changed numbers, and the old rule noticed almost none. But on real answers, only 22 of its 41 warnings were right, because it does not like it when a sentence says the same in other words. So it is a hint in the trace and changes no answer. I also tried to show when two documents contradict each other. That looked fine on the examples I built it with, 52 percent right, and fell to 7 percent on new ones. I report that number, and the feature is off."
+
+**Evidence:** [sentence_check.py](../backend/app/guardrails/sentence_check.py), [sentence-check-dev.md](../evals/reports/sentence-check-dev.md), [disagreement-check.md](../evals/reports/disagreement-check.md)
+
+**Likely follow-up:** *Who decided which warnings were right?* An AI, and it knew which sentences were flagged. Before that it read 40 random sentences without knowing. A person has to repeat it before I would quote the 54 percent as a fact.
+
+### 5. The standard that you build on changes. How do you keep up?
+
+**Answer:** "MCP changed a lot in July 2026: no sessions, no greeting, and each request stands alone. The SDK handles most of it, but I wanted proof and not trust. So I went through all 28 changes and gave each one a status: 15 are done, 13 do not apply, and none is missing. For each one that is done, a test sends plain HTTP and looks at what is really on the wire. That found four problems that the SDK had not solved for me. The worst was that a pending confirmation was lost with a restart, although the new version is made to avoid exactly that."
+
+**Evidence:** [MCP_PROTOCOL_2026_07_28.md](MCP_PROTOCOL_2026_07_28.md), [test_mcp_protocol.py](../backend/tests/test_mcp_protocol.py), [mcp_server.py](../backend/mcp_server.py)
+
+**Likely follow-up:** *Did you run the official conformance tests?* No, only my own. That is the next step before I would call it conformant.

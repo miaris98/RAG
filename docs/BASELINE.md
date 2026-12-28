@@ -576,4 +576,67 @@ A person can grade 50 answers and the judge all 206. A method called prediction-
 - **An interrupted erasure could leave a session behind** that quoted the erased document, and the second request answered that the document does not exist. Now the erasure is noted on the disk first, and the next start finishes it.
 - **Two old mistakes in the API came up on the way.** `/ingest/cdc` deleted a document before it refused an empty new version. `/submit-job` lost the session, the user of an A/B test and the number of retries. Both are repaired.
 
+## Measured AI engineering, wave 4
+
+Ten more items of [specification 002](../specs/002-measured-ai-engineering/spec.md). No large language model ran for them. The labels in this section come from an AI, not from a person, and each report says so.
+
+### Other search models
+
+Three parts of the search were compared with other small models on 48 `dev` questions. The rule for a change was written before the first run: clearly more evidence, or the same evidence at half of the cost. **No model passed it, so nothing was changed.**
+
+| Part | Now | Evidence recall | Best other model | Evidence recall | Difference |
+| :-- | :-- | --: | :-- | --: | :-- |
+| [Vectors](../evals/reports/embedding-models-dev.md) | all-MiniLM-L6-v2 | 0.698 | snowflake-arctic-embed-s | 0.740 | not clear, 1.9 times the time |
+| [Words](../evals/reports/sparse-model-dev.md) | BM25 | 0.698 | opensearch doc-v3-distill | 0.729 | not clear |
+| [Reranker](../evals/reports/late-interaction-dev.md) | ms-marco-MiniLM-L-6-v2 | 0.698 | answerai-colbert-small-v1 | 0.698 | none, a fourteenth of the time, 2.4 times the memory |
+
+All four other embedding models score a little higher, but 48 questions are too few to show such a small difference. The BM25 of the app is written in plain Python and needs 37.6 ms for a question. The same method with a better index needs 0.5 ms.
+
+### Another embedding model without a pause
+
+The app can move to another embedding model while questions go on, and back. Vectors of two models cannot be compared, and nothing would complain, because both have 384 numbers. So the test looks for answers that mixed them.
+
+With 5,167 passages, a real Milvus and one search per second, [all 968 searches](../evals/reports/model-move.md) got the right answer: none was lost, none mixed two models, and none came from the wrong one. 20 of 20 mixes made on purpose were noticed.
+
+| | Median search | Within 2 s |
+| :-- | --: | --: |
+| Before the move | 0.72 s | 96% |
+| While the new vectors are made (13 minutes) | 1.43 s | 74% |
+| After the switch | 1.00 s | 88% |
+
+A switch took 0.27 s in the middle. The differences between the other phases can be chance, but the slower searches during the 13 minutes are real, because the new model uses the same processor.
+
+### Answers in time
+
+A question can have a time budget (`TIME_BUDGET_MS`). If it runs short, the app gives up steps, and at the end it answers with copied passages and their sources. The [measurement](../evals/reports/time-budget-dev.md) uses a simulated language model that is as slow as the local one was.
+
+| Budget | Slowest of 65 answers | Written by the model |
+| :-- | --: | --: |
+| none | 57.21 s | 100% |
+| 15 s | 14.92 s | 68% |
+| 5 s | 4.92 s | 14% |
+| 2 s | 1.92 s | 0% |
+
+### Hints for the reader
+
+Both checks are off by default. They change no answer.
+
+- **Is each sentence proven?** A small model for entailment compares each sentence with the passage that it cites ([report](../evals/reports/sentence-check-dev.md)). It noticed 92% of the changed numbers and all added "not". The older word rule noticed almost none. On real answers, 22 of its 41 flags were right.
+- **Do two documents state different values?** 12 of 23 hints were right on the pairs used for the rules, but only 3 of 41 on new ones ([report](../evals/reports/disagreement-check.md)).
+
+### What comes in
+
+- **Documents** are checked for broken text, empty pages and near duplicates before they are added ([report](../evals/reports/document-quality.md)). It finds 93% to 100% of the medium and strong planted faults and misses most weak ones. 5 of 35 clean documents got a false alarm.
+- **Bad ratings** can become candidates for test questions (`FEEDBACK_CANDIDATES`). Only a person can accept one.
+- **MCP:** a [table](MCP_PROTOCOL_2026_07_28.md) goes through all 28 changes of the version 2026-07-28. 15 are done and 13 are not needed. The check found four weak points in the server, and they are repaired.
+
+### What did not work
+
+- **The rules for documents that disagree fit only the facts they were made with.** 52% of the hints were right on one half and 7% on the other. The rules were not changed after that.
+- **`POST /feedback` returned the last five questions and comments of other users,** also without a token. It now returns only totals.
+- **Erasing the whole corpus left texts behind.** `DELETE /corpus` did not reach the traces, conversations, jobs and agent sessions that quote a document, although erasing a single document did. Now both do, and a test searches the memory and the files for the text.
+- **A study read the settings of the app too early.** It would have used a real database if one had been running. Now every study stops in this case, and a test looks for it in all scripts.
+- **The first version of the move made searches slow.** The new model and the reranker need the same processor. In a trial with 408 passages, only 51% of the searches came within 2 seconds while the new vectors were made. Now they take turns and questions go first: 89%.
+- **It also lost passages.** Deleting the old vectors while Milvus was down also deleted the list of passages that still had to be stored. A test found it before it was committed.
+
 What is still missing is in the [Known Gaps](../README.md#known-gaps).

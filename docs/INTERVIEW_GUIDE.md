@@ -90,6 +90,7 @@ These are the design goals in [constitution.md](../.specify/memory/constitution.
 | **In-Memory Singletons (Audit, CQRS, Discovery, Flags, Cache, `jti`)** | External Redis + PostgreSQL from day 1 | Zero external infra required for local `.venv` demos, simple CI, repeatable tests | **Single-process assumption:** state is not shared across multiple horizontal replicas |
 | **Pure-Stdlib HS256 JWT + Local `SecretsProvider`** | External Vault + OIDC IdP | Self-contained token verification (`jti` replay, `<=300s` TTL) without external auth servers | Assumes symmetric secret rotation is managed via environment/Vault in production |
 | **Rank-Based RRF + Cross-Encoder Calibration** | Linear score blending (`alpha * dense + beta * sparse`) | Scale-invariant across bounded cosine and unbounded BM25 scores | Reranking is the slow step: mean latency was 318 ms for `hybrid_rerank` against 12 ms for `hybrid_rrf` on a laptop CPU ([baseline](BASELINE.md)) |
+| **One collection for each embedding model** | Overwriting the vectors in place | A search takes the model and its vectors in one step, so 968 searches during a move mixed nothing, and the way back is the same step ([measured](../evals/reports/model-move.md)) | Twice the memory during the move, and slower searches while the new vectors are made |
 | **Deterministic Extractive Fallback on LLM Failure** | Returning HTTP 500 when Ollama is down | Preserves `core_rag_available: true` (`L1_EXTRACTIVE_DEGRADED`) under outages or Chaos | Fallback answers are extractive/structured rather than abstractive prose |
 
 ---

@@ -113,6 +113,10 @@ def move_report(run: Dict[str, Any]) -> str:
         )
     lines += [
         "",
+        f"**The price:** while the new vectors were made, a search took {rows[1]['p50']:.2f} s in the middle instead of "
+        f"{rows[0]['p50']:.2f} s, because the new model uses the same processor. Questions go first, but one that comes "
+        "while the model reads some passages has to wait for it.",
+        "",
         "The searches start at random moments, as with real users. So one phase can be slower than another by chance.",
         "",
         "## How long the steps take",

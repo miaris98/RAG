@@ -38,7 +38,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 
 - **Only the dense search runs in Milvus.** The keyword search, the entity graph and a copy of all passages are in the memory of every API process. So the memory of one process still limits the size of the corpus, and a document added by one process is found by another one only after its restart.
 - **One API process takes only about 1.5 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). The reranker is the limit, because it works on one search at a time.
-- **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later. Backups, logs of other programs, traces that were already sent to Langfuse and comments that people typed as feedback are not covered. The audit log keeps the title.
+- **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later. Backups, logs of other programs and what was already sent to Langfuse are not covered. The audit log keeps the title.
 - **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory.
 - **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
 - **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
@@ -59,6 +59,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **Erasing a person has limits too.** The audit log keeps who approved or erased something, and the documents that the person added stay. Questions in the traces and in the answer cache stay as well, because they do not say who asked. Agent sessions that an older version of the app saved do not know their user.
 - **Hidden marks are a tripwire and not a wall.** With `CANARY_MARKS=true`, an answer that copies the instructions or a restricted document is stopped. A summary or half a mark gets through. They are off by default, because their effect on normal answers is not measured.
 - **Questions with "not" follow a rule that is not consistent.** It lowers the score of a passage after the decision whether it is relevant, so a passage just below the threshold can stay in the prompt ([measured](docs/BASELINE.md#measured-ai-engineering-wave-2)).
+- **A move to another embedding model works for one running app.** Several processes that share one Milvus would switch at different times, and the others need a restart.
 - **The containers have no fixed version hash,** and neither do the GitHub actions. The models and the packages that the app names itself are fixed ([list](docs/bill-of-materials.cdx.json)). The packages for fine-tuning are not in the list.
 - **Costs are only as good as your price list.** Local models count as free, although power and hardware are not. Without a price, or if a call broke off, the cost is shown as unknown. Only the calls that write the answer count, not the judge.
 - **Your own Milvus server needs one setting.** Without `queryNode.segcore.growing.enableIndex: false`, it misses new passages for up to a day. `docker-compose.yml` sets it.
@@ -354,6 +355,31 @@ The API measures these while it runs. Prometheus and Grafana show them:
 
 ---
 
+## Features That Are Off by Default (Optional)
+
+Each one was tested, and the result is the reason why it is off. To turn one on, set it to `true` in `.env`.
+
+| Setting | What it does | Why it is off |
+| :-- | :-- | :-- |
+| `SENTENCE_CHECK` | Checks with a small model if the source of each sentence in an answer proves it | It notices changed numbers and an added "not", but only [54% of its flags](evals/reports/sentence-check-dev.md) on real answers were right |
+| `DISAGREEMENT_CHECK` | Shows a hint if two documents state different values | 52% of the hints were right on known facts, but only [7% on new ones](evals/reports/disagreement-check.md) |
+| `CORRECT_TYPOS` | Also searches with typing errors corrected | It brings [no clear gain](evals/reports/question-stability-dev.md) in evidence |
+| `DOCUMENT_HISTORY` | Answers questions about an earlier date (`as_of`) | It keeps replaced texts readable, and not everybody wants that |
+| `FEEDBACK_CANDIDATES` | Collects badly rated questions, so that a person can turn them into test questions | It stores questions of users for 30 days |
+| `CANARY_MARKS` | Stops an answer that copies the instructions or a restricted document | The effect on normal answers is not measured |
+
+`TIME_BUDGET_MS` limits the time for one question. With 15000, the app gives up slow steps, so that each answer came [within 15 seconds](evals/reports/time-budget-dev.md) in the test.
+
+### Change the embedding model while the app runs
+
+An operator can move to another model from [model_versions.json](backend/app/model_versions.json), and back. Questions go on during the whole move ([measured](evals/reports/model-move.md)). Send these steps to `POST /ops/embedding-move`:
+
+1. `{"step": "begin", "model": "BAAI/bge-small-en-v1.5"}` starts to make the new vectors. `GET /ops/embedding-move` shows how many are missing.
+2. `{"step": "switch"}` uses the new model. The same step goes back.
+3. `{"step": "finish"}` deletes the vectors of the model that is not in use.
+
+---
+
 ## Step 4: Compare Two Versions of the System
 
 The evaluation set has 136 questions. 110 ask about documents, most of them eight real NIST publications and some simulated company documents. The other 26 need live data, categories or simulated web results. [evals/README.md](evals/README.md) explains the questions, the labels and the rules. Claude drafted and checked them. No person has approved them yet.
@@ -432,7 +458,7 @@ RAG/
 ├── scripts/analyse.py             # Why answers fail, when to hold them back, numbers without a source
 ├── scripts/experiment.py          # Plan and read A/B tests, simulations
 ├── scripts/load_test.py           # How many searches per second one API process can take
-├── scripts/search_study.py        # Smaller vectors, learned weights for the searches
+├── scripts/search_study.py        # Smaller vectors, learned weights, typos, and other search models
 ├── scripts/bill_of_materials.py   # List of all models and packages, and their known weaknesses
 ├── docs/
 │   ├── INTERVIEW_GUIDE.md
