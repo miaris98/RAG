@@ -41,7 +41,8 @@ def remove_everywhere(doc_id: str, keep_until: Optional[float] = None) -> Dict[s
 
 
 def erase_person(tenant_id: str, subject: str, requested_by: str = "the person") -> Dict[str, Any]:
-    """Removes what the app keeps under the name of a person: remembered facts, agent sessions, conversations and jobs.
+    """Removes what the app keeps under the name of a person: remembered facts, agent sessions, conversations, jobs
+    and the texts of ratings.
 
     The audit log keeps who approved or erased something, because it has to prove that. The documents that a person
     added stay as well, with the name as their source. They belong to the company, and `erase_document` removes them.

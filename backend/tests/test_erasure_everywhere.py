@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage
 from test_phase2_agent import sessions, small_models  # noqa: F401
 
 import main
+from app.data.erasure import erase_person
 from app.guardrails.audit import audit_logger
 from app.resilience.patterns import llm_circuit_breaker
 from app.retrieval.embeddings import ModelRegistry
@@ -196,6 +197,35 @@ def test_a_document_that_the_agent_added_leaves_nothing_either(client, tmp_path,
     erase(client)
     assert left_in_memory(WORD, client.known) == {}
     assert left_on_disk(WORD, tmp_path) == []
+
+
+def rate(client, **more):
+    trace = client.get("/traces").json()["traces"][0]
+    rating = {"rating": "down", "query": QUESTION, "trace_id": trace["trace_id"], "comment": f"The {WORD} is a tree."}
+    assert client.post("/feedback", json={**rating, **more}).status_code == 200
+
+
+def test_a_comment_about_an_erased_document_is_erased_too(client, tmp_path):
+    client.post("/ingest", json=DOCUMENT)
+    client.post("/query-stream", json=ASK)
+    rate(client)
+    assert left_in_memory(WORD, client.known)
+    erase(client)
+    rate(client)  # somebody still has the answer on the screen
+    assert left_in_memory(WORD, client.known) == {} and left_on_disk(WORD, tmp_path) == []
+    newest = client.get("/feedback").json()["recent_feedback"][:2]
+    assert [(one["rating"], one["query"], one["comment"]) for one in newest] == [("down", "", "")] * 2
+
+
+def test_the_comments_of_an_erased_person_are_gone_but_still_count():
+    gone, stays = (signed_client(main.app, "admin", subject=name) for name in ("person-1", "person-2"))
+    for client in (gone, stays):
+        client.post("/feedback", json={"rating": "up", "query": QUESTION, "comment": "From me."})
+    before = stays.get("/feedback").json()["total_feedback"]
+    erase_person("default", "person-1")
+    after = stays.get("/feedback").json()
+    assert after["total_feedback"] == before
+    assert [one["comment"] for one in after["recent_feedback"][:2]] == ["From me.", ""]
 
 
 def test_the_numbers_of_a_trace_stay_for_the_monitoring(client):

@@ -28,7 +28,7 @@ from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import supervisor_orchestrator
 from app.agent.tool_agent import ApprovalExpired, DocumentErased, SessionNotFound, answer_approval, run_agent
 from app.agent.operations import Caller
-from app.agent.sessions import agent_sessions
+from app.agent.sessions import agent_sessions, person_key
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
 from app.data.erasure import erase_document, erase_person
@@ -411,6 +411,7 @@ def record_user_feedback(req: UserFeedbackRequest, who: Caller = Depends(caller)
         chunk_ids=req.chunk_ids,
         user_roles=roles,
         comment=req.comment,
+        person=person_key(who.tenant_id, who.subject),
     )
     record_outcome(req.trace_id, "satisfied", float(req.rating == "up"))
     candidates.rated(req.trace_id, req.rating, req.comment, who)
@@ -422,7 +423,9 @@ def record_user_feedback(req: UserFeedbackRequest, who: Caller = Depends(caller)
         summary=f"User rated response '{req.rating}' for query '{req.query[:80]}'",
         metadata={"feedback_id": entry["feedback_id"], "trace_id": req.trace_id, "rating": req.rating},
     )
-    return {"status": "recorded", "feedback": entry, "summary": feedback_store.summary(limit=5)}
+    totals = feedback_store.summary()
+    del totals["recent_feedback"]  # only auditors may read what others wrote
+    return {"status": "recorded", "feedback": entry, "summary": totals}
 
 
 @app.get("/feedback", dependencies=[Depends(auditor)])

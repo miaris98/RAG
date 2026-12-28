@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Collection, Dict, List, Literal, NamedTuple, Optional
+
+from app.agent.sessions import person_key
+from app.data import kept_texts
+from app.observability.tracing import trace_collector
+
+
+class _Rating(NamedTuple):
+    shown: Dict[str, Any]
+    documents: Collection[str]  # the ones behind the rated answer
+    person: Optional[str]
 
 
 class FeedbackStore:
@@ -12,7 +22,7 @@ class FeedbackStore:
 
     def __init__(self, max_items: int = 500):
         self._lock = threading.Lock()
-        self._items: List[Dict[str, Any]] = []
+        self._items: List[_Rating] = []
         self._max_items = max_items
 
     def record(
@@ -23,6 +33,7 @@ class FeedbackStore:
         chunk_ids: Optional[List[str]] = None,
         user_roles: Optional[List[str]] = None,
         comment: str = "",
+        person: Optional[str] = None,
     ) -> Dict[str, Any]:
         entry = {
             "feedback_id": f"fb_{int(time.time() * 1000)}_{len(self._items) + 1}",
@@ -34,19 +45,37 @@ class FeedbackStore:
             "user_roles": list(user_roles or ["public"]),
             "comment": (comment or "")[:500],
         }
+        trace = (trace_collector.get_trace(trace_id) if trace_id else None) or {}
         with self._lock:
-            self._items.append(entry)
+            self._items.append(_Rating(entry, set(trace.get("retrieved_doc_ids") or ()), person))
             if len(self._items) > self._max_items:
                 self._items = self._items[-self._max_items :]
-        return entry
+        if (trace_collector.get_trace(trace_id or "") or {}).get("text_erased"):  # after or during the lines above
+            self._forget(lambda item: item.shown is entry)
+        return dict(entry)
+
+    def _forget(self, about: Callable[[_Rating], bool]) -> int:
+        """The rating still counts, but the texts are gone."""
+        with self._lock:
+            found = [item for item in self._items if about(item) and (item.shown["query"] or item.shown["comment"])]
+            for item in found:
+                item.shown.update(query="", comment="", chunk_ids=[])
+            return len(found)
+
+    def forget_document(self, doc_id: str) -> int:
+        return self._forget(lambda item: doc_id in item.documents)
+
+    def forget_person(self, tenant_id: str, subject: str) -> int:
+        person = person_key(tenant_id, subject)
+        return self._forget(lambda item: item.person == person)
 
     def summary(self, limit: int = 25) -> Dict[str, Any]:
         with self._lock:
             total = len(self._items)
-            up = sum(1 for item in self._items if item["rating"] == "up")
+            up = sum(1 for item in self._items if item.shown["rating"] == "up")
             down = total - up
             rate = round(up / total, 4) if total > 0 else 1.0
-            recent = list(reversed(self._items[-max(1, limit) :]))
+            recent = [dict(item.shown) for item in reversed(self._items[-max(1, limit) :])]
         return {
             "total_feedback": total,
             "thumbs_up": up,
@@ -61,3 +90,4 @@ class FeedbackStore:
 
 
 feedback_store = FeedbackStore()
+kept_texts.register("feedback", feedback_store.forget_document, feedback_store.forget_person)

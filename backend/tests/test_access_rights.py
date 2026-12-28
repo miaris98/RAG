@@ -213,6 +213,16 @@ def test_feedback_is_logged_with_the_real_roles():
     assert event["event_type"] == "user_feedback_recorded" and "admin" not in event["actor_roles"]
 
 
+def test_a_rating_does_not_show_the_ratings_of_others():
+    secret = {"rating": "down", "query": "When does the merger start?", "comment": "The board said May."}
+    compliance.post("/feedback", json=secret)
+    for client in (anonymous, reader):
+        answer = client.post("/feedback", json={"rating": "up", "query": "Mine", "comment": "Good"})
+        assert "merger" not in answer.text and "board" not in answer.text
+        assert answer.json()["feedback"]["query"] == "Mine" and answer.json()["summary"]["total_feedback"] >= 2
+    assert "merger" in compliance.get("/feedback").text
+
+
 def ask_as_peer(client, roles, headers=None):
     task = {"metadata": {"skill_id": "enterprise_rag_qa", "user_roles": roles}, "message": {"parts": [{"type": "text", "text": QUESTION}]}}
     return client.post("/a2a", headers=headers, json={"id": 1, "method": "tasks/send", "params": task})

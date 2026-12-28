@@ -94,7 +94,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `GET` | `/traces/{trace_id}` | Retrieves a single trace and hierarchical span waterfall by `trace_id`. |
 | `GET` | `/audit-logs` | Returns tamper-evident SHA-256 hash-chained audit events and `chain_valid` boolean. |
 | `GET` | `/compliance/audit-report` | Generates full Executive Compliance & Observability Dossier (JSON + Markdown). |
-| `POST` | `/feedback` | Records Zendesk-style thumbs-up/down feedback linked to `trace_id` and `chunk_ids`. With `FEEDBACK_CANDIDATES=true`, a `down` for an answer that the caller could get also becomes a candidate for a test question. No endpoint shows the candidates. |
+| `POST` | `/feedback` | Records Zendesk-style thumbs-up/down feedback linked to `trace_id` and `chunk_ids`, and returns the totals without the texts of others. With `FEEDBACK_CANDIDATES=true`, a `down` for an answer that the caller could get also becomes a candidate for a test question. No endpoint shows the candidates. |
 | `GET` | `/feedback` | Returns rolling satisfaction rate and recent feedback entries. |
 | `POST` | `/evaluate` | Runs 5-mode Golden QA IR Ablation Benchmark + `RAGJudgeEvaluator`, checked on 4 examples written in code. |
 
