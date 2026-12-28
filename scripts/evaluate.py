@@ -254,6 +254,86 @@ def bias(args) -> int:
     return 0
 
 
+def write(args) -> int:
+    """Writes synthetic questions, after trying the filters on questions that are known to be good or bad."""
+    version = load_version("baseline")
+    apply_environment(version)
+    import numpy as np
+
+    from app.config import settings
+    from app.evaluation import experiment, synthetic
+    from app.evaluation.dataset import contains_quote
+    from app.evaluation.judge_bias import wrong_answers
+    from app.evaluation.llm_judge import JUDGE_MODEL, ask_json
+    from app.evaluation.useless_passages import holds_answer
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.hybrid import retrieval_engine
+
+    corpus = load_corpus()
+    parents = experiment.parent_passages(experiment.chunk_documents(corpus))
+    real = [q for q in load_questions("dev") if q.expected == "answer"]
+    wrong = wrong_answers(real)
+    good, groups, words = [], {}, {}
+    for question in real:
+        found = next(((e, text) for e in question.evidence for text in parents[e.doc] if holds_answer(question, text)), None)
+        if found:
+            evidence, text = found
+            quote = next(e.quote for e in question.evidence if contains_quote(text, e.quote))
+            good.append((question, synthetic.Draft(question.question, question.reference_answer, quote, text, evidence.doc)))
+    log(f"{len(good)} of {len(real)} questions have one passage with the whole answer")
+    use_real_models(EVALS_DIR / ".cache")
+    embeddings = ModelRegistry.get_embeddings()
+
+    def similarity(first: list, second: list) -> list:
+        a, b = (np.array(embeddings.embed_documents(list(texts))) for texts in (first, second))
+        return ((a / np.linalg.norm(a, axis=1, keepdims=True)) @ (b / np.linalg.norm(b, axis=1, keepdims=True)).T).tolist()
+
+    def helper(text: str, fields: dict) -> dict:
+        return ask_json(text, fields, settings.ollama_base_url)
+
+    cases = synthetic.known_drafts([draft for _, draft in good], [wrong[question.id] for question, _ in good])
+    known = synthetic.measure_filters(cases, similarity, reply_to, helper)
+    log(json.dumps({kind: Counter(map(str, verdicts)) for kind, verdicts in known.items()}, indent=1))
+
+    titles = {doc.id: doc.title for doc in corpus if set(doc.access_roles) & {"public"} and not doc.simulated}
+    passages = [
+        synthetic.Draft("", "", "", text, doc, titles[doc])
+        for doc in titles for text in dict.fromkeys(parents[doc]) if len(text) >= 400
+    ]  # fmt: skip
+    drafts = [synthetic.write(passage, helper) for passage in synthetic.choose_passages(passages, args.count)]
+    log(f"{len(drafts)} questions written")
+    others = [q.question for split in SPLITS for q in load_questions(split)]
+    earlier = [[*others, *(d.question for d in drafts[:place] if d.question)] for place in range(len(drafts))]
+    verdicts = synthetic.judge(drafts, earlier, similarity, reply_to, helper)
+    kept = [draft for draft, verdict in zip(drafts, verdicts) if verdict is None]
+    questions = [synthetic.as_question(number, draft, JUDGE_MODEL) for number, draft in enumerate(kept, start=1)]
+
+    experiment.index_corpus(version, corpus)
+    sets, search = {"dev": [question for question, _ in good], "synthetic": questions}, {}
+    for mode in ("dense", "sparse", "hybrid_rrf", "hybrid_graph_rerank"):
+        search[mode] = {}
+        for name, asked in sets.items():
+            hits = {}
+            for question in asked:
+                found = retrieval_engine.retrieve([question.question], mode=mode, top_k=5, user_roles=question.user_roles)
+                hits[question.id] = float(any(holds_answer(question, chunk.parent_content) for chunk in found))
+            search[mode][name] = hits
+    for name, asked, texts in (("dev", sets["dev"], [d.passage for _, d in good]), ("synthetic", questions, [d.passage for d in kept])):
+        words[name] = sum(synthetic.shared_words(q.question, text) for q, text in zip(asked, texts)) / len(asked)
+        groups.update({q.id: q.group for q in asked})
+    models = {"writer": JUDGE_MODEL, "reader": settings.llm_model}
+    text = synthetic.synthetic_report(known, verdicts, search, words, groups, models)
+    log(text)
+    if args.count >= 60:
+        folder = EVALS_DIR / "synthetic"
+        folder.mkdir(exist_ok=True)
+        lines = "".join(question.model_dump_json() + "\n" for question in questions)
+        (folder / "questions.jsonl").write_text(lines, encoding="utf-8", newline="\n")
+        (EVALS_DIR / "reports" / "synthetic-questions.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/synthetic-questions.md")
+    return 0
+
+
 def cascade(args) -> int:
     """Would a small model be enough for some questions, and can the app tell for which ones?"""
     version = load_version("baseline")
@@ -570,6 +650,8 @@ def main() -> int:
     command = add(reliability, "ask the agent every tool question several times (pass^k)")
     command.add_argument("--tries", type=int, default=5, help="tries in each of the three ways")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
+    command = add(write, "let a model write synthetic questions, and filter the bad ones")
+    command.add_argument("--count", type=int, default=80, help="questions to write. With fewer than 60, nothing is saved")
     command = add(cascade, "ask a small model first and a larger one only if needed: cost and right answers")
     command.add_argument("--small", nargs="+", default=["granite4:1b-h", "granite4:350m-h"], help="models to try first")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
