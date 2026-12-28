@@ -300,6 +300,43 @@ def claims(args) -> int:
     return 0
 
 
+def _cases_with_useless_passages(version: dict) -> list:
+    """Questions with one passage that holds the whole answer, and passages of the real search that do not."""
+    from app.evaluation import experiment
+    from app.evaluation.useless_passages import make_case
+    from app.retrieval.hybrid import retrieval_engine
+
+    questions = [q for q in load_questions("dev") if q.expected == "answer"]
+    use_real_models(EVALS_DIR / ".cache")
+    experiment.index_corpus(version, load_corpus())
+    cases = []
+    for question in questions:
+        everything = [c.model_dump() for c in retrieval_engine._chunks_by_id.values() if set(c.access_roles) & set(question.user_roles)]
+        found = retrieval_engine.retrieve([question.question], top_k=40, user_roles=question.user_roles)
+        cases.append(make_case(question, [c.model_dump() for c in found], everything))
+    cases = [case for case in cases if case]
+    log(f"{len(cases)} of {len(questions)} questions have one passage with the whole answer and enough useless ones")
+    return cases
+
+
+def context(args) -> int:
+    """Does the model answer better or worse if it gets more passages than it needs?"""
+    version = load_version("baseline")
+    apply_environment(version)
+    from app.config import settings
+    from app.evaluation.useless_passages import ALONE, arrange, context_report, measure
+
+    cases = _cases_with_useless_passages(version)[: args.count]
+    answer_from(cases[0].question.question, arrange(cases[0], ALONE))  # so that loading the model is not part of the first time
+    asked = sum(q.expected == "answer" for q in load_questions("dev"))
+    text = context_report(measure(cases, answer_from, log), {c.question.id: c.question.group for c in cases}, settings.llm_model, asked)
+    log(text)
+    if not args.count:
+        (EVALS_DIR / "reports" / "useless-passages-dev.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/useless-passages-dev.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -427,6 +464,8 @@ def main() -> int:
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     command = add(claims, "split the saved answers into claims: does the search or the model lose the facts?")
     command.add_argument("--count", type=int, help="only so many answers, and no report")
+    command = add(context, "add useless passages, move the right one, and count the right answers")
+    command.add_argument("--count", type=int, help="only so many questions, and no report")
     command = add(bias, "check if the judge prefers long, formatted or first answers")
     command.add_argument("--count", type=int, help="only so many questions, and no report")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
