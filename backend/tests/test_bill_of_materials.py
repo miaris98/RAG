@@ -134,6 +134,15 @@ def test_a_change_without_a_new_list_is_noticed(bill):
     assert "torch" in text and "qwen3:4b" in text and "sp800-61r3" in text
 
 
+def test_new_models_come_into_the_list_without_a_new_list_of_packages(bill):
+    """The packages need reports of pip from a container. A model that only a study uses does not change them."""
+    older = json.loads(json.dumps(bill))
+    older["components"] = [part for part in older["components"] if part["name"] != "BAAI/bge-small-en-v1.5"]
+    parts(older, "machine-learning-model")["qwen3:4b"]["version"] = "0" * 64
+    renewed = supply_chain.with_models(older, "2026-01-01T00:00:00Z")
+    assert renewed["components"] == bill["components"] and renewed["metadata"]["timestamp"] == "2026-01-01T00:00:00Z"
+
+
 def test_the_list_has_the_indirect_packages_too_each_with_a_hash_and_a_licence(bill):
     libraries = parts(bill, "library")
     direct = supply_chain.required_packages(ROOT)

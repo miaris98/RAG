@@ -1,6 +1,7 @@
 """The list of all models, data, packages and containers of the app, in the CycloneDX format.
 
   python scripts/bill_of_materials.py write FOLDER         write the list from two reports of pip (see below)
+  python scripts/bill_of_materials.py models               renew only the models in the list, without pip
   python scripts/bill_of_materials.py check                compare the list with the code, without internet
   python scripts/bill_of_materials.py files                compare the model files on this computer with the list
   python scripts/bill_of_materials.py weaknesses           ask the public OSV database about all packages
@@ -29,13 +30,23 @@ def load():
     return json.loads(supply_chain.BILL.read_text(encoding="utf-8"))
 
 
-def write(folder: str) -> int:
-    reports = {part: json.loads((Path(folder) / f"{part}.json").read_text(encoding="utf-8")) for part in supply_chain.PARTS}
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    bill = supply_chain.build(reports, now)
+def save(bill) -> int:
     supply_chain.BILL.write_text(json.dumps(bill, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     print(f"{len(bill['components'])} parts written to {supply_chain.BILL.relative_to(ROOT).as_posix()}")
     return check()
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def models() -> int:
+    return save(supply_chain.with_models(load(), now()))
+
+
+def write(folder: str) -> int:
+    reports = {part: json.loads((Path(folder) / f"{part}.json").read_text(encoding="utf-8")) for part in supply_chain.PARTS}
+    return save(supply_chain.build(reports, now()))
 
 
 def check() -> int:
@@ -76,7 +87,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("write").add_argument("folder")
-    for command in (check, files, weaknesses):
+    for command in (models, check, files, weaknesses):
         commands.add_parser(command.__name__)
     options = parser.parse_args()
-    sys.exit(write(options.folder) if options.command == "write" else {"check": check, "files": files, "weaknesses": weaknesses}[options.command]())
+    sys.exit(write(options.folder) if options.command == "write" else {"models": models, "check": check, "files": files, "weaknesses": weaknesses}[options.command]())

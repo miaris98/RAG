@@ -4,7 +4,7 @@
  "specVersion": "1.7",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-27T15:36:55Z",
+  "timestamp": "2026-12-28T07:48:44Z",
   "component": {
    "type": "application",
    "bom-ref": "app",
@@ -171,6 +171,238 @@
     }
    },
    "purl": "pkg:huggingface/ibm-granite/granite-4.0-1b@6a7381ba1f54d684ff508d991aeb7dc580157103"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/BAAI/bge-small-en-v1.5@5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+   "name": "BAAI/bge-small-en-v1.5",
+   "version": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+   "description": "Another model for the vectors, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "Another model for the vectors, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/BAAI/bge-small-en-v1.5@5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/intfloat/e5-small-v2@ffb93f3bd4047442299a41ebb6fa998a38507c52",
+   "name": "intfloat/e5-small-v2",
+   "version": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+   "description": "Another model for the vectors, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "45bfa60070649aae2244fbc9d508537779b93b6f353c17b0f95ceccb1c5116c1"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/intfloat/e5-small-v2/tree/ffb93f3bd4047442299a41ebb6fa998a38507c52"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "Another model for the vectors, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/intfloat/e5-small-v2@ffb93f3bd4047442299a41ebb6fa998a38507c52"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/Snowflake/snowflake-arctic-embed-s@e596f507467533e48a2e17c007f0e1dacc837b33",
+   "name": "Snowflake/snowflake-arctic-embed-s",
+   "version": "e596f507467533e48a2e17c007f0e1dacc837b33",
+   "description": "Another model for the vectors, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "0350e62666ee2403db0223fc7cef6293c951cc63d1d2e71468da9a5aea3b544a"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/Snowflake/snowflake-arctic-embed-s/tree/e596f507467533e48a2e17c007f0e1dacc837b33"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "Another model for the vectors, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/Snowflake/snowflake-arctic-embed-s@e596f507467533e48a2e17c007f0e1dacc837b33"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/ibm-granite/granite-embedding-small-english-r2@2ab6fa8ea2d674564defd37171ae19079b864b33",
+   "name": "ibm-granite/granite-embedding-small-english-r2",
+   "version": "2ab6fa8ea2d674564defd37171ae19079b864b33",
+   "description": "Another model for the vectors, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "dcbfaf2ee50d358763cbc0c08e5b045ecbf6aeb02dc0e86ffb910029bf9ebb5f"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/ibm-granite/granite-embedding-small-english-r2/tree/2ab6fa8ea2d674564defd37171ae19079b864b33"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "Another model for the vectors, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/ibm-granite/granite-embedding-small-english-r2@2ab6fa8ea2d674564defd37171ae19079b864b33"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill@babf71f3c48695e2e53a978208e8aba48335e3c0",
+   "name": "opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill",
+   "version": "babf71f3c48695e2e53a978208e8aba48335e3c0",
+   "description": "A learned word search, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "83a3cc9757876b8590aac53f4f6685012f89d7fb4bbeb540815a54d325f7f70a"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "711ec64837a7962d2ae106996079782b7ee87860089a0b2348bf7cb840f252d3"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill/tree/babf71f3c48695e2e53a978208e8aba48335e3c0"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "A learned word search, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill@babf71f3c48695e2e53a978208e8aba48335e3c0"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/opensearch-project/opensearch-neural-sparse-encoding-doc-v2-mini@4af867a426867dfdd744097531046f4289a32fdd",
+   "name": "opensearch-project/opensearch-neural-sparse-encoding-doc-v2-mini",
+   "version": "4af867a426867dfdd744097531046f4289a32fdd",
+   "description": "A learned word search, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "d90a4233e0ca352cf73d6c3adf3c41fac7fee9a49ccd9ee3e806a86c1e05368a"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "711ec64837a7962d2ae106996079782b7ee87860089a0b2348bf7cb840f252d3"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v2-mini/tree/4af867a426867dfdd744097531046f4289a32fdd"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "A learned word search, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/opensearch-project/opensearch-neural-sparse-encoding-doc-v2-mini@4af867a426867dfdd744097531046f4289a32fdd"
+  },
+  {
+   "type": "machine-learning-model",
+   "bom-ref": "pkg:huggingface/answerdotai/answerai-colbert-small-v1@934fa8bb4ce2284f4c2baa232d81aca4d076fa5e",
+   "name": "answerdotai/answerai-colbert-small-v1",
+   "version": "934fa8bb4ce2284f4c2baa232d81aca4d076fa5e",
+   "description": "Another reranker, only for a comparison.",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "35bb6ef696cc88b3d18b7520273dfd25315f6c47d265142ba13bba38678c92b6"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "externalReferences": [
+    {
+     "type": "distribution",
+     "url": "https://huggingface.co/answerdotai/answerai-colbert-small-v1/tree/934fa8bb4ce2284f4c2baa232d81aca4d076fa5e"
+    }
+   ],
+   "modelCard": {
+    "modelParameters": {
+     "task": "Another reranker, only for a comparison"
+    }
+   },
+   "purl": "pkg:huggingface/answerdotai/answerai-colbert-small-v1@934fa8bb4ce2284f4c2baa232d81aca4d076fa5e"
   },
   {
    "type": "machine-learning-model",
