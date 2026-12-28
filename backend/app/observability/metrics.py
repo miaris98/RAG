@@ -6,7 +6,7 @@
 import threading
 import time
 from collections import deque
-from typing import Deque, Dict
+from typing import Deque, Dict, Optional
 
 
 class CircuitBreaker:
@@ -66,6 +66,8 @@ class MetricsCollector:
     def __init__(self, window_size: int = 500):
         self._lock = threading.RLock()
         self._latencies_ms: Deque[float] = deque(maxlen=window_size)
+        self._first_token_ms: Deque[float] = deque(maxlen=window_size)
+        self._tokens_per_second: Deque[float] = deque(maxlen=window_size)
         self.total_queries: int = 0
         self.cache_hits: int = 0
         self.crag_fallbacks: int = 0
@@ -82,10 +84,15 @@ class MetricsCollector:
         retry_count: int = 0,
         guardrail_flags: list = None,
         skipped_steps: list = None,
+        first_token_ms: Optional[float] = None,
+        tokens_per_second: Optional[float] = None,
     ) -> None:
         with self._lock:
             self.total_queries += 1
             self._latencies_ms.append(float(latency_ms))
+            for value, values in ((first_token_ms, self._first_token_ms), (tokens_per_second, self._tokens_per_second)):
+                if value is not None:
+                    values.append(float(value))
             if cache_hit:
                 self.cache_hits += 1
             if "fallback" in crag_decision:
@@ -104,6 +111,7 @@ class MetricsCollector:
     def snapshot(self) -> Dict[str, object]:
         with self._lock:
             vals = sorted(self._latencies_ms)
+            waits, speeds = sorted(self._first_token_ms), sorted(self._tokens_per_second)
             total = max(1, self.total_queries)
             return {
                 "total_queries": self.total_queries,
@@ -119,11 +127,30 @@ class MetricsCollector:
                     "p99": _percentile(vals, 99),
                     "sample_count": len(vals),
                 },
+                "first_token_ms": {
+                    "p50": _percentile(waits, 50),
+                    "p95": _percentile(waits, 95),
+                    "sample_count": len(waits),
+                },
+                "tokens_per_second": {"p50": _percentile(speeds, 50), "sample_count": len(speeds)},
                 "circuit_breakers": {
                     "ollama_llm": llm_circuit_breaker.status(),
                     "duckduckgo_web": web_circuit_breaker.status(),
                 },
             }
+
+    @staticmethod
+    def _writing_times(snap: Dict[str, object]) -> list:
+        """Nothing before the first measurement, because 0 ms would look like a very fast model."""
+        lines = []
+        for name, key, percentile, text in (
+            ("rag_first_token_ms_p50", "first_token_ms", "p50", "Milliseconds from the question to the first word of the model, 50th percentile."),
+            ("rag_first_token_ms_p95", "first_token_ms", "p95", "Milliseconds from the question to the first word of the model, 95th percentile."),
+            ("rag_tokens_per_second_p50", "tokens_per_second", "p50", "Tokens per second that the model writes after its first word, 50th percentile."),
+        ):  # fmt: skip
+            if snap[key]["sample_count"]:  # type: ignore[index]
+                lines += [f"# HELP {name} {text}", f"# TYPE {name} gauge", f"{name} {snap[key][percentile]}"]  # type: ignore[index]
+        return lines
 
     def format_prometheus(
         self,
@@ -170,6 +197,7 @@ class MetricsCollector:
                 "# HELP rag_latency_ms_p99 Rolling 99th percentile query latency in milliseconds.",
                 "# TYPE rag_latency_ms_p99 gauge",
                 f"rag_latency_ms_p99 {lat['p99']}",  # type: ignore[index]
+                *self._writing_times(snap),
                 "# HELP rag_corpus_documents_total Active documents indexed in the RAG corpus.",
                 "# TYPE rag_corpus_documents_total gauge",
                 f"rag_corpus_documents_total {corpus_stats.get('total_documents', 0)}",

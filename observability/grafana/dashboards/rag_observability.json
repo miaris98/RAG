@@ -171,6 +171,31 @@
       "targets": [
         { "expr": "rag:goal_burn:1h", "legendFormat": "{{goal}}", "refId": "A" }
       ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "From the question to the first word that the model writes. The user gets the whole answer later, after the checks.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 50 },
+      "id": 14,
+      "title": "First Word of the Model (p50 / p95)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rag_first_token_ms_p50", "legendFormat": "p50 (ms)", "refId": "A" },
+        { "expr": "rag_first_token_ms_p95", "legendFormat": "p95 (ms)", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "description": "After the first word. A drop usually means that several questions share the model, or that the machine is hot.",
+      "fieldConfig": { "defaults": { "min": 0 }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 50 },
+      "id": 15,
+      "title": "How Fast the Model Writes (p50)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "rag_tokens_per_second_p50", "legendFormat": "tokens per second", "refId": "A" }
+      ]
     }
   ],
   "refresh": "5s",

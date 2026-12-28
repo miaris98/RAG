@@ -306,6 +306,11 @@ class PipelineTrace(BaseModel):
     total_latency_ms: float = 0.0
     time_budget_ms: Optional[int] = None
     skipped_steps: List[str] = Field(default_factory=list, description="Given up, because the time ran out.")
+    model_wait_ms: Optional[float] = Field(default=None, description="From asking the language model to its first word.")
+    first_token_ms: Optional[float] = Field(
+        default=None, description="From the question to the first word of the language model. The user gets it at the end."
+    )
+    tokens_per_second: Optional[float] = Field(default=None, description="How fast the model wrote after its first word.")
     tokens_in: int = 0
     tokens_out: int = 0
     llm_model: str = ""

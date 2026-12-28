@@ -67,4 +67,4 @@ A task is ticked when its test passes, its number is measured and it is committe
 - [ ] **N27** Asks a question back if the question has several meanings
 - [ ] **N29** Marks text from documents, so that the model can tell it from instructions (spotlighting)
 - [ ] **N40** Says which part of a question the documents do not answer
-- [ ] **N43** Measures the time to the first word and the speed after it
+- [x] **N43** Measures the time to the first word and the speed after it (`test_first_token.py`). First word after 1.1 s, whole answer after 6.0 s in the middle. Writing takes most of the time, not the search. Report: `evals/reports/waiting-time-dev.md`

@@ -177,6 +177,32 @@ def speed(args) -> int:
     return 0
 
 
+def waiting(args) -> int:
+    """Where the time of an answer goes. Nothing is graded or saved besides the report, and it holds no answers."""
+    apply_environment(load_version("baseline"))
+    from app.agent.graph import execute_rag_pipeline
+    from app.config import settings
+    from app.evaluation import experiment
+    from app.evaluation.waiting import record_of, waiting_report
+    from app.observability.metrics import llm_circuit_breaker
+    from app.retrieval.embeddings import ModelRegistry
+
+    version, questions, records = load_version("baseline"), load_questions("dev")[: args.count], []
+    use_real_models(EVALS_DIR / ".cache")
+    experiment.index_corpus(version, load_corpus())
+    ModelRegistry.get_llm().invoke("Reply with OK.")  # so that loading the model is not part of the first time
+    for number, question in enumerate(questions, start=1):
+        llm_circuit_breaker.record_success()  # or a failure on one question would block the next ones
+        records.append(record_of(execute_rag_pipeline(experiment._query_input(version, question))["trace"]))
+        log(f"{number}/{len(questions)} " + json.dumps(records[-1]))
+    text = waiting_report(records, settings.llm_model)
+    log(text)
+    if len(questions) == len(load_questions("dev")):
+        (EVALS_DIR / "reports" / "waiting-time-dev.md").write_text(text, encoding="utf-8", newline="\n")
+        log("saved evals/reports/waiting-time-dev.md")
+    return 0
+
+
 def mcp(args) -> int:
     """Does MCP change what the agent's tools return, and how much time does it add?"""
     apply_environment(load_version("agent"))
@@ -297,6 +323,8 @@ def main() -> int:
     command.add_argument("--split", **split)
     command = add(speed, "compare the speed of the agent and the fixed pipeline, taking turns")
     command.add_argument("--count", type=int, default=16, help="number of dev questions")
+    command = add(waiting, "measure where the time of an answer goes, such as the wait for the first word")
+    command.add_argument("--count", type=int, help="only so many dev questions, and no report")
     add(review, "approve or reject the drafted questions (for a person)").add_argument("--split", **split)
     add(candidates, "turn badly rated questions into test questions, or reject them (for a person)")
     command = add(label, "label answers to check the LLM judge (for a person)")

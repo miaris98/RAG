@@ -2,7 +2,7 @@
 
 import re
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.agent import web_tool
 from app.agent.state import RAGGraphState
@@ -12,6 +12,7 @@ from app.guardrails.security import guardrails
 from app.memory.conversation import conversation_memory
 from app.models import RetrievedChunk
 from app.observability import otel, service_goals
+from app.observability import writing as writing_times
 from app.observability.metrics import llm_circuit_breaker
 from app.prompts import prompt
 from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
@@ -398,6 +399,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     full_prompt = canary.mark_prompt(prompt_bundle["full_prompt"], relevant_chunks)
     tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them
     uncounted_calls = state.get("uncounted_calls", 0)
+    times: Dict[str, Optional[float]] = {"model_wait_ms": None, "first_token_at": None, "tokens_per_second": None}
 
     if not llm_circuit_breaker.allow_request():
         draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
@@ -413,7 +415,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     llm = ModelRegistry.get_llm()
                     uncounted_calls += 1  # until the numbers are here: a call that breaks off may cost money too
                     try:
-                        response = llm.invoke(full_prompt, **limit)
+                        response, writing = writing_times.ask(llm, full_prompt, **limit)
                     except Exception as error:
                         if budget and budget.from_caller and budget.left() <= 0:
                             # The caller had little time. That says nothing about the model, so it stays on for others.
@@ -425,6 +427,13 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                         uncounted_calls -= 1
                     tokens_in += usage.get("input_tokens", 0)
                     tokens_out += usage.get("output_tokens", 0)
+                    if writing.wait is not None:
+                        otel.note(gen_ai__response__time_to_first_chunk=round(writing.wait, 4))
+                        times.update(
+                            model_wait_ms=round(1000 * writing.wait, 2),
+                            first_token_at=writing.first,
+                            tokens_per_second=writing.tokens_per_second(usage.get("output_tokens", 0)),
+                        )
                     return own_words(str(response.content)).strip()
 
             with otel.chat(prompt("pipeline_answer")):
@@ -456,6 +465,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
         "uncounted_calls": uncounted_calls,
+        **times,
     }
 
 

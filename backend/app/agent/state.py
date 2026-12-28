@@ -67,4 +67,7 @@ class RAGGraphState(TypedDict, total=False):
     stage_latencies_ms: Dict[str, float]
     tokens_in: int
     tokens_out: int
+    model_wait_ms: Optional[float]
+    first_token_at: Optional[float]  # on the clock of time.perf_counter()
+    tokens_per_second: Optional[float]
     uncounted_calls: int  # calls of the model that reported no token numbers, so the cost is unknown

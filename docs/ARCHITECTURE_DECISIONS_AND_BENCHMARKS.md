@@ -91,7 +91,7 @@ Scaling the corpus from 3 sample documents to **103 documents (`322` chunks)** i
 | **MinIO (`:9000`/`9001`)** | S3-compatible object storage for Milvus | Stores Milvus WAL/flushed vector segments and index files in `a-bucket` | Small inserts stay in Milvus's memory buffer until segment flush; requires `cgr.dev/chainguard/minio:latest` with `user: "0:0"` in Compose |
 | **RabbitMQ (`:5672`/`15672`)** | Decouples slow ingestion/LLM jobs from HTTP request threads | Buffers `rag_jobs` and `rag_ingestion_jobs` with Management UI telemetry | Falls back transparently to local async threads when unreachable |
 | **Prometheus (`:9091`)** | Time-series metrics scraper | Scrapes `fastapi-backend:8000/metrics/prometheus` every 5s (`28` active metric lines) | Pull-based scraping requires reachable `/metrics/prometheus` endpoint |
-| **Grafana (`:3000`)** | Pre-provisioned visual observability | Renders **11 panels** (Latency `p50`/`p95`/`p99`, Queries/Cache/Guardrails/GDPR, Corpus size, Audit Chain status, Circuit Breakers, User Feedback, Prefix Cache, P4 Bulkheads, Drift, Refusals & Judge, Tokens) | Pre-provisioned JSON (`rag_observability.json`) ensures zero manual dashboard setup |
+| **Grafana (`:3000`)** | Pre-provisioned visual observability | Renders **15 panels** (Latency `p50`/`p95`/`p99`, Queries/Cache/Guardrails/GDPR, Corpus size, Audit Chain status, Circuit Breakers, User Feedback, Prefix Cache, P4 Bulkheads, Drift, Refusals & Judge, Tokens, Service Goals (2), First Word of the Model, Writing Speed) | Pre-provisioned JSON (`rag_observability.json`) ensures zero manual dashboard setup |
 
 ---
 

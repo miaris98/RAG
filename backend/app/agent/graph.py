@@ -121,7 +121,15 @@ def remove_unknown_links(
     return answer, [f"links_removed:{len(removed)}"]
 
 
+# This answer cost nothing, and no model wrote it now
+OF_A_CACHED_ANSWER = {
+    "tokens_in": 0, "tokens_out": 0, "cost": 0.0, "model_wait_ms": None, "first_token_ms": None, "tokens_per_second": None,
+}  # fmt: skip
+
+
 def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_ms: float) -> Dict[str, Any]:
+    first_token_at = final_state.get("first_token_at")
+    first_token_ms = round(total_ms - 1000 * (time.perf_counter() - first_token_at), 2) if first_token_at else None
     retrieved_raw = final_state.get("retrieved_chunks") or []
     relevant_raw = final_state.get("relevant_chunks") or []
     citations_raw = final_state.get("citations") or []
@@ -165,6 +173,9 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         total_latency_ms=total_ms,
         time_budget_ms=budget.milliseconds if budget else None,
         skipped_steps=list(budget.skipped) if budget else [],
+        model_wait_ms=final_state.get("model_wait_ms"),
+        first_token_ms=first_token_ms,
+        tokens_per_second=final_state.get("tokens_per_second"),
         tokens_in=final_state.get("tokens_in", 0),
         tokens_out=final_state.get("tokens_out", 0),
         **cost.cost_for_trace(
@@ -197,6 +208,8 @@ def _record_observability_and_audit(
         retry_count=trace.get("retry_count", 0),
         guardrail_flags=trace.get("guardrail_flags", []),
         skipped_steps=trace.get("skipped_steps", []),
+        first_token_ms=trace.get("first_token_ms"),
+        tokens_per_second=trace.get("tokens_per_second"),
     )
     cost.cost_counter.record(query_input.tenant_id, trace)
     if query_input.session_id and not query_input.as_of:  # or names from the past get into the next questions
@@ -307,7 +320,7 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
             trace["total_latency_ms"] = cache_ms
-            trace.update(tokens_in=0, tokens_out=0, cost=0.0)  # this answer cost nothing
+            trace.update(OF_A_CACHED_ANSWER)
             tools = list(cached["tools"])
             if "semantic_cache" not in tools:
                 tools.insert(0, "semantic_cache")
@@ -351,7 +364,7 @@ def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
             trace["total_latency_ms"] = cache_ms
-            trace.update(tokens_in=0, tokens_out=0, cost=0.0)  # this answer cost nothing
+            trace.update(OF_A_CACHED_ANSWER)
             out = {"answer": cached["answer"], "tools": ["semantic_cache"] + cached["tools"], "trace": trace}
             _record_observability_and_audit(query_input, out, visit)
             otel.note_output(out)
