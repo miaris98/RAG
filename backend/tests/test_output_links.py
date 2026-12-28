@@ -196,7 +196,7 @@ def pipeline(monkeypatch):
         parent_content="The pager code rotates daily.", calibrated_prob=0.9,
     )
     monkeypatch.setattr(nodes.retrieval_engine, "retrieve", lambda **options: [passage.model_copy()])
-    monkeypatch.setattr(nodes.retrieval_engine, "missing", lambda chunk_ids: [])  # the passage is invented
+    monkeypatch.setattr(nodes.retrieval_engine, "missing", lambda chunk_ids, *_: [])  # the passage is invented
     answer = f"The pager code rotates daily [Doc 1]. [guide]({SOURCE}) ![x]({STRANGER})"
     monkeypatch.setattr(ModelRegistry, "_llm", FakeModel(answer))
     llm_circuit_breaker.record_success()

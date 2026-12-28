@@ -103,7 +103,7 @@ def ask(monkeypatch, own_prices):
         calibrated_prob=0.9,
     )
     monkeypatch.setattr(nodes.retrieval_engine, "retrieve", lambda **options: [passage.model_copy()])
-    monkeypatch.setattr(nodes.retrieval_engine, "missing", lambda chunk_ids: [])  # the passage is invented
+    monkeypatch.setattr(nodes.retrieval_engine, "missing", lambda chunk_ids, *_: [])  # the passage is invented
     monkeypatch.setattr(settings, "llm_model", "test-model")
     monkeypatch.setattr(cost, "cost_counter", CostCounter())
     own_prices({"test-model": price()})
