@@ -33,3 +33,77 @@
 ## Fine-Tuning Experiments
 
 - [ ] **Test the fine-tuning techniques listed in [FINE_TUNING_TODO.md](FINE_TUNING_TODO.md)** (weight-update methods, training objectives and common claims, all on one shared task). The first stage is done, and no tuned model was adopted.
+
+---
+
+## Methods That Companies Use in Production
+
+Collected on 2026-12-29. Every item names the gap in this app, the usual term, tools that do it, and how to know that it is done. The tools were read about and not tried yet. All of them can run on one computer without a paid plan, except where it says so.
+
+### Search
+
+- [ ] **Find the step that loses evidence, and repair it** (multi-stage retrieval, recall per stage)
+  - **Gap:** On the 48 `dev` questions with an answer, the 15 passages for the reranker hold 0.812 of the evidence, the 5 best by its raw score hold 0.740, and the 5 that the search returns hold 0.698.
+  - **Done when:** A report shows the evidence after every step, and a repair passes a rule that was written down before the run.
+- [ ] **Learn the ranking from real clicks and ratings** (learning to rank, hard negatives)
+  - **Gap:** The reranker was never trained on questions of our users. The first try with generated questions made it worse.
+  - **Tools:** The `sentence-transformers` trainer that is already used. OpenSearch and Vespa have learning to rank built in.
+  - **Waits for:** Real users. A passage that was shown and not clicked is only a weak sign that it is wrong.
+
+### Scale
+
+- [ ] **Move the keyword search out of the API process** (stateless service)
+  - **Gap:** BM25, the entity graph and a copy of all passages are in the memory of every API process.
+  - **Tools:** Milvus from version 2.5 on has BM25 built in. The Compose file uses 2.3.0.
+  - **Done when:** A document that one API process added is found by a second one without a restart, and the search finds no less evidence.
+- [ ] **Run the reranker as its own service** (model serving, dynamic batching)
+  - **Gap:** One API process takes about 1.5 searches per second in time, because the reranker works on one search at a time.
+  - **Tools:** Text Embeddings Inference (TEI). For language models: vLLM. First check if TEI can load `ms-marco-MiniLM-L-6-v2`.
+  - **Done when:** The load test shows the requests per second before and after.
+- [ ] **Never lose a document while Milvus is down** (dual-write problem, transactional outbox)
+  - **Gap:** A document that was added while Milvus was down is only in memory until Milvus is back. A restart loses it.
+  - **Tools:** An outbox table in a database, with Debezium and Kafka in big systems. A small table and the RabbitMQ that is already there may be enough here.
+  - **Done when:** A test stops the app between the two writes, and the document is complete after the start.
+
+### Access
+
+- [ ] **Login for people** (single sign-on, OpenID Connect)
+  - **Gap:** The web UI signs for whoever opens it.
+  - **Tools:** Keycloak.
+  - **Done when:** The API takes name, tenant and roles only from a login, and the ports can be opened to other computers.
+- [ ] **Rights for single documents and teams** (relationship-based access control)
+  - **Gap:** Rights hang on roles only. "Everybody in this project may read it" is not possible.
+  - **Tools:** OpenFGA. The check must stay before the search, as the constitution asks.
+  - **Done when:** The test with thousands of random rights also passes with relations.
+
+### Safety and Quality
+
+- [ ] **Attack the app with tools that others wrote** (red teaming, indirect prompt injection)
+  - **Gap:** All attacks in the tests were written by the same author as the protections.
+  - **Tools:** garak to explore, PyRIT for longer attacks, promptfoo to repeat them in CI.
+  - **Done when:** A report lists what got through, and each hole has a test.
+- [ ] **Compare our own evaluation with a known framework** (evaluation frameworks)
+  - **Gap:** Judge, scores and statistics are own code, so nobody can compare our numbers with others.
+  - **Tools:** Ragas, DeepEval.
+  - **Done when:** The same saved answers are graded by both, and a report shows where they disagree.
+- [ ] **Read tables and columns in PDF files correctly** (layout-aware parsing)
+  - **Gap:** PDF files are read with `pypdf`, which was never measured on difficult tables.
+  - **Tools:** Docling. Unstructured is an alternative, its better table reader is in the paid plans.
+  - **Done when:** Both readers are compared on the same pages with known table values.
+
+### Agent and Experiments
+
+- [ ] **Let an agent run survive a crash without a second request** (durable execution)
+  - **Gap:** After a crash, a run goes on only when the same request is sent again.
+  - **Tools:** Temporal with its LangGraph plugin.
+  - **Done when:** A test stops the process in the middle, and the run finishes by itself with every change made once.
+- [ ] **Look at an A/B test early without false alarms, and need fewer users** (sequential testing, CUPED)
+  - **Gap:** The report may only be read at the end, and every test needs the full number of users.
+  - **Tools:** GrowthBook has both in its paid plans. The formulas are public, so own code with the simulator of this repository is enough.
+  - **Done when:** 1,000 simulated tests with ten looks each keep the promised rate of false alarms.
+- [ ] **Check if better scores here mean happier users** (offline-online gap)
+  - **Gap:** No real user has taken part in an A/B test yet.
+  - **Waits for:** Real users.
+- [ ] **Look again at the names in the traces** (OpenTelemetry conventions for generative AI)
+  - **Gap:** The app uses these names, but the standard is not final and can still change.
+  - **Done when:** The names are compared with the first stable version.
