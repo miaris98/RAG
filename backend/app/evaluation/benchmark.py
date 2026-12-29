@@ -183,16 +183,16 @@ def run_ablation_benchmark(req: EvaluationRequest) -> Dict[str, Any]:
         result["judge_summary"] = judge_summary
         result["calibration"] = calibration
         result["markdown_report"] = (
-            markdown_report + "\n\n" + _format_judge_markdown(judge_summary, calibration)
+            markdown_report + "\n\n" + _format_judge_markdown(judge_summary, calibration, req.use_llm_judge)
         )
 
     return result
 
 
-def _format_judge_markdown(judge_summary: Dict[str, Any], calibration: Dict[str, Any]) -> str:
+def _format_judge_markdown(judge_summary: Dict[str, Any], calibration: Dict[str, Any], with_model: bool) -> str:
     """Formats the summary of the judge and its check on the examples in judge.py."""
     lines = [
-        "### P2.1 LLM-as-a-Judge Generation Audit",
+        "### The answers, checked by a language model and by fixed rules" if with_model else "### Rule-based check of the answers",
         f"- **Agreement with the Written Examples:** `{calibration['human_agreement_rate'] * 100:.1f}%` "
         f"(`{calibration['num_cases']}` examples from the code, not labelled by users | MAE: `{calibration['mean_absolute_error']:.3f}`)",
         f"- **Mean Faithfulness:** `{judge_summary['mean_faithfulness']:.3f}` | "

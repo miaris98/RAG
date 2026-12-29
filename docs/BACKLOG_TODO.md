@@ -479,7 +479,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
   - **Done when:** One test proves the same defaults on all four ways.
   - **Result:** Both are off everywhere (`test_ingestion_defaults.py`), and the boxes of the web UI say what they do.
   - **Effort:** small. **Risk:** low. **Depends on:** nothing.
-- [ ] **U2. Show no numbers that nobody measured** (metric validity)
+- [x] **U2. Show no numbers that nobody measured** (metric validity)
   - **Gap:** Without any rating, satisfaction is 100 % ([feedback.py](../backend/app/observability/feedback.py)), also in Grafana. "KV cache hits" and "amortized tokens" are counted words times 1.3, and the model server is never asked. The box "LLM-as-a-Judge Audit" in the UI starts no language model.
   - **Why:** This breaks our own rule never to invent results. An empty system looks perfect.
   - **Plan:**
@@ -488,6 +488,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     3. Remove the two counters and their panel. Keep the order of the prompt, because that is useful.
     4. Rename the box to "Check answers with fixed rules".
   - **Done when:** A fresh start shows no satisfaction and no savings.
+  - **Result:** The rate is empty until the first rating, both counters and their panel are gone, and the check with fixed rules is called that (`test_no_unmeasured_numbers.py`). The order of the prompt stayed the same, to the letter.
   - **Effort:** small. **Risk:** low. **Depends on:** nothing.
 - [ ] **U3. Repair ratings and error messages in the web UI** (end-to-end correctness)
   - **Gap:** `submit_feedback_to_backend` in [app.py](../frontend/app.py) signs every rating for the tenant `default`, so a bad rating of another tenant never becomes a candidate for a test question. It also sends the text that is in the question box now, not the question that was answered. If the API refuses something, the user sees "400 Client Error" and not the reason.

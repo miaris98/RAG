@@ -388,7 +388,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q175. Is the Terraform deployable as is?** The docs call it a skeleton for an immutable cluster and release-track setup, so treat it as a template and not a tested deployment. **[Gap]**
 
-- **Q176. How is Grafana provisioned?** `observability/grafana` provisions the Prometheus datasource and the `rag_observability.json` dashboard with 15 panels automatically, so no manual setup is needed.
+- **Q176. How is Grafana provisioned?** `observability/grafana` provisions the Prometheus datasource and the `rag_observability.json` dashboard with 14 panels automatically, so no manual setup is needed.
 
 - **Q177. What does the GitHub Actions workflow cover?** `.github/workflows/edd.yml` runs the key scan, the syntax checks, the test suite, the test of the alert rule, the retrieval gate on NIST documents, and the five-mode smoke test on pushes and pull requests.
 

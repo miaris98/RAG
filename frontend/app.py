@@ -130,6 +130,11 @@ def get_job_result(job_id: str) -> Dict[str, Any]:
         return {"status": "error", "result": str(exc)}
 
 
+def satisfaction(ratings: Dict[str, Any]) -> str:
+    rate = ratings.get("satisfaction_rate")
+    return "no ratings yet" if rate is None else f"`{rate * 100:.1f}%` of `{ratings.get('total_feedback', 0)}` ratings"
+
+
 def run_evaluation_on_backend(top_k: int = 3, enable_judge_eval: bool = True) -> Dict[str, Any]:
     payload = {
         "top_k": int(top_k),
@@ -172,7 +177,7 @@ def fetch_compliance_audit_dashboard() -> Tuple[str, str, str, str]:
     extra_sections = [
         "\n### User Feedback & Satisfaction (Zendesk)",
         f"- **Thumbs Up:** `{fb.get('thumbs_up', 0)}` | **Thumbs Down:** `{fb.get('thumbs_down', 0)}` | "
-        f"**Satisfaction Rate:** `{fb.get('satisfaction_rate', 1.0) * 100:.1f}%`",
+        f"**Satisfied:** {satisfaction(fb)}",
     ]
     try:
         topo = requests.get(f"{BACKEND_URL}/corpus/shards-and-clusters", headers=signed(OPERATOR), timeout=8).json()
@@ -189,14 +194,11 @@ def fetch_compliance_audit_dashboard() -> Tuple[str, str, str, str]:
         pass
     try:
         cstats = requests.get(f"{BACKEND_URL}/cache/stats", timeout=8).json()
-        pc = cstats.get("prefix_cache") or {}
         sc = cstats.get("semantic_cache") or {}
         extra_sections.extend(
             [
-                "\n### LinkedIn Shared-Prefix KV Cache & Instacart Semantic Cache",
-                f"- **Prefix Cache:** `cached={pc.get('cached_prefixes', 0)}`, `hits={pc.get('prefix_hits', 0)}`, "
-                f"`amortized_tokens={pc.get('amortized_prefix_tokens_total', 0)}`",
-                f"- **Semantic Cache:** `entries={sc.get('size', 0)}`, `hits={sc.get('hits', 0)}`, `misses={sc.get('misses', 0)}`",
+                "\n### Cache for answers",
+                f"- **Semantic Cache:** `entries={sc.get('cached_entries', 0)}`, `hits={sc.get('hits', 0)}`, `misses={sc.get('misses', 0)}`",
             ]
         )
     except Exception:
@@ -810,7 +812,7 @@ def submit_feedback_to_backend(
         return (
             f"Feedback recorded (`{rating.upper()}`) | "
             f"`{s.get('thumbs_up', 0)}` / `{s.get('thumbs_down', 0)}` "
-            f"(Satisfaction: `{s.get('satisfaction_rate', 1.0) * 100:.1f}%`)"
+            f"(Satisfied: {satisfaction(s)})"
         )
     except Exception as exc:
         return f"Feedback error: `{exc}`"
@@ -1123,7 +1125,7 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
                 eval_top_k = gr.Slider(minimum=1, maximum=10, value=3, step=1, label="Evaluation Cut-off (Top-K)")
                 eval_judge_chk = gr.Checkbox(
                     value=True,
-                    label="Enable P2.1 LLM-as-a-Judge Audit",
+                    label="Check answers with fixed rules",
                 )
                 eval_btn = gr.Button("Run Full 5-Mode Retrieval Ablation Study", variant="primary")
             eval_output = gr.Markdown(value="_Click 'Run Full 5-Mode Retrieval Ablation Study' to compute metrics._")

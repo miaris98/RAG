@@ -74,7 +74,7 @@ class FeedbackStore:
             total = len(self._items)
             up = sum(1 for item in self._items if item.shown["rating"] == "up")
             down = total - up
-            rate = round(up / total, 4) if total > 0 else 1.0
+            rate = round(up / total, 4) if total else None  # nobody has said anything yet
             recent = [dict(item.shown) for item in reversed(self._items[-max(1, limit) :])]
         return {
             "total_feedback": total,

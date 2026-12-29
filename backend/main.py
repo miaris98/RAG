@@ -91,7 +91,6 @@ from app.retrieval.explain import ExplainRequest, explain_search
 from app.retrieval.hybrid import model_move, retrieval_engine
 from app.retrieval.model_move import MoveRefused
 from app.retrieval.labeled_queries import labeled_query_store
-from app.retrieval.prefix_cache import prefix_cache
 from app.retrieval.semantic_cache import semantic_cache
 from app.worker.consumer import (
     enqueue_ingestion_job,
@@ -562,7 +561,7 @@ def query_structured_taxonomy(req: StructuredQueryRequest, who: Caller = Depends
 
 @app.post("/cache/prewarm")
 def prewarm_head_query_cache(req: PrewarmCacheRequest = PrewarmCacheRequest(), who: Caller = Depends(writer)):
-    """#22 Instacart offline head-query cache pre-warming into role-scoped Semantic & Prefix Caches."""
+    """#22 Instacart offline head-query cache pre-warming into the role-scoped answer cache."""
     req = within_rights(req, who)
     t0 = time.perf_counter()
     prewarmed = 0
@@ -600,20 +599,14 @@ def prewarm_head_query_cache(req: PrewarmCacheRequest = PrewarmCacheRequest(), w
         "prewarmed_count": prewarmed,
         "already_cached_count": already_cached,
         "total_latency_ms": elapsed_ms,
-        "cache_stats": {
-            "semantic_cache": semantic_cache.stats(),
-            "prefix_cache": prefix_cache.stats(),
-        },
+        "cache_stats": {"semantic_cache": semantic_cache.stats()},
     }
 
 
 @app.get("/cache/stats")
 def get_cache_statistics():
-    """Returns combined Semantic Query Cache & LinkedIn Shared-Prefix Prompt Cache telemetry."""
-    return {
-        "semantic_cache": semantic_cache.stats(),
-        "prefix_cache": prefix_cache.stats(),
-    }
+    """How often the cache for answers was used."""
+    return {"semantic_cache": semantic_cache.stats()}
 
 
 @app.get("/inventory/sql-status")

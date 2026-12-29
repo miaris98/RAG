@@ -13,10 +13,10 @@ from test_phase2_agent import READER, call, documents, model, reply, sessions, s
 from app import prompts
 from app.agent.graph import execute_rag_pipeline
 from app.agent.tool_agent import run_agent
+from app.agent.nodes import answer_prompt
 from app.evaluation import experiment, llm_judge
 from app.evaluation.report import compare_runs
 from app.models import QueryInput
-from app.retrieval.prefix_cache import SharedPrefixPromptCache
 
 APP = Path(prompts.__file__).resolve().parents[1]
 
@@ -27,10 +27,8 @@ def fingerprint(text):
 
 def test_moving_the_prompts_into_files_changed_no_character():
     """The fingerprints were taken before the move. The saved answers and grades were made with these texts."""
-    build = SharedPrefixPromptCache().build_prompt
-    full = build(["[Doc 1] {a} b", "[Doc 2] c"], "Why {x}?", "web {y}")
-    assert (fingerprint(full["full_prompt"]), full["prefix_hash"]) == ("32a1a468dd682276", "e351cadc7a51a93b")
-    assert fingerprint(build([], "Why?")["full_prompt"]) == "6bc389961f566c45"
+    assert fingerprint(answer_prompt(["[Doc 1] {a} b", "[Doc 2] c"], "Why {x}?", "web {y}")) == "32a1a468dd682276"
+    assert fingerprint(answer_prompt([], "Why?")) == "6bc389961f566c45"
     assert llm_judge.judge_hash() == "55d0f5821fb1fd52"
 
 

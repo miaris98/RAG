@@ -404,6 +404,14 @@ def _build_extractive_fallback_answer(
     )
 
 
+def answer_prompt(blocks: List[str], question: str, web_results: str = "External web search was not executed.") -> str:
+    """The instructions and the documents come first, the question last. A model server that keeps the beginning of a
+    prompt can use it again for the next question about the same documents. How often it does that is not known here."""
+    documents = "\n\n---\n\n".join(blocks) if blocks else "NO_RELEVANT_INTERNAL_DOCUMENTS_FOUND"
+    before, after = prompt("pipeline_answer").text.split("{documents}")
+    return before + documents + after.format(web_results=web_results, question=question)
+
+
 def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     """Node 5: Synthesizes a grounded response with mandatory [Doc i] inline citations."""
     t0 = time.perf_counter()
@@ -427,7 +435,6 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         formatted_context_blocks = []
 
     from app.agent.sql_tool import sql_inventory_tool
-    from app.retrieval.prefix_cache import prefix_cache
 
     # The database only knows the present, so it cannot help with a question about the past
     sql_result = None if state.get("as_of") else sql_inventory_tool.maybe_answer_from_live_sql(query)
@@ -437,12 +444,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         if "sql_live_inventory_tool" not in tools:
             tools.append("sql_live_inventory_tool")
 
-    prompt_bundle = prefix_cache.build_prompt(
-        context_blocks=formatted_context_blocks,
-        user_query=query,
-        web_results=web_results,
-    )
-    full_prompt = canary.mark_prompt(prompt_bundle["full_prompt"], relevant_chunks)
+    full_prompt = canary.mark_prompt(answer_prompt(formatted_context_blocks, query, web_results), relevant_chunks)
     foreign = [chunk.get("parent_content") or chunk.get("content", "") for chunk in relevant_chunks]
     full_prompt = spotlight.mark_prompt(full_prompt, foreign + [web_results] * bool(state.get("web_search_triggered")))
     tokens_in, tokens_out = state.get("tokens_in", 0), state.get("tokens_out", 0)  # a repeated round adds to them

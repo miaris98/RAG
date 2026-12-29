@@ -36,28 +36,27 @@ docker exec -it ollama ollama pull llama3.1
 
 ## 2. Observability & Alerting Runbook
 
-- **Grafana (`:3000`):** Pre-provisioned `Staff+ RAG Observability & Audit Dashboard` (`observability/grafana/dashboards/rag_observability.json`) with **15 panels**:
+- **Grafana (`:3000`):** Pre-provisioned `Staff+ RAG Observability & Audit Dashboard` (`observability/grafana/dashboards/rag_observability.json`) with **14 panels**:
   1. Latency Percentiles (`p50` / `p95` / `p99`)
   2. Queries, Cache Hits, Guardrails & GDPR Erasures
   3. Active Corpus Documents & Chunks
   4. SHA-256 Audit Chain Integrity (`1 = VALID`, `0 = TAMPERED`)
   5. Circuit Breakers Open (`ollama_llm`, `duckduckgo_web`)
-  6. User Feedback Ratings & Satisfaction Rate
-  7. Shared-Prefix KV Cache Hits & Amortized Tokens
-  8. P4 Bulkhead Compartment Saturation & Rejections (`milvus_vector`, `ollama_llm`, `sql_opsbot`, `web_search`)
-  9. Input Drift (PSI of the questions and of the retrieval scores)
-  10. Refusal Rate and Answers That the Judge Calls Supported
-  11. Cost: Tokens per Minute
-  12. Goals of the Service: Budget Left for 30 Days
-  13. How Fast the Budget Is Used Up (1 Hour)
-  14. First Word of the Model (`p50` / `p95`)
-  15. How Fast the Model Writes (`p50`)
-- **An answer feels slow:** compare panels 1 and 14. If the first word is late, look at the search and at the queue before the model. If only the rest is slow, look at panel 15 and at the length of the answers.
+  6. User Feedback Ratings & Satisfaction Rate (no rate until the first rating)
+  7. P4 Bulkhead Compartment Saturation & Rejections (`milvus_vector`, `ollama_llm`, `sql_opsbot`, `web_search`)
+  8. Input Drift (PSI of the questions and of the retrieval scores)
+  9. Refusal Rate and Answers That the Judge Calls Supported
+  10. Cost: Tokens per Minute
+  11. Goals of the Service: Budget Left for 30 Days
+  12. How Fast the Budget Is Used Up (1 Hour)
+  13. First Word of the Model (`p50` / `p95`)
+  14. How Fast the Model Writes (`p50`)
+- **An answer feels slow:** compare panels 1 and 13. If the first word is late, look at the search and at the queue before the model. If only the rest is slow, look at panel 14 and at the length of the answers.
 - **Alert `RagInputDrift`** (`observability/alerts.yml`, shown at `:9091/alerts`): the live traffic no longer looks like the first 200 questions.
   1. `query_embedding`: users ask about other things. Read recent questions in `/traces`, and check if the documents cover them.
   2. `retrieval_score`: the best passages fit worse. Check the last change of documents or models.
   3. If the change is wanted, delete `backend/monitor_reference.json` and restart the API.
-- **Gradio Tab 4 (`Compliance Audit & Observability Center`):** One-click live view of the Compliance Dossier, Feedback KPIs, Airbnb Shards & Spotify Clusters, Prefix/Semantic Cache stats, P4 Resilience/Discovery/CQRS/Canary/Chaos status, Agoda SQL Inspector, Distributed Trace Span Waterfalls, SHA-256 Audit Ledger, and raw Prometheus exposition.
+- **Gradio Tab 4 (`Compliance Audit & Observability Center`):** One-click live view of the Compliance Dossier, Feedback KPIs, Airbnb Shards & Spotify Clusters, cache stats, P4 Resilience/Discovery/CQRS/Canary/Chaos status, Agoda SQL Inspector, Distributed Trace Span Waterfalls, SHA-256 Audit Ledger, and raw Prometheus exposition.
 
 ---
 

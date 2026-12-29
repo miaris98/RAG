@@ -62,7 +62,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-005` | Retrieval | Pre-Filtered Multi-Tenant RBAC + Airbnb tenant shard routing + Spotify 4-level Semantic IDs | `test_staff_plus_features.py`, `test_todo_semantic_ids_and_sharding.py` |
 | `FR-006` | Retrieval | Tri-Modal Hybrid Retrieval (Dense + BM25 + Entity Graph) via RRF (`k=60`) + freshness/version boosts | `test_staff_plus_features.py`, `test_todo_cdc_freshness_and_feedback.py` |
 | `FR-007` | Retrieval | Cross-Encoder probability calibration, negation awareness & Lost-in-the-Middle ordering | `test_principal_rag_and_compliance.py`, `test_tracing_visibility_and_citations.py` |
-| `FR-008` | Caching | Role-scoped Semantic Cache, Labeled Query Sidecar, LinkedIn Shared-Prefix KV Cache & Instacart Pre-Warm | `test_staff_plus_features.py`, `test_todo_prefix_cache_and_prewarm.py` |
+| `FR-008` | Caching | Role-scoped Semantic Cache, Labeled Query Sidecar & Instacart Pre-Warm. No number without a measurement | `test_staff_plus_features.py`, `test_todo_prefix_cache_and_prewarm.py`, `test_no_unmeasured_numbers.py` |
 | `FR-009` | Agent | Cyclic LangGraph StateGraph (Adaptive Router -> CRAG -> Web -> Synthesis -> Self-RAG Retry Loop) | `test_principal_rag_and_compliance.py`, `test_staff_plus_features.py` |
 | `FR-010` | Agent | Multi-turn conversational memory with pronoun coreference resolution | `test_principal_rag_and_compliance.py` |
 | `FR-011` | Agent | DoorDash Inverted RAG constrained taxonomy & Ramp rule-grounded structured JSON (`POST /query-structured`) | `test_todo_inverted_rag_and_structured.py` |

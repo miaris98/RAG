@@ -55,7 +55,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/submit-job` | Enqueues an asynchronous RAG query job into RabbitMQ (`rag_jobs`) with local thread fallback. |
 | `GET` | `/get-job/{job_id}` | Polls status, grounded answer, tools used, and `PipelineTrace` for a submitted job. |
 | `POST` | `/query-structured` | DoorDash Inverted RAG constrained taxonomy enum classification + Ramp rule-grounded JSON with citations. |
-| `POST` | `/cache/prewarm` | Instacart-style offline head-query pre-warming into role-scoped Semantic & Prefix caches. |
+| `POST` | `/cache/prewarm` | Instacart-style offline head-query pre-warming into the role-scoped cache for answers. |
 | `GET` | `/cache/stats` | Returns Semantic Query Cache and LinkedIn Shared-Prefix KV Prompt Cache statistics. |
 
 **Check of a new document:** every way to add a document answers with `document_check`: the `mode` (`DOCUMENT_CHECK`: `warn` by default, `refuse` or `off`) and a list of `findings`, each with `kind`, `severity`, `place` and `reason`. The kinds are `empty_document`, `empty_page`, `broken_encoding`, `spaced_letters`, `glued_words`, `strange_signs`, `split_words`, `repeated_lines`, `wrong_language` and `near_duplicate`. `/ingest-async` puts it into the result of the job. With `refuse`, a text with the severity `refuse` gives `400`, a failed job or a compensated saga, and nothing is stored or replaced. A finding never quotes a text. For a near duplicate, `place` is the id of the other document, and only documents that the roles in the caller's token may read are compared. So no warning does not mean that no copy exists.
@@ -103,7 +103,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `GET` | `/audit-logs` | Returns tamper-evident SHA-256 hash-chained audit events and `chain_valid` boolean. |
 | `GET` | `/compliance/audit-report` | Generates full Executive Compliance & Observability Dossier (JSON + Markdown). |
 | `POST` | `/feedback` | Records Zendesk-style thumbs-up/down feedback linked to `trace_id` and `chunk_ids`, and returns the totals without the texts of others. With `FEEDBACK_CANDIDATES=true`, a `down` for an answer that the caller could get also becomes a candidate for a test question. No endpoint shows the candidates. |
-| `GET` | `/feedback` | Returns rolling satisfaction rate and recent feedback entries. |
+| `GET` | `/feedback` | Returns the share of thumbs up (`null` until the first rating) and recent feedback entries. |
 | `POST` | `/evaluate` | Runs 5-mode Golden QA IR Ablation Benchmark + `RAGJudgeEvaluator`, checked on 4 examples written in code. |
 
 ### P4 Resilient Microservices Control Plane
@@ -161,7 +161,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 
 ## 5. Prometheus Exposition Metrics (`GET /metrics/prometheus`)
 
-`rag_queries_total`, `rag_cache_hits_total`, `rag_crag_fallbacks_total`, `rag_self_rag_retries_total`, `rag_guardrail_triggers_total`, `rag_gdpr_erasures_total`, `rag_steps_out_of_time_total{step}`, `rag_latency_ms_p50`, `rag_latency_ms_p95`, `rag_latency_ms_p99`, `rag_first_token_ms_p50`, `rag_first_token_ms_p95`, `rag_tokens_per_second_p50` (these three only after the first measurement), `rag_corpus_documents_total`, `rag_corpus_chunks_total`, `rag_traces_total`, `rag_audit_chain_valid`, `rag_circuit_breaker_open{service}`, `rag_user_feedback_total{rating}`, `rag_user_satisfaction_rate`, `rag_prefix_cache_hits_total`, `rag_prefix_cache_amortized_tokens_total`, `rag_bulkhead_saturation_ratio{pool}`, `rag_bulkhead_rejected_total{pool}`, `rag_drift_psi{signal}`, `rag_drift_questions{signal}`, `rag_refusal_rate`, `rag_llm_tokens_total{kind}`, `rag_judge_answers_total{label}`.
+`rag_queries_total`, `rag_cache_hits_total`, `rag_crag_fallbacks_total`, `rag_self_rag_retries_total`, `rag_guardrail_triggers_total`, `rag_gdpr_erasures_total`, `rag_steps_out_of_time_total{step}`, `rag_latency_ms_p50`, `rag_latency_ms_p95`, `rag_latency_ms_p99`, `rag_first_token_ms_p50`, `rag_first_token_ms_p95`, `rag_tokens_per_second_p50` (these three only after the first measurement), `rag_corpus_documents_total`, `rag_corpus_chunks_total`, `rag_traces_total`, `rag_audit_chain_valid`, `rag_circuit_breaker_open{service}`, `rag_user_feedback_total{rating}`, `rag_user_satisfaction_rate` (only after the first rating), `rag_bulkhead_saturation_ratio{pool}`, `rag_bulkhead_rejected_total{pool}`, `rag_drift_psi{signal}`, `rag_drift_questions{signal}`, `rag_refusal_rate`, `rag_llm_tokens_total{kind}`, `rag_judge_answers_total{label}`.
 
 - **Drift:** `rag_drift_psi` compares the last 200 questions with the first 200. `signal` is `query_embedding` or `retrieval_score`. The metric is missing, and not 0, until both windows are full.
 - **Alert:** `RagInputDrift` in `observability/alerts.yml` fires if a signal stays above 0.25 for 5 minutes. No receiver is configured, so Prometheus shows the alert but sends no message.

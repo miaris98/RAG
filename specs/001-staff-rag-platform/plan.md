@@ -29,7 +29,7 @@ flowchart TB
     end
 
     subgraph Retrieval["Tri-Modal Hybrid Retrieval & Caching"]
-        CACHE["Semantic Cache + Labeled Sidecar\n+ Shared-Prefix KV Cache"]
+        CACHE["Semantic Cache + Labeled Sidecar"]
         HYB["HybridRetrievalEngine\n(Pre-Filtered RBAC + Tenant Shards\n-> Dense + BM25 + Entity Graph\n-> RRF k=60 + Freshness/Version\n-> Cross-Encoder + Lost-in-Middle)"]
         SAGA["Ingestion & GDPR Sagas\n(Compensating Rollbacks + CQRS Read Model)"]
     end
@@ -71,7 +71,7 @@ stateDiagram-v2
     grade_retrieval_crag --> external_web_search : insufficient, or ambiguous (prob < 0.40) & web allowed
     grade_retrieval_crag --> synthesize_cited_answer : sufficient (prob >= 0.40), or ambiguous & web not allowed
     external_web_search --> synthesize_cited_answer : Bulkhead + Retry + Breaker + Chaos
-    synthesize_cited_answer --> verify_faithfulness_self_rag : Prefix Cache + SQL OpsBot + Ollama/Extractive
+    synthesize_cited_answer --> verify_faithfulness_self_rag : SQL OpsBot + Ollama/Extractive
     verify_faithfulness_self_rag --> analyze_and_expand_query : low faithfulness & retries < max_retries
     verify_faithfulness_self_rag --> [*] : grounded / revised / max_retries reached
 ```
@@ -94,9 +94,9 @@ stateDiagram-v2
 | `backend/app/ingestion/` | `chunking.py`, `pdf_parser.py`, `quality.py`, `entry_check.py`, `pipeline.py` | Rules that look for faults and near duplicates before a document enters. Structure-aware Parent-Child chunking (tables, fenced code, Python AST + polyglot symbols, Anthropic contextual prefix, optional Ollama contextualizer), NVIDIA layout/table PDF parser, SHA-256 deduplication, and CDC upsert/delete orchestration. |
 | `backend/app/memory/` | `conversation.py` | Session-scoped multi-turn conversational history and deterministic pronoun coreference resolution (`it`, `that`, `they` -> prior subject). |
 | `backend/app/prompts/` | `__init__.py`, `versions.json`, one text file per version | Every instruction for a language model. A used version never changes, and each trace and run names it. |
-| `backend/app/observability/` | `service_goals.py`, `otel.py`, `cost.py`, `metrics.py`, `writing.py`, `tracing.py`, `feedback.py`, `quality.py` | `quality.py` watches drift of the questions and of the retrieval scores, refusals, tokens and a judged sample of the answers. Rolling `p50`/`p95`/`p99` latency & Prometheus exposition (including feedback, prefix cache & bulkhead gauges), `CircuitBreaker`, Langfuse-compatible `TraceCollector` with hierarchical ASCII span waterfalls, and Zendesk-style `FeedbackStore`. |
+| `backend/app/observability/` | `service_goals.py`, `otel.py`, `cost.py`, `metrics.py`, `writing.py`, `tracing.py`, `feedback.py`, `quality.py` | `quality.py` watches drift of the questions and of the retrieval scores, refusals, tokens and a judged sample of the answers. Rolling `p50`/`p95`/`p99` latency & Prometheus exposition (including feedback & bulkhead gauges), `CircuitBreaker`, Langfuse-compatible `TraceCollector` with hierarchical ASCII span waterfalls, and Zendesk-style `FeedbackStore`. |
 | `backend/app/resilience/` | `patterns.py`, `time_budget.py`, `progressive_delivery.py`, `chaos.py` | `retry_with_backoff` (exponential backoff + jitter), `TimeBudget` (gives up a slow step, so that the answer comes in time), `BulkheadPool` / `BulkheadRegistry`, `evaluate_degradation_level` (`L0–L3`), `FeatureFlagManager` (deterministic Canary `%` & Blue-Green track), and gated `ChaosController`. |
-| `backend/app/retrieval/` | `embeddings.py`, `entity_graph.py`, `explain.py`, `history.py`, `hybrid.py`, `labeled_queries.py`, `milvus_copy.py`, `model_move.py`, `onnx_reranker.py`, `poisoning.py`, `postprocessor.py`, `prefix_cache.py`, `reranker.py`, `semantic_cache.py`, `semantic_ids.py`, `spelling.py` | Thread-safe `ModelRegistry`, 1-hop Entity Knowledge Graph, Tri-Modal `HybridRetrievalEngine` (Pre-Filtered RBAC, Airbnb tenant shards, Spotify 4-level Semantic IDs, Perplexity Late Chunking, RRF `k=60`, freshness/version boost), calibrated Cross-Encoder, Lost-in-the-Middle postprocessor, Semantic/Labeled/Shared-Prefix caches. |
+| `backend/app/retrieval/` | `embeddings.py`, `entity_graph.py`, `explain.py`, `history.py`, `hybrid.py`, `labeled_queries.py`, `milvus_copy.py`, `model_move.py`, `onnx_reranker.py`, `poisoning.py`, `postprocessor.py`, `reranker.py`, `semantic_cache.py`, `semantic_ids.py`, `spelling.py` | Thread-safe `ModelRegistry`, 1-hop Entity Knowledge Graph, Tri-Modal `HybridRetrievalEngine` (Pre-Filtered RBAC, Airbnb tenant shards, Spotify 4-level Semantic IDs, RRF `k=60`, freshness/version boost), calibrated Cross-Encoder, Lost-in-the-Middle postprocessor, Semantic/Labeled caches. |
 | `backend/app/security/` | `access.py`, `zero_trust.py` | `access.py` decides who may call each HTTP endpoint and limits a request to the rights of its token. `zero_trust.py`: Pure-stdlib HS256 `ZeroTrustTokenAuthority` (`ttl_sec <= 300s`, or 12 hours for MCP clients, `iss`/`aud`/`exp` validation, `jti` replay cache) and least-privilege `SecretsProvider` with per-service allow-lists and `redact_secrets()`. |
 | `backend/app/worker/` | `consumer.py` | RabbitMQ async query (`rag_jobs`) and ingestion (`rag_ingestion_jobs`) workers with automatic local thread-pool fallback when RabbitMQ is offline. |
 | `backend/app/` (root modules) | `config.py`, `models.py`, `supply_chain.py`, `model_versions.json` | Fixed model versions and the bill of materials. Environment-backed `RAGSettings` and all 21 typed Pydantic v2 request/response/trace data contracts. |

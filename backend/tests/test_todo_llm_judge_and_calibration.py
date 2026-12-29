@@ -72,5 +72,5 @@ def test_evaluate_endpoint_includes_judge_and_calibration_report():
     assert data["judge_summary"]["num_evaluated"] >= 1
     assert data["judge_summary"]["mean_faithfulness"] >= 0.5
     assert data["calibration"]["human_agreement_rate"] >= 0.9
-    assert "LLM-as-a-Judge" in data["markdown_report"]
+    assert "Rule-based check of the answers" in data["markdown_report"]
     assert "Agreement with the Written Examples" in data["markdown_report"]
