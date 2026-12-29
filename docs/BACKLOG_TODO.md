@@ -6,7 +6,7 @@
 
 ## Semantic Cache & Retrieval Freshness
 
-- [ ] **Selective Relevance-Based Semantic Cache Invalidation on New Document Ingestion**
+- [x] **Selective Relevance-Based Semantic Cache Invalidation on New Document Ingestion**
   - **Problem:** Currently, `IngestionPipeline.ingest()` ([backend/app/ingestion/pipeline.py](../backend/app/ingestion/pipeline.py)) only calls `semantic_cache.invalidate_by_doc_id(doc_id)`. When a **brand-new** document is ingested (e.g., adding a new note or PDF after a query was already cached), its new `doc_id` is absent from all existing `SemanticCacheEntry.doc_ids`, so `invalidate_by_doc_id` evicts `0` entries and subsequent identical/paraphrased queries return stale cached answers (`Semantic Cache Hit: True`).
   - **Proposed Solution ([backend/app/retrieval/semantic_cache.py](../backend/app/retrieval/semantic_cache.py), [backend/app/ingestion/pipeline.py](../backend/app/ingestion/pipeline.py)):**
     1. Add `SemanticQueryCache.invalidate_for_new_document(tenant_id, access_roles, doc_vectors, doc_tokens, similarity_threshold=0.35)` that scans entries in matching `(tenant_id, overlapping roles)` scope and evicts an entry if:
@@ -19,6 +19,7 @@
     - Querying `"Describe jordan to me"` (cache miss -> cached), ingesting a new relevant document `"Trust me bro"`, and re-running `"Describe jordan to me"` triggers a cache miss (`cache_hit=False`) and includes the newly ingested document.
     - Unrelated cached queries (e.g., `"What triggers ERR_LEDGER_9042?"`) remain cached (`cache_hit=True`).
     - Verified by unit + integration tests in `backend/tests/test_staff_plus_features.py`.
+  - **Result:** `document_arrived` clears the answers that a new document could change, and only for people who may read it. The tests are in [test_cache_new_documents.py](../backend/tests/test_cache_new_documents.py). The limit 0.35 from above was a guess, and a rule written before the measurement led to [0.25 (measured on the `dev` questions)](BASELINE.md#saved-answers-and-new-documents). The price: a short new document clears more than half of the unrelated answers too. An age limit for answers is part of R1 below.
 
 ---
 

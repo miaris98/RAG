@@ -8,14 +8,13 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from app.data.cqrs import cqrs_read_model
-from app.data.erasure import remove_everywhere
+from app.data.erasure import clear_outdated_answers, remove_everywhere
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.ingestion import entry_check
 from app.ingestion.chunking import ChunkingEngine
 from app.models import DocumentInput
 from app.retrieval.hybrid import retrieval_engine
-from app.retrieval.semantic_cache import semantic_cache
 
 
 @dataclass
@@ -129,8 +128,7 @@ def execute_ingestion_saga(
         )
         c["added"] = added
         c["skipped"] = skipped
-        if c.get("doc_id"):
-            semantic_cache.invalidate_by_doc_id(c["doc_id"])
+        clear_outdated_answers(c["chunks"], added)
 
     def compensate_vector_and_lexical(c: Dict[str, Any]) -> None:
         if c.get("doc_id") and c["added"] and not c["skipped"]:  # else the document was there before

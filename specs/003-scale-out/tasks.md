@@ -34,7 +34,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 ## Step 5: What the processes must share
 
 - [ ] **S16** Shares the used one-time tokens and the rate limit
-- [ ] **S17** Shares the answer cache, and an erasure waits until it is clean
+- [ ] **S17** Shares the answer cache, and an erasure waits until it is clean. A new document must also clear the related answers of the other processes
 - [ ] **S18** Gives the audit log one chain for all processes
 - [ ] **S19** Shares jobs, ratings, and the snapshot of the documents
 

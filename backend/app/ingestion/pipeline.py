@@ -5,7 +5,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from app.config import settings
 from app.data.cqrs import cqrs_read_model
-from app.data.erasure import remove_everywhere
+from app.data.erasure import clear_outdated_answers, remove_everywhere
 from app.guardrails.audit import audit_logger
 from app.guardrails.security import guardrails
 from app.ingestion import entry_check
@@ -13,7 +13,6 @@ from app.ingestion.chunking import ChunkingEngine
 from app.ingestion.pdf_parser import extract_structured_markdown_from_pdf
 from app.models import CDCEventRequest, DocumentInput
 from app.retrieval.hybrid import retrieval_engine
-from app.retrieval.semantic_cache import semantic_cache
 
 
 SAMPLE_ENTERPRISE_DOCUMENTS: List[Dict[str, str]] = [
@@ -136,7 +135,7 @@ class IngestionPipeline:
                 access_roles=doc_input.access_roles,
                 chunk_count=len(chunks),
             )
-        invalidated_cache_entries = semantic_cache.invalidate_by_doc_id(doc_id) if doc_id else 0
+        invalidated_cache_entries = clear_outdated_answers(chunks, added)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         parent_ids = {c.parent_id for c in chunks}
         extracted_symbols = sorted(

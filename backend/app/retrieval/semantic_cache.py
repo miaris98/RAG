@@ -7,6 +7,7 @@ Why this matters in Staff RAG Interviews:
   2. Computes cosine similarity between the incoming query embedding and cached queries (>= 0.92).
   3. Tracks contributing `doc_id`s per cache entry so re-ingesting/updating a document
      automatically invalidates only affected cache entries.
+  4. Clears the answers that a new document could change, although they never used it.
 """
 
 import math
@@ -14,9 +15,17 @@ import threading
 import time
 import weakref
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Collection, Dict, List, Optional, Set, Tuple
+
+import numpy as np
 
 from app.retrieval.embeddings import ModelRegistry
+from app.retrieval.reranker import tokenize_content_words
+
+# When does a new passage concern a saved question? Too often costs one new answer, too rarely leaves a wrong one.
+# On the dev questions, 0.25 catches 131 of the 132 passages that hold evidence (docs/BASELINE.md).
+RELATED = 0.25  # similarity
+SHARED_WORDS = 0.5  # share of the words of the question that the passage holds. No dev question needed it
 
 
 def _cosine(vec_a: List[float], vec_b: List[float]) -> float:
@@ -49,6 +58,12 @@ class SemanticQueryCache:
         self.max_entries = max_entries
         self._hits = 0
         self._misses = 0
+        self._arrivals = 0
+
+    @property
+    def arrivals(self) -> int:
+        """How many times new documents came. Note it before a search, and give it to store()."""
+        return self._arrivals
 
     @staticmethod
     def _make_scope(
@@ -134,13 +149,19 @@ class SemanticQueryCache:
         doc_ids: Set[str],
         variant: str = "",
         as_of: Optional[str] = None,
+        arrivals: Optional[int] = None,
     ) -> None:
-        """Stores a completed RAG response along with its contributing doc_ids for future invalidation."""
+        """Stores a completed RAG response along with its contributing doc_ids for future invalidation.
+
+        Nothing is stored if a document came since `arrivals` was noted, because the search may have missed it.
+        """
         scope = self._make_scope(tenant_id, user_roles, retrieval_mode, enable_web_search, variant, as_of)
         embedder = ModelRegistry.get_embeddings()
         q_vec = embedder.embed_query(query)
 
         with self._lock:
+            if arrivals is not None and arrivals != self._arrivals:
+                return
             if len(self._entries) >= self.max_entries:
                 self._entries.pop(0)
             self._entries.append(
@@ -165,6 +186,31 @@ class SemanticQueryCache:
         with self._lock:
             before = len(self._entries)
             self._entries = [e for e in self._entries if doc_id not in e.doc_ids]
+            return before - len(self._entries)
+
+    def document_arrived(
+        self, tenant_id: str, access_roles: Collection[str], passages: List[str], vectors: np.ndarray, embedder: Any
+    ) -> int:
+        """Clears the answers that these new passages could change. Call it when the search can already find them."""
+        readers = {role.strip().lower() for role in access_roles}
+        words = [set(tokenize_content_words(passage)) for passage in passages]
+
+        def could_change(entry: SemanticCacheEntry) -> bool:
+            tenant, roles, *_ = entry.cache_key_scope
+            if tenant != tenant_id or not readers & set(roles):
+                return False
+            if not entry.doc_ids or entry.made_by() is not embedder:
+                return True
+            question = np.asarray(entry.query_vector)
+            if len(vectors) and (vectors @ question).max() >= RELATED * np.linalg.norm(question):
+                return True
+            asked = set(tokenize_content_words(entry.query_text))
+            return bool(asked) and max(len(asked & held) for held in words) >= SHARED_WORDS * len(asked)
+
+        with self._lock:
+            self._arrivals += 1
+            before = len(self._entries)
+            self._entries = [entry for entry in self._entries if not could_change(entry)]
             return before - len(self._entries)
 
     def stats(self) -> Dict[str, Any]:

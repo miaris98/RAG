@@ -839,6 +839,12 @@ class HybridRetrievalEngine:
             found = {identity_of(chk) for chk in self._chunks_by_id.values() if chk.doc_id == doc_id}
         return {identity for identity in found if identity}
 
+    def vectors_of(self, chunk_ids: Iterable[str]) -> Tuple[np.ndarray, Any]:
+        """Their vectors, each of length 1, and the model that made them. Without those that somebody erased by now."""
+        with self.writing:  # so that no move to another model comes in between
+            found = [self._dense_vectors[cid] for cid in chunk_ids if cid in self._dense_vectors]
+            return (np.stack(found) if found else np.empty((0, 0))), self._embedder
+
     def all_document_ids(self) -> List[str]:
         """Of all tenants, also of old versions."""
         self._load_stored_copy()

@@ -245,7 +245,7 @@ def _record_observability_and_audit(
 
 
 def _save_in_cache(
-    query_input: QueryInput, output: Dict[str, Any], passages: List[Dict[str, Any]], visit: Optional[Visit]
+    query_input: QueryInput, output: Dict[str, Any], passages: List[Dict[str, Any]], visit: Optional[Visit], arrivals: int
 ) -> None:
     """Keeps the answer for the next person with the same question and the same rights."""
     if not query_input.enable_semantic_cache or query_input.session_id or output["trace"]["ask_back"]:
@@ -264,6 +264,7 @@ def _save_in_cache(
         doc_ids=set(filter(None, documents.values())),
         variant=visit.cache_scope if visit else "",
         as_of=query_input.as_of,
+        arrivals=arrivals,
     )
     # A document that was erased while the model wrote has already been looked for in the cache, before this answer was
     # there. The check comes after the saving, so that an erasure at this moment finds the answer or is found here.
@@ -331,11 +332,12 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             _record_observability_and_audit(query_input, out, visit)
             return out
 
+    arrivals = semantic_cache.arrivals
     final_state: RAGGraphState = rag_compiled_graph.invoke(_build_initial_state(query_input, visit, budget))
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     output = _package_output(query_input, final_state, total_ms)
 
-    _save_in_cache(query_input, output, final_state.get("relevant_chunks") or [], visit)
+    _save_in_cache(query_input, output, final_state.get("relevant_chunks") or [], visit, arrivals)
 
     _record_observability_and_audit(query_input, output, visit)
     return output
@@ -375,6 +377,7 @@ def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
             yield f"data: {json.dumps({'event': 'final', **out})}\n\n"
             return
 
+    arrivals = semantic_cache.arrivals
     state = _build_initial_state(query_input, visit, budget)
     for step in rag_compiled_graph.stream(state):
         for node_name, updates in step.items():
@@ -385,7 +388,7 @@ def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     output = _package_output(query_input, state, total_ms)
 
-    _save_in_cache(query_input, output, state.get("relevant_chunks") or [], visit)
+    _save_in_cache(query_input, output, state.get("relevant_chunks") or [], visit, arrivals)
 
     _record_observability_and_audit(query_input, output, visit)
     otel.note_output(output)

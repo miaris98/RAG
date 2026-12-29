@@ -9,6 +9,7 @@ from app.agent.sessions import agent_sessions, person_key
 from app.data import kept_texts
 from app.data.cqrs import cqrs_read_model
 from app.guardrails.audit import audit_logger
+from app.models import ChunkRecord
 from app.observability.metrics import metrics_collector
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.semantic_cache import semantic_cache
@@ -38,6 +39,19 @@ def remove_everywhere(doc_id: str, keep_until: Optional[float] = None) -> Dict[s
         "kept_texts_deleted": dict(kept),
         "stored_copy": stored_copy,
     }
+
+
+def clear_outdated_answers(chunks: List[ChunkRecord], added: int) -> int:
+    """After a document was added: clears the saved answers that used it, and those that it could change."""
+    if not chunks:
+        return 0
+    first = chunks[0]
+    cleared = semantic_cache.invalidate_by_doc_id(first.doc_id)
+    if added:  # else the search finds nothing that it did not find before
+        vectors, embedder = retrieval_engine.vectors_of([chunk.chunk_id for chunk in chunks])
+        texts = [chunk.content for chunk in chunks]
+        cleared += semantic_cache.document_arrived(first.tenant_id, first.access_roles, texts, vectors, embedder)
+    return cleared
 
 
 def erase_everything(

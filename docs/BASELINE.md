@@ -451,6 +451,18 @@ So at this size, Milvus is not the fastest way. The old loop was slow because it
 - **A Milvus that hangs stopped the whole app,** because the client waits without a limit. Now it costs one question 2 seconds, and Milvus is left alone for 15 seconds.
 - **Recreating the Milvus container lost the newest documents.** `docker-compose.yml` declared a volume for it but did not use it. Of 50 passages stored just before, 0 were left without the volume and 50 with it.
 
+## Saved answers and new documents
+
+A saved answer can become wrong because of a document that came later. The app now compares each new passage with each saved question, and clears the answer if they are similar enough. The limit was measured on the 50 `dev` questions with evidence and all 5,168 passages. Each passage stands for one short new document. The rule was written down before the run: catch 99 % of the passages with evidence, and among those limits take the one that clears the fewest others.
+
+| Similarity from | Passages with evidence that clear the answer | Other passages that clear it too |
+| --: | --: | --: |
+| 0.45 | 83 % | 10 % |
+| 0.35 (the first guess) | 89 % | 27 % |
+| **0.25** | **99 %** | **58 %** |
+
+So a short document costs more than half of the unrelated answers. For one of the 14 long documents of the collection it is 70 %. The app accepts that, because an unnecessary new answer costs seconds, and a wrong old one can cost trust. The case for 0.25 is thin, though: all 14 passages that 0.35 misses belong to the same question. If many answers must be made again in daily use, 0.35 is the first thing to try. The second rule, shared words, was never needed for a `dev` question. It stays for exact names like error codes, which the search also finds by words.
+
 ## Measured AI engineering, wave 1
 
 The first ten items of [specification 002](../specs/002-measured-ai-engineering/spec.md). Three of them use the saved answers and have their own reports: [why answers fail](../evals/reports/failure-analysis-dev.md), [when to hold an answer back](../evals/reports/selective-answers-dev.md) and [numbers without a source](../evals/reports/number-check-dev.md).
