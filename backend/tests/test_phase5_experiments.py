@@ -231,7 +231,7 @@ def test_the_variant_changes_what_the_pipeline_does(pipeline):
     assert ask(None)["trace"]["experiment"] is None
 
 
-def test_the_cache_never_mixes_variants(pipeline):
+def test_the_cache_never_mixes_variants(pipeline, working_model):
     control, treatment = user_in("control"), user_in("treatment")
     first = ask(control)
     assert ask(control)["trace"]["cache_hit"]

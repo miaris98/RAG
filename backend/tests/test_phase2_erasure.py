@@ -12,6 +12,7 @@ from app.data.erasure import erase_document
 from app.data.saga import execute_ingestion_saga
 from app.guardrails.audit import audit_logger
 from app.models import DocumentInput, QueryInput
+from app.observability.metrics import llm_circuit_breaker
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.semantic_cache import semantic_cache
@@ -19,6 +20,7 @@ from app.retrieval.semantic_cache import semantic_cache
 
 @pytest.fixture
 def stored_document():
+    llm_circuit_breaker.record_success()  # an earlier test may have switched the model off
     retrieval_engine.clear()
     cqrs_read_model.clear()
     saga = execute_ingestion_saga(DocumentInput(title="Old memo", content="The spare key is under the blue flower pot in the yard."))

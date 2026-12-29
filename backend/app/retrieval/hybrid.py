@@ -219,10 +219,27 @@ class HybridRetrievalEngine:
                 self._start_with(model)
             stored = [one for one in self._stored.catch_up() if one[0].chunk_id not in self._chunks_by_id]
             if stored:
-                self._take_in(self._with_vectors_of_this_model(stored))
+                stored = self._with_vectors_of_this_model(stored)
+                self._take_in(stored)
+                self._clear_outdated_answers(stored)
             self._loaded_from = self._stored
         finally:
             self.writing.release()
+
+    def _clear_outdated_answers(self, stored: List[Stored]) -> None:
+        """Milvus came back after the start, so answers from before may say that nothing was found."""
+        from app.retrieval.semantic_cache import semantic_cache
+
+        groups: Dict[Tuple[str, Tuple[str, ...]], List[Stored]] = {}
+        for one in stored:
+            groups.setdefault((one[0].tenant_id, tuple(one[0].access_roles)), []).append(one)
+        for (tenant_id, roles), group in groups.items():
+            vectors = np.asarray([of_length_one(vector) for _, vector in group])
+            semantic_cache.document_arrived(tenant_id, roles, [chunk.content for chunk, _ in group], vectors, self._embedder)
+
+    @property
+    def documents_missing(self) -> bool:
+        return self._stored.missing
 
     def _with_vectors_of_this_model(self, stored: List[Stored]) -> List[Stored]:
         """Somebody may have changed the embedding model. A sample shows it, and then all vectors are made again."""

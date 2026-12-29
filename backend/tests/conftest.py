@@ -6,6 +6,7 @@ They do not load the detector for names and addresses either: it is 1.1 GB large
 
 import os
 import secrets
+from types import SimpleNamespace
 
 os.environ["ZERO_TRUST_JWT_SECRET"] = secrets.token_hex(32)
 os.environ["MILVUS_PORT"] = "1"
@@ -15,6 +16,21 @@ os.environ["ENABLE_GLINER_PII"] = "false"
 import pytest  # noqa: E402
 
 from app.security.zero_trust import zero_trust_auth  # noqa: E402
+
+
+@pytest.fixture
+def working_model(monkeypatch):
+    """A language model that answers with the documents of its prompt. Answers without a model are not kept in the cache."""
+    from app.agent import nodes
+    from app.observability.metrics import CircuitBreaker
+    from app.retrieval.embeddings import ModelRegistry
+
+    def invoke(prompt, **options):
+        documents = prompt.split("Cross-Encoder Reranking):")[1].split("EXTERNAL INTERNET SEARCH RESULTS:")[0].strip()
+        return SimpleNamespace(content=documents, usage_metadata={"input_tokens": 9, "output_tokens": 3})
+
+    monkeypatch.setattr(ModelRegistry, "get_llm", classmethod(lambda cls: SimpleNamespace(invoke=invoke)))
+    monkeypatch.setattr(nodes, "llm_circuit_breaker", CircuitBreaker("test"))
 
 
 @pytest.fixture(autouse=True)

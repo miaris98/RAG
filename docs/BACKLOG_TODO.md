@@ -375,7 +375,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
 
 ### Operations and Reliability
 
-- [ ] **R1. Do not keep the answers of an outage** (negative caching, cache poisoning by partial failure)
+- [x] **R1. Do not keep the answers of an outage** (negative caching, cache poisoning by partial failure)
   - **Gap:** If the language model is down, the app copies passages instead, and `_save_in_cache` in [graph.py](../backend/app/agent/graph.py) keeps them like a real answer. If Milvus is down at the start, "my documents do not contain this" is kept too. Nothing checks the age of a saved answer.
   - **Why:** A short outage becomes a long one, exactly for the popular questions. For interviews: how a fallback and a cache harm each other.
   - **Plan:**
@@ -385,6 +385,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     4. If the search takes in passages from Milvus later, clear the answers that they could change.
     5. A largest age as a safety net, and the number of refused entries in `/cache/stats`.
   - **Done when:** Both tests pass, and after a simulated outage no saved answer comes from it.
+  - **Result:** The trace names the broken part in `degraded`, and such an answer is not kept. Documents that come back from Milvus clear the answers that they could change. Three older tests had only passed because copied passages were kept (`test_answers_of_an_outage.py`).
   - **Effort:** small. **Risk:** low, fewer hits during an outage. **Depends on:** the first item of this file (new documents and the cache).
 - [ ] **R2. A busy model is not a broken model** (bulkhead, circuit breaker, back-pressure)
   - **Gap:** Four questions may use the model at once. A fifth waits 0.2 s, is refused, and `retry_with_backoff` in [patterns.py](../backend/app/resilience/patterns.py) counts that as a failure of the model. After two failures the breaker switches the model off for 30 s, for everybody. One surplus question has two tries, so it can be enough. After the 30 s, all waiting questions go through at once instead of one.

@@ -69,6 +69,7 @@ class MilvusCopy:
         self._lock = threading.RLock()
         self._connection: Any = None
         self._loaded = False
+        self._holds_documents: Optional[bool] = None  # as noted on the disk. None: not read yet
         self._usable = True  # False if the stored vectors come from a model with another vector length
         self._waiting: Dict[str, Stored] = {}  # added while Milvus was down
         self._too_odd: Set[str] = set()  # passages that Milvus cannot hold
@@ -227,16 +228,38 @@ class MilvusCopy:
     # --- erasing ---
 
     def _db(self) -> sqlite3.Connection:
-        table = "CREATE TABLE IF NOT EXISTS erasures (doc_id TEXT PRIMARY KEY, since REAL)"
+        tables = (
+            "CREATE TABLE IF NOT EXISTS erasures (doc_id TEXT PRIMARY KEY, since REAL);"
+            "CREATE TABLE IF NOT EXISTS holds_documents (since REAL)"
+        )
         if self._notes is None:
             try:
                 self._notes = sqlite3.connect(self._notes_path, check_same_thread=False)
-                self._notes.execute(table)
+                self._notes.executescript(tables)
             except sqlite3.Error as error:  # such as a read-only disk, which must not stop the search
                 print(f"[MilvusCopy] open erasures are lost at the next restart: {error}", file=sys.stderr)
                 self._notes = sqlite3.connect(":memory:", check_same_thread=False)
-                self._notes.execute(table)
+                self._notes.executescript(tables)
         return self._notes
+
+    def _note_documents(self, some: bool) -> None:
+        """Without this note, nobody could tell after a restart if a missing Milvus holds documents or was never used."""
+        if some != self._holds_documents:
+            with self._notes_lock, self._db() as db:
+                db.execute("DELETE FROM holds_documents")
+                if some:
+                    db.execute("INSERT INTO holds_documents VALUES (?)", (time.time(),))
+            self._holds_documents = some
+
+    @property
+    def missing(self) -> bool:
+        """True if Milvus holds documents that were not loaded since the start, because it was down."""
+        if self._loaded:
+            return False
+        if self._holds_documents is None:
+            with self._notes_lock:
+                self._holds_documents = bool(self._db().execute("SELECT 1 FROM holds_documents").fetchone())
+        return self._holds_documents
 
     def _note(self, doc_id: str) -> None:
         with self._notes_lock, self._db() as db:
@@ -363,6 +386,7 @@ class MilvusCopy:
             rows = [{"id": key, "vector": of_length_one(vec), **self._row(chunk)} for key, (chunk, vec) in part]
             rows = [{name: row[name] for name in fields} for row in rows]
             client.upsert(self.collection, data=rows, timeout=TIMEOUT_S)
+            self._note_documents(True)
             for key, _ in part:
                 del self._waiting[key]
 
@@ -418,6 +442,7 @@ class MilvusCopy:
                 rows.extend(part)
             parts.close()
         self._loaded = True
+        self._note_documents(bool(rows))
         if self._usable and not erased:
             self._store_waiting(client)
         return [

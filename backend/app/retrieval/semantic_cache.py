@@ -19,6 +19,7 @@ from typing import Any, Collection, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
+from app.config import settings
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.reranker import tokenize_content_words
 
@@ -59,6 +60,7 @@ class SemanticQueryCache:
         self._hits = 0
         self._misses = 0
         self._arrivals = 0
+        self._refused = 0
 
     @property
     def arrivals(self) -> int:
@@ -91,6 +93,7 @@ class SemanticQueryCache:
         scope = self._make_scope(tenant_id, user_roles, retrieval_mode, enable_web_search, variant, as_of)
         norm_query = query.strip().lower()
 
+        self._throw_away_old_ones()
         # Fast path: exact normalized string match avoids running a Bi-Encoder forward pass
         with self._lock:
             scoped_entries = [e for e in self._entries if e.cache_key_scope == scope]
@@ -179,6 +182,18 @@ class SemanticQueryCache:
                 )
             )
 
+    def _throw_away_old_ones(self) -> None:
+        """A safety net for every reason that nobody thought of."""
+        if settings.cache_max_age_hours > 0:
+            oldest = time.time() - 3600 * settings.cache_max_age_hours
+            with self._lock:
+                self._entries = [entry for entry in self._entries if entry.created_at >= oldest]
+
+    def refuse(self) -> None:
+        """An answer that must not be kept, for example because the language model was down."""
+        with self._lock:
+            self._refused += 1
+
     def invalidate_by_doc_id(self, doc_id: Optional[str]) -> int:
         """Evicts all cached answers that depended on a given doc_id."""
         if not doc_id:
@@ -219,6 +234,7 @@ class SemanticQueryCache:
                 "cached_entries": len(self._entries),
                 "hits": self._hits,
                 "misses": self._misses,
+                "refused": self._refused,
                 "similarity_threshold": self.similarity_threshold,
             }
 
@@ -227,6 +243,7 @@ class SemanticQueryCache:
             self._entries.clear()
             self._hits = 0
             self._misses = 0
+            self._refused = 0
 
 
 semantic_cache = SemanticQueryCache()

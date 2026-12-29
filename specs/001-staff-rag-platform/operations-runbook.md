@@ -65,7 +65,7 @@ docker exec -it ollama ollama pull llama3.1
 | Tier | Trigger Condition | System Behavior | Operator Action |
 | :--- | :--- | :--- | :--- |
 | `L0_FULL_OPERATIONAL` | All breakers `CLOSED`, Milvus connected, bulkheads healthy | Full Tri-Modal GraphRAG + Ollama LLM + Web Search | Normal operation |
-| `L1_EXTRACTIVE_DEGRADED` | `ollama_llm` or `duckduckgo_web` Circuit Breaker `OPEN` | Deterministic citation-grounded extractive synthesis (`core_rag_available: true`) | Check Ollama container / GPU memory or disable active Chaos fault |
+| `L1_EXTRACTIVE_DEGRADED` | `ollama_llm` or `duckduckgo_web` Circuit Breaker `OPEN` | Deterministic citation-grounded extractive synthesis (`core_rag_available: true`). These answers are not kept in the cache | Check Ollama container / GPU memory or disable active Chaos fault |
 | `L2_LOCAL_HYBRID_FALLBACK` | External Milvus disconnected (`milvus_connected: false`) | Full Dense + BM25 + Entity Graph served from local hybrid tier | Inspect `milvus-standalone`, `etcd`, and `minio` containers |
 | `L3_CACHE_ONLY_SURVIVAL` | `>= 2` Bulkhead pools at `100%` saturation | Shed excess concurrency (`BulkheadRejectedError`), serve Semantic & Labeled caches | Scale replicas via HPA (`maxReplicas: 12`) or tighten Gateway rate limits |
 

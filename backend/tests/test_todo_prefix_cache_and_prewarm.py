@@ -24,7 +24,7 @@ def test_two_questions_about_the_same_documents_share_the_beginning_of_the_promp
     assert documents[0] in same and same.rstrip().endswith("USER QUESTION:")
 
 
-def test_instacart_head_query_cache_prewarming_serves_subsequent_head_queries_from_cache():
+def test_instacart_head_query_cache_prewarming_serves_subsequent_head_queries_from_cache(working_model):
     """#22 Instacart: POST /cache/prewarm warms semantic_cache so subsequent live queries get instant cache_hit=True."""
     retrieval_engine.clear()
     semantic_cache.clear()

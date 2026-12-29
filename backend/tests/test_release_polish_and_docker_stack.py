@@ -76,7 +76,7 @@ def test_docker_compose_passes_on_every_setting_that_is_described():
     assert [name for name in described if not re.search(rf"\$\{{{name}\b", compose)] == []
 
 
-@pytest.mark.parametrize("name", ["RERANKER", "RERANKER_WAIT_MS", "AGENT_SESSION_DAYS", "AGENT_APPROVAL_HOURS", "FEEDBACK_CANDIDATES_DB"])
+@pytest.mark.parametrize("name", ["RERANKER", "RERANKER_WAIT_MS", "AGENT_SESSION_DAYS", "AGENT_APPROVAL_HOURS", "FEEDBACK_CANDIDATES_DB", "CACHE_MAX_AGE_HOURS"])
 def test_an_empty_setting_means_the_default(monkeypatch, name):
     """Compose passes on an empty text if the user did not set it."""
     field = name.lower()

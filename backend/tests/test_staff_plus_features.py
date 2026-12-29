@@ -75,7 +75,7 @@ def test_rbac_prefiltering_prevents_unauthorized_access_and_recall_starvation():
     assert len(other_tenant) == 0
 
 
-def test_semantic_cache_hit_role_isolation_and_doc_invalidation():
+def test_semantic_cache_hit_role_isolation_and_doc_invalidation(working_model):
     """TDD-2: Identical/paraphrased queries hit the Semantic Cache for the same role,
     miss for different roles, and invalidate automatically when a cited doc_id is updated/re-ingested.
     """

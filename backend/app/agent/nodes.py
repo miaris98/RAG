@@ -180,6 +180,7 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
         "relevant_chunks": serialized_relevant,
         "retrieval_funnel": retrieval_funnel,
         "skipped_without_budget": ["reranker"] if given_up and not budget else [],
+        "documents_missing": retrieval_engine.documents_missing,
         "tools_used": tools,
         "stage_latencies_ms": latencies,
     }
@@ -451,7 +452,9 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     uncounted_calls = state.get("uncounted_calls", 0)
     times: Dict[str, Optional[float]] = {"model_wait_ms": None, "first_token_at": None, "tokens_per_second": None}
 
+    trouble: List[str] = []
     if not llm_circuit_breaker.allow_request():
+        trouble = ["model_off"]
         draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
     else:
         try:
@@ -496,8 +499,11 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     give_up_on=(OutOfTime, writing_times.BrokenOff),  # asked again, it would break off again
                 ))  # fmt: skip
             if not draft:
+                trouble = ["model_failed"]
                 draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
         except Exception as exc:
+            if not isinstance(exc, OutOfTime):  # the trace names that among the skipped steps
+                trouble = ["model_failed"]
             print(f"[synthesize_cited_answer] LLM call failed, using deterministic grounded synthesis: {exc}")
             draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
 
@@ -515,6 +521,8 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
         "uncounted_calls": uncounted_calls,
+        # In a second round, the model may be off because of the first one. The first reason says more.
+        "model_trouble": trouble and (state.get("model_trouble") or trouble),
         **times,
     }
 

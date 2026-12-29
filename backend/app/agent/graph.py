@@ -176,6 +176,9 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         total_latency_ms=total_ms,
         time_budget_ms=budget.milliseconds if budget else None,
         skipped_steps=[*(budget.skipped if budget else []), *final_state.get("skipped_without_budget", [])],
+        degraded=[
+            *(final_state.get("model_trouble") or []), *["documents_missing"] * bool(final_state.get("documents_missing"))
+        ],
         model_wait_ms=final_state.get("model_wait_ms"),
         first_token_ms=first_token_ms,
         tokens_per_second=final_state.get("tokens_per_second"),
@@ -244,15 +247,22 @@ def _record_observability_and_audit(
     )
 
 
+def may_be_kept(output: Dict[str, Any]) -> bool:
+    """False for an answer that is worse than usual, because the next person may get a proper one."""
+    trace = output["trace"]
+    shortened = set(trace["skipped_steps"]) - {"sentence_check", "disagreement_check", "open_parts", "ask_back"}  # only hints
+    return not (canary.LEAK in trace["guardrail_flags"] or shortened or trace["degraded"] or trace["ask_back"])
+
+
 def _save_in_cache(
     query_input: QueryInput, output: Dict[str, Any], passages: List[Dict[str, Any]], visit: Optional[Visit], arrivals: int
 ) -> None:
     """Keeps the answer for the next person with the same question and the same rights."""
-    if not query_input.enable_semantic_cache or query_input.session_id or output["trace"]["ask_back"]:
+    if not query_input.enable_semantic_cache or query_input.session_id:
         return
-    shortened = set(output["trace"]["skipped_steps"]) - {"sentence_check", "disagreement_check", "open_parts", "ask_back"}  # only hints
-    if canary.LEAK in output["trace"]["guardrail_flags"] or shortened:
-        return  # the next person may get a proper answer
+    if not may_be_kept(output):
+        semantic_cache.refuse()
+        return
     documents = {passage["chunk_id"]: passage.get("doc_id") for passage in passages}
     semantic_cache.store(
         query=query_input.text,

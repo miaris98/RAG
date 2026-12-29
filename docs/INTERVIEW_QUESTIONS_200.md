@@ -410,7 +410,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q184. Does the CRAG gate work as documented?** It does now. The docs said that it gates the web fallback, but the code sent every query to the web. I first checked on saved runs that the grade is good enough to decide this: 30 of 36 `sufficient` results held all the evidence, and no `insufficient` one did.
 
-- **Q185. What is wrong with the semantic cache key?** The scope covers tenant, roles, retrieval mode, the web flag, and the variant of an A/B test, but not `top_k`, self-RAG, guardrails, or the fusion weights. A cached answer can be served for a request with different settings. **[Gap]**
+- **Q185. What is wrong with the semantic cache key?** The scope covers tenant, roles, retrieval mode, the web flag, and the variant of an A/B test, but not `top_k`, self-RAG, guardrails, or the fusion weights. A cached answer can be served for a request with different settings. **[Gap]** What does work: an answer from an outage is never saved, and none is older than 24 hours.
 
 - **Q186. What is the biggest architectural limit?** Most state is in-process (cache, audit, discovery, flags, rate limits, JWT replay, BM25, graph, drift windows), and agent sessions and A/B tests are in local SQLite files. Horizontal scaling breaks correctness, not just performance. **[Gap]**
 

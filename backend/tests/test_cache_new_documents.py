@@ -88,7 +88,7 @@ def ask(text):
 
 
 @pytest.mark.parametrize("add", [ingestion_pipeline.ingest, execute_ingestion_saga])
-def test_the_next_answer_uses_the_new_document(add):
+def test_the_next_answer_uses_the_new_document(add, working_model):
     retrieval_engine.clear()
     semantic_cache.clear()
     ingestion_pipeline.ingest(document("Canteen", "The canteen serves lunch from 11:30 to 14:00 on every working day."))

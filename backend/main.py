@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from app import __version__
 from app.a2a.server import a2a_manager, build_agent_card
 from app.agent import user_memory
-from app.agent.graph import execute_rag_pipeline, stream_rag_pipeline_sse
+from app.agent.graph import execute_rag_pipeline, may_be_kept, stream_rag_pipeline_sse
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import supervisor_orchestrator
@@ -566,6 +566,7 @@ def prewarm_head_query_cache(req: PrewarmCacheRequest = PrewarmCacheRequest(), w
     t0 = time.perf_counter()
     prewarmed = 0
     already_cached = 0
+    not_kept = 0  # for example because the language model is down
     for q_text in req.queries:
         if not q_text or not q_text.strip():
             continue
@@ -583,21 +584,24 @@ def prewarm_head_query_cache(req: PrewarmCacheRequest = PrewarmCacheRequest(), w
         )
         if out.get("trace", {}).get("cache_hit"):
             already_cached += 1
-        else:
+        elif may_be_kept(out):
             prewarmed += 1
+        else:
+            not_kept += 1
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     audit_logger.log_event(
         event_type="cache_prewarmed",
         actor_tenant=req.tenant_id,
         actor_roles=req.user_roles,
-        summary=f"Pre-warmed {prewarmed} head queries ({already_cached} already cached) in {elapsed_ms}ms",
+        summary=f"Pre-warmed {prewarmed} head queries ({already_cached} already cached, {not_kept} not kept) in {elapsed_ms}ms",
         metadata={"prewarmed_count": prewarmed, "already_cached_count": already_cached},
     )
     return {
         "status": "success",
         "prewarmed_count": prewarmed,
         "already_cached_count": already_cached,
+        "not_kept_count": not_kept,
         "total_latency_ms": elapsed_ms,
         "cache_stats": {"semantic_cache": semantic_cache.stats()},
     }

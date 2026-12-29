@@ -24,6 +24,8 @@ class RAGGraphState(TypedDict, total=False):
     relevance_threshold: float  # only set by an A/B test
     time_budget: Optional[TimeBudget]
     skipped_without_budget: List[str]  # too many questions waited for the reranker
+    documents_missing: bool  # Milvus holds documents that this process could not load yet
+    model_trouble: List[str]  # why the answer is not from the language model
 
     # Cyclic Self-Correction State
     retry_count: int

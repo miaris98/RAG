@@ -381,6 +381,8 @@ Two options are chosen for each document when it is added, and both start switch
 | `enable_contextual_enrichment` | Adds a summary of the document to each passage | The first right passage came [further down](evals/reports/context-prefix-vs-baseline-dev-retrieval.md) (MRR 0.65 instead of 0.74) |
 | `enable_late_chunking` | Mixes the vector of the beginning of the document into the vector of each passage | It made [no clear difference](evals/reports/late-chunking-vs-baseline-dev-retrieval.md) |
 
+Answers are saved for the next person with the same question and rights. `CACHE_MAX_AGE_HOURS` (24) limits how long. An answer that was made while the language model or Milvus was down is not saved.
+
 `TIME_BUDGET_MS` limits the time for one question. With 15000, the app gives up slow steps, so that each answer came [within 15 seconds](evals/reports/time-budget-dev.md) in the test.
 
 ### Change the embedding model while the app runs
