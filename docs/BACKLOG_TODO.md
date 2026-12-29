@@ -42,9 +42,20 @@ Collected on 2026-12-29. Every item names the gap in this app, the usual term, t
 
 ### Search
 
-- [ ] **Find the step that loses evidence, and repair it** (multi-stage retrieval, recall per stage)
+- [x] **Find the step that loses evidence, and repair it** (multi-stage retrieval, recall per stage)
   - **Gap:** On the 48 `dev` questions with an answer, the 15 passages for the reranker hold 0.812 of the evidence, the 5 best by its raw score hold 0.740, and the 5 that the search returns hold 0.698.
   - **Done when:** A report shows the evidence after every step, and a repair passes a rule that was written down before the run.
+  - **Result:** The last step threw out useful passages, and it is gone. The evidence found rose from 0.320 to 0.352 on 572 questions in everyday words ([report](../evals/reports/last-step.md)).
+- [ ] **Check if the reranker is worth its time** (ablation study)
+  - **Gap:** It needs most of the time of a search. Without it, the search found as much evidence or more, but the model would read nearly twice as many passages.
+  - **Done when:** Answers, refusals and time are compared with and without it, with a relevance limit set for each. This is part of step 2 of [specification 003](../specs/003-scale-out/plan.md).
+- [ ] **Stop shared words from pushing out good passages** (score fusion)
+  - **Gap:** For questions in everyday words, the 5 best passages hold 0.393 of the evidence by the raw score, and 0.353 after the shared words are mixed in.
+  - **Done when:** A smaller weight passes a rule that was written down before the run, on questions that were not used here.
+- [ ] **Find passages for questions in everyday words** (vocabulary mismatch, query rewriting)
+  - **Gap:** The three searches find 0.564 of the evidence for them, and 0.904 for questions in the words of the documents. Nothing later in the search can repair that.
+  - **Tools:** The search already has rewriting and a model from the comparison of embedding models. A model trained on such pairs is another way.
+  - **Done when:** The evidence found by the first searches rises clearly, and the other questions lose nothing.
 - [ ] **Learn the ranking from real clicks and ratings** (learning to rank, hard negatives)
   - **Gap:** The reranker was never trained on questions of our users. The first try with generated questions made it worse.
   - **Tools:** The `sentence-transformers` trainer that is already used. OpenSearch and Vespa have learning to rank built in.

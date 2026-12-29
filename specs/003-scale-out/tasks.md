@@ -13,7 +13,7 @@ A task is ticked when its test passes, its number is measured and it is committe
 ## Step 2: The reranker
 
 - [ ] **S04** Checks if TEI loads the reranker, and if its scores are the same
-- [ ] **S05** Compares the five ways to run it: time, searches per second, memory, evidence
+- [ ] **S05** Compares the six ways: time, searches per second, memory, evidence. For the way without a reranker also answers and refusals
 - [ ] **S06** Builds in the winner, with a limit for the waiting time and the order of the first stage as a way out
 - [ ] **S07** Repeats the load test
 

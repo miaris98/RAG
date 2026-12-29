@@ -40,13 +40,14 @@ Repeat the load test with today's code, and note where the time goes. Start two 
 
 ### Step 2: The reranker
 
-Five ways are compared on the same questions: time, searches per second, memory, and whether the scores stay the same.
+Six ways are compared on the same questions: time, searches per second, memory, and whether the scores stay the same.
 
 1. Today: PyTorch in the API process
 2. The same model in a faster format (ONNX, 8-bit numbers) in the API process
 3. TEI on the processor
 4. TEI on the graphics card. It has 4 GB, and the language model needs it too
 5. ColBERT. It found the same evidence in a fourteenth of the time ([report](../../evals/reports/late-interaction-dev.md)). It was not chosen because of its memory, but that matters less if only one service holds the vectors
+6. No reranker. The study of the [last search step](../../evals/reports/last-step.md) found as much evidence or more without it, but the model would read nearly twice as many passages. So this way also needs its own relevance limit, and the answers and refusals are compared with a language model
 
 **The rule:** The fastest way that keeps SC-5 wins. Between two with less than 20 % difference, the one with fewer parts wins. If TEI cannot load the model, a small service of our own with the same interface joins the requests.
 
