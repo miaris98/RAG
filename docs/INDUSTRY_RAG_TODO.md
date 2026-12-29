@@ -14,10 +14,10 @@
 | 3 | **Meta** | Dense + sparse retrieval scaling, avoiding unnecessary agentic complexity | Implemented |
 | 4 | **Microsoft** | Retrieval-time ACLs inside vector index; treat retrieved text as untrusted input | Implemented (Pre-filtered RBAC + Guardrails) |
 | 5 | **AWS** | OpenSearch Hybrid BM25 + Vector, Step Functions async ingestion, X-Ray tracing | Implemented (`POST /ingest-async` + distributed traces) |
-| 6 | **Anthropic** | Contextual Retrieval (contextual chunk prefix + Contextual BM25, -49% failures) | Implemented (`enable_contextual_enrichment` prefixing) |
+| 6 | **Anthropic** | Contextual Retrieval (contextual chunk prefix + Contextual BM25, -49% failures) | Implemented (`enable_contextual_enrichment` prefixing). Off by default, because it made the ranking worse here |
 | 7 | **OpenAI** | Two-stage bi-encoder retrieval + cross-encoder reranking; avoid context noise | Implemented |
 | 8 | **Cohere** | Cross-Encoder stage-2 precision reranking over top-50/top-12 candidates | Implemented |
-| 9 | **Perplexity** | Document-boundary-aware contextual embeddings (`pplx-embed-context-v1`) | Implemented (`enable_late_chunking` doc-vector blending) |
+| 9 | **Perplexity** | Document-boundary-aware contextual embeddings (`pplx-embed-context-v1`) | Partly: `enable_late_chunking` only blends in one vector of the document. Off by default, no clear difference here |
 | 10 | **NVIDIA** | Multimodal table/chart extraction (NeMo Retriever) + Judge/Reward scoring | Implemented (`POST /ingest/pdf` layout/table parser + `judge.py`) |
 
 ### B. Social, Search & Media Platforms (8 Companies)

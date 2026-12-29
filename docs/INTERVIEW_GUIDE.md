@@ -22,7 +22,7 @@ Be ready to explain the gaps in [section 5](#5-honest-gaps--production-roadmap-b
   - **Parent-Child Chunking:** Small child chunks are indexed for high-precision retrieval, while larger parent windows are promoted for LLM synthesis so the model has full surrounding context.
   - **Structure & Code Awareness:** Preserves Markdown tables and fenced code blocks, extracts Python AST and polyglot symbols, and prepends Anthropic-style contextual headers (with an optional Ollama LLM contextualizer).
   - **Idempotent SHA-256 Deduplication & CDC:** Deterministic content-addressable chunk IDs (`chk_<hash>`) skip duplicates automatically; `POST /ingest/cdc` handles incremental upserts/deletes and invalidates stale cache entries.
-  - **PDF & Late Chunking:** NVIDIA-style layout/table PDF parsing (`POST /ingest/pdf`) and Perplexity-style late chunking boundary blending.
+  - **PDF:** NVIDIA-style layout/table PDF parsing (`POST /ingest/pdf`). A text and a PDF are stored in the same way. Two popular extras, an added summary and a mixed-in vector of the document, are off because they [did not help](BASELINE.md).
 
 ### B. Pre-Filtered RBAC & Tri-Modal Hybrid Retrieval (`backend/app/retrieval/`)
 - **Why:** Post-retrieval RBAC filtering leaks existence/timing or causes **recall starvation** (returning 0 results when top-$K$ matches belong to another tenant). Dense-only embeddings can rank exact identifiers too low (`ERR_LEDGER_9042`, `PD-EMEA-8821`), and uncalibrated top-$K$ similarity can feed irrelevant text to the model when no relevant doc exists.

@@ -82,6 +82,8 @@ Four other ideas were compared with the baseline on retrieval only, without answ
 These are 20 comparisons, so one of them can look clear just by chance. The prefix result would need new questions to confirm it.
 The held-out test questions were not used, because there was no improvement to confirm.
 
+Until 2026-12-29 the first two were still switched on for PDF files and in the web UI, so a PDF was stored in another way than the same text. Now they are off everywhere, unless somebody asks for them (`test_ingestion_defaults.py`).
+
 ## Phase 2: Agent Compared With the Pipeline
 
 Measured on 2026-12-24. In the fixed pipeline, rules decide what happens. In the agent, the language model chooses the tools. Both use `granite4.1:3b`, the same search and the same relevance threshold. The full reports are [document questions](../evals/reports/agent-vs-baseline-dev.md), [tool questions](../evals/reports/agent-vs-baseline-tools.md) and [speed](../evals/reports/agent-speed-dev.md).

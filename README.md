@@ -374,6 +374,13 @@ Each one was tested, and the result is the reason why it is off. To turn one on,
 | `ASK_BACK` | Asks what is meant if a question names no subject or fits several versions of a document | It was right on [test questions that an AI wrote](evals/reports/unclear-questions.md). Nobody has tried it with real users |
 | `OPEN_PARTS` | Says below an answer which part of the question the documents do not answer | [87% of the questions](evals/reports/open-parts-dev.md) that the documents answer completely got a wrong hint |
 
+Two options are chosen for each document when it is added, and both start switched off. Documents that are already stored keep their old vectors.
+
+| Option | What it does | Why it is off |
+| :-- | :-- | :-- |
+| `enable_contextual_enrichment` | Adds a summary of the document to each passage | The first right passage came [further down](evals/reports/context-prefix-vs-baseline-dev-retrieval.md) (MRR 0.65 instead of 0.74) |
+| `enable_late_chunking` | Mixes the vector of the beginning of the document into the vector of each passage | It made [no clear difference](evals/reports/late-chunking-vs-baseline-dev-retrieval.md) |
+
 `TIME_BUDGET_MS` limits the time for one question. With 15000, the app gives up slow steps, so that each answer came [within 15 seconds](evals/reports/time-budget-dev.md) in the test.
 
 ### Change the embedding model while the app runs

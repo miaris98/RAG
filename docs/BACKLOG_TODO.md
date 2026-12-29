@@ -467,7 +467,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
 
 ### Code, Web UI and First Impression
 
-- [ ] **U1. Turn off two options that our own tests did not support** (evidence-based defaults)
+- [x] **U1. Turn off two options that our own tests did not support** (evidence-based defaults)
   - **Gap:** The added summary made the ranking worse (0.65 instead of 0.74), and "late chunking" showed no clear difference ([BASELINE.md](BASELINE.md)). Both are off for `/ingest`, but on for `/ingest/pdf` and in the web UI. So the same text is stored in another way if it comes as a PDF. "Late chunking" is also the wrong name: the code mixes a quarter of one vector of the beginning of the document into each passage.
   - **Why:** For interviews: "I measured it, it did not help, so I turned it off." Today the code says something else.
   - **Plan:**
@@ -476,6 +476,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     3. Add both to the README table of features that are off, with their reports.
     4. Say that documents which are already stored keep their old vectors.
   - **Done when:** One test proves the same defaults on all four ways.
+  - **Result:** Both are off everywhere (`test_ingestion_defaults.py`), and the boxes of the web UI say what they do.
   - **Effort:** small. **Risk:** low. **Depends on:** nothing.
 - [ ] **U2. Show no numbers that nobody measured** (metric validity)
   - **Gap:** Without any rating, satisfaction is 100 % ([feedback.py](../backend/app/observability/feedback.py)), also in Grafana. "KV cache hits" and "amortized tokens" are counted words times 1.3, and the model server is never asked. The box "LLM-as-a-Judge Audit" in the UI starts no language model.

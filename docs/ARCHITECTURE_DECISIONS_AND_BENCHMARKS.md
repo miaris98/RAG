@@ -45,8 +45,8 @@ Scaling the corpus from 3 sample documents to **103 documents (`322` chunks)** i
    - **Design:** Splits along Markdown headings (`#`, `##`) while treating fenced code blocks (` ``` `) and Markdown tables (`| ... |`) as atomic units; extracts Python AST (`ast.parse`) and polyglot symbol names; prepends Anthropic-style `[Document | Section | Symbols]` contextual prefixes (optionally via Ollama).
    - **Why chosen:** Prevents code `#` comments from being misparsed as Markdown headers and preserves table columns together.
    - **Tradeoff:** `~2.2x` higher ingestion latency (`163.18 ms` p50) and `4x` more chunks than `fixed` on structured runbooks.
-3. **`parent_child` (Small-to-Big) + Perplexity Late Chunking:**
-   - **Design:** Indexes small `380`-char child chunks for sharp bi-encoder matching, maps each child to a `1200`-char parent window promoted before LLM synthesis, and blends document-level boundary embeddings into child vectors (`Late Chunking`).
+3. **`parent_child` (Small-to-Big):**
+   - **Design:** Indexes small `380`-char child chunks for sharp bi-encoder matching, maps each child to a `1200`-char parent window promoted before LLM synthesis. The measurements above also mixed a vector of the document into each child vector. That is off by default now, because it made [no clear difference](BASELINE.md).
    - **Why default:** Resolves the classic chunk-size dilemma—small chunks give high cosine precision without diluting multiple topics, while promoted parent windows preserve surrounding preconditions and remediation steps.
    - **Tradeoff:** Highest ingestion cost (`p50 = 210.61 ms`) and dual storage of child + parent text, justified by superior Top-1 grounding.
 4. **NVIDIA-Style PDF Layout & Table Parser (`POST /ingest/pdf`):**

@@ -455,8 +455,8 @@ def ingest_document(
         f"- **Guardrail Flags:** `{response.get('guardrail_flags') or ['clean']}` | "
         f"**PII Backend:** `{response.get('pii_backend', 'N/A')}` | "
         f"**Redacted PII Tags:** {pii_tags_str} (`count={response.get('pii_redacted_count', 0)}`)\n"
-        f"- **Contextual Enrichment:** `{response.get('contextual_enrichment_enabled', False)}` | "
-        f"**Late Chunking:** `{response.get('late_chunking_enabled', False)}` | "
+        f"- **Summary added:** `{response.get('contextual_enrichment_enabled', False)}` | "
+        f"**Beginning mixed in:** `{response.get('late_chunking_enabled', False)}` | "
         f"**Cache Entries Invalidated:** `{response.get('invalidated_cache_entries', 0)}`\n"
         f"- **Code Symbols Extracted (AST/Polyglot):** {sym_str}\n"
         f"- **Child Chunks Indexed (New):** `{response.get('chunks_indexed_new')}` "
@@ -514,7 +514,7 @@ def handle_pdf_upload(
             f"- **Pages Parsed:** `{d.get('pdf_page_count')}` | **Tables Reconstructed:** `{d.get('pdf_tables_detected')}`\n"
             f"- **Guardrail Flags:** `{d.get('guardrail_flags') or ['clean']}` | "
             f"**PII Backend:** `{d.get('pii_backend', 'N/A')}` | **Redacted PII:** {pii_tags_str}\n"
-            f"- **New Chunks Indexed:** `{d.get('chunks_indexed_new')}` | **Late Chunking:** `{d.get('late_chunking_enabled')}`"
+            f"- **New Chunks Indexed:** `{d.get('chunks_indexed_new')}` | **Beginning mixed in:** `{d.get('late_chunking_enabled')}`"
         )
     except Exception as exc:
         return f"PDF Ingestion Failed: `{exc}`"
@@ -1020,12 +1020,12 @@ with gr.Blocks(title="Staff+ RAG Engineering Studio") as demo:
                             label="PII Policy",
                         )
                         ingest_contextual = gr.Checkbox(
-                            value=True,
-                            label="Enable Anthropic Contextual Enrichment (Document Summary Prefix)",
+                            value=False,
+                            label="Add a summary of the document to each passage",
                         )
                         ingest_late_chunking = gr.Checkbox(
-                            value=True,
-                            label="Enable Perplexity Late Chunking (Boundary-Aware Embeddings)",
+                            value=False,
+                            label="Mix the beginning of the document into each vector",
                         )
                     doc_input = gr.Textbox(
                         lines=7,

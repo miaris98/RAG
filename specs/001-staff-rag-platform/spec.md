@@ -57,7 +57,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | :--- | :--- | :--- | :--- |
 | `FR-001` | Ingestion | Table-, fenced-code-, and AST/polyglot-aware Parent-Child chunking with SHA-256 dedup | `test_rag_pipeline.py`, `test_todo_code_and_contextual_chunking.py` |
 | `FR-002` | Ingestion | Anthropic contextual prefix enrichment (deterministic + optional Ollama LLM contextualizer) | `test_todo_code_and_contextual_chunking.py`, `test_todo_p3_1_ci_and_llm_contextualizer.py` |
-| `FR-003` | Ingestion | Perplexity Late Chunking doc-boundary vector blending & NVIDIA layout/table PDF parser | `test_todo_late_chunking_and_pdf_parser.py` |
+| `FR-003` | Ingestion | NVIDIA layout/table PDF parser, and optional blending of a document vector into each passage (off by default) | `test_todo_late_chunking_and_pdf_parser.py`, `test_ingestion_defaults.py` |
 | `FR-004` | Ingestion | Shopify/Notion CDC incremental upsert/delete & RabbitMQ async ingestion queue | `test_todo_cdc_freshness_and_feedback.py`, `test_principal_rag_and_compliance.py` |
 | `FR-005` | Retrieval | Pre-Filtered Multi-Tenant RBAC + Airbnb tenant shard routing + Spotify 4-level Semantic IDs | `test_staff_plus_features.py`, `test_todo_semantic_ids_and_sharding.py` |
 | `FR-006` | Retrieval | Tri-Modal Hybrid Retrieval (Dense + BM25 + Entity Graph) via RRF (`k=60`) + freshness/version boosts | `test_staff_plus_features.py`, `test_todo_cdc_freshness_and_feedback.py` |

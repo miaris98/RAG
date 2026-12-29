@@ -62,13 +62,13 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q26. Why keep code fences and tables atomic?** A plain character splitter can cut a code block or table mid-statement, which hurts both embeddings and what the LLM reads. `_split_preserving_structure` and `_split_preserving_tables` protect those blocks.
 
-- **Q27. What is contextual enrichment?** Each chunk gets a header (title, source, section, code symbols), plus an optional prefix from an LLM contextualizer. The enriched text is what gets embedded and what feeds the chunk ID.
+- **Q27. What is contextual enrichment?** Each chunk gets a header (title, source, section, code symbols), plus an optional prefix from an LLM contextualizer. The prefix is off by default, because it made the ranking worse in [the test](BASELINE.md). The enriched text is what gets embedded and what feeds the chunk ID.
 
 - **Q28. What if the LLM contextualizer is unavailable?** `generate_contextual_prefix` falls back to a deterministic prefix. The backend used is stored in each chunk as `contextualizer_backend`, so callers can see which path ran.
 
 - **Q29. How is late chunking implemented?** When `enable_late_chunking` is set, each child vector is blended with the full-document embedding before normalization. The blend weight `alpha` is clamped to [0.05, 0.5] with a default of 0.25.
 
-- **Q30. Is this the same as the late chunking in the paper?** No. It is a linear blend of a document vector into each chunk vector, not token-level contextualized embeddings from one transformer pass. **[Gap]** The code and docs still label it "Perplexity-style late chunking".
+- **Q30. Is this the same as the late chunking in the paper?** No. It is a linear blend of a document vector into each chunk vector, not token-level contextualized embeddings from one transformer pass. The name of the option (`enable_late_chunking`) is older than this insight. It is off by default, because it made no clear difference in [the test](BASELINE.md).
 
 - **Q31. How are code symbols extracted?** `extract_code_symbols` pulls function and class names and language hints into `code_symbols` and `code_languages` metadata. The symbols are also added to the header so that queries mentioning them can match.
 
