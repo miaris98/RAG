@@ -1,8 +1,12 @@
 """TDD tests for Release Polish: Grafana Panel 8 (P4 Bulkheads), Docker Compose Hardening & CI Frontend Smoke."""
 
 import json
+import re
 from pathlib import Path
 
+import pytest
+
+from app.config import RAGSettings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,3 +66,21 @@ def test_docker_stack_live_smoke_script_present_and_compiles():
     compile(src, str(smoke_script), "exec")
     for required in ("/health/resilience", "/ingest-sample", "/metrics/prometheus", "15672", "9091", "3000"):
         assert required in src, f"Smoke script missing check for '{required}'"
+
+
+def test_docker_compose_passes_on_every_setting_that_is_described():
+    """Otherwise a setting in the file of the user has no effect in Docker, and nothing says so."""
+    described = re.findall(r"(?m)^#?([A-Z][A-Z_]+)=", (REPO_ROOT / ".env.example").read_text(encoding="utf-8"))
+    compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert len(described) > 20
+    assert [name for name in described if not re.search(rf"\$\{{{name}\b", compose)] == []
+
+
+@pytest.mark.parametrize("name", ["RERANKER", "RERANKER_WAIT_MS", "AGENT_SESSION_DAYS", "AGENT_APPROVAL_HOURS", "FEEDBACK_CANDIDATES_DB"])
+def test_an_empty_setting_means_the_default(monkeypatch, name):
+    """Compose passes on an empty text if the user did not set it."""
+    field = name.lower()
+    monkeypatch.delenv(name, raising=False)
+    usual = getattr(RAGSettings(), field)
+    monkeypatch.setenv(name, "")
+    assert getattr(RAGSettings(), field) == usual

@@ -34,7 +34,7 @@ class RAGSettings:
     embedding_model: str = field(default_factory=lambda: os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2"))
     # "onnx" is the fast one. "cross-encoder" runs the same model with PyTorch. "none" sorts the passages by shared words
     # and by their places in the first searches, and loads no model
-    reranker: str = field(default_factory=lambda: os.getenv("RERANKER", "onnx"))
+    reranker: str = field(default_factory=lambda: os.getenv("RERANKER") or "onnx")
     # A question that waited this long for its turn keeps the order of the first searches. 0: it waits
     reranker_wait_ms: int = field(default_factory=lambda: int(os.getenv("RERANKER_WAIT_MS") or 1000))
     reranker_model: str = field(
@@ -75,8 +75,8 @@ class RAGSettings:
     # Lets the agent keep a few facts about a signed-in user for later sessions, see agent/user_memory.py
     agent_memory: bool = field(default_factory=lambda: os.getenv("AGENT_MEMORY", "false").lower() == "true")
     agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))
-    agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS", "30")))
-    agent_approval_hours: float = field(default_factory=lambda: float(os.getenv("AGENT_APPROVAL_HOURS", "24")))
+    agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS") or 30))
+    agent_approval_hours: float = field(default_factory=lambda: float(os.getenv("AGENT_APPROVAL_HOURS") or 24))
     # Tells the agent's model what a document search can find. Titles are not listed automatically, because anyone
     # who can upload a document could then write into the instructions of the model.
     agent_documents: str = field(
@@ -98,7 +98,7 @@ class RAGSettings:
     # it writes questions of users to the disk for a new purpose, and the operator has to decide that.
     feedback_candidates: bool = field(default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES", "false").lower() == "true")
     feedback_candidates_db: str = field(
-        default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES_DB", "feedback_candidates.sqlite")
+        default_factory=lambda: os.getenv("FEEDBACK_CANDIDATES_DB") or "feedback_candidates.sqlite"
     )
     candidate_days: float = field(default_factory=lambda: float(os.getenv("FEEDBACK_CANDIDATE_DAYS", "30")))
 
