@@ -24,6 +24,7 @@ class FeedbackStore:
         self._lock = threading.Lock()
         self._items: List[_Rating] = []
         self._max_items = max_items
+        self._ever = {"up": 0, "down": 0}  # since the start. The list only keeps the newest ones
 
     def record(
         self,
@@ -48,6 +49,7 @@ class FeedbackStore:
         trace = (trace_collector.get_trace(trace_id) if trace_id else None) or {}
         with self._lock:
             self._items.append(_Rating(entry, set(trace.get("retrieved_doc_ids") or ()), person))
+            self._ever[rating] += 1
             if len(self._items) > self._max_items:
                 self._items = self._items[-self._max_items :]
         if (trace_collector.get_trace(trace_id or "") or {}).get("text_erased"):  # after or during the lines above
@@ -76,11 +78,13 @@ class FeedbackStore:
             down = total - up
             rate = round(up / total, 4) if total else None  # nobody has said anything yet
             recent = [dict(item.shown) for item in reversed(self._items[-max(1, limit) :])]
+            ever = dict(self._ever)
         return {
             "total_feedback": total,
             "thumbs_up": up,
             "thumbs_down": down,
             "satisfaction_rate": rate,
+            "ratings_ever": ever,
             "recent_feedback": recent,
         }
 

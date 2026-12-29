@@ -198,6 +198,7 @@ services:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
       - ./observability/service_goals.yml:/etc/prometheus/service_goals.yml:ro
+      - ./observability/operations.yml:/etc/prometheus/operations.yml:ro
       - ./observability/finetuning_alerts.yml:/etc/prometheus/finetuning_alerts.yml:ro
       - prometheus-data:/prometheus
     command:

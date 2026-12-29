@@ -234,7 +234,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q104. What does the CI gate assert?** `evaluate.py gate` measures retrieval on the NIST corpus and fails if a metric drops more than 0.02 below `evals/ci_baseline.json`, or if a user gets a document that their roles do not allow. The smoke test also needs HitRate@3 and MRR@3 of at least 0.9. CI uses stand-ins for the models, so it catches broken code but not a worse model. **[Gap]**
 
-- **Q105. What else does the CI workflow run?** On Python 3.12 with Ubuntu: a scan of the whole Git history for keys, syntax checks, `pytest`, and a test of the alert rule in the real Prometheus engine. Its first run on GitHub with these steps, on 2026-12-29, passed: 1,886 tests, and 6 were skipped.
+- **Q105. What else does the CI workflow run?** On Python 3.12 with Ubuntu: a scan of the whole Git history for keys, syntax checks, `pytest`, and a test of all alert rules in the real Prometheus engine. Its first run on GitHub with these steps, on 2026-12-29, passed: 1,886 tests, and 6 were skipped.
 
 - **Q106. How many tests are there?** 336 test functions in 45 files. Some run with several inputs, so `pytest` reports 454 tests.
 
@@ -304,7 +304,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q137. What does service discovery do?** `ServiceRegistry` stores instances with TTL heartbeats, prunes expired ones, and resolves a service name to an instance. It is seeded with local defaults and held in memory.
 
-- **Q138. What does observability cover?** Prometheus metrics at `/metrics/prometheus` (latency percentiles, cache, guardrails, GDPR, breakers, tokens, refusals, and drift), three alerts (drift, a rise in refusals, too many refusals), Langfuse-compatible traces at `/traces`, the audit ledger, and user feedback counters. Grafana sends the alerts to Slack, Discord, Teams or another webhook, if an address is set. There is no alert for latency yet. **[Gap]**
+- **Q138. What does observability cover?** Prometheus metrics at `/metrics/prometheus` (latency percentiles, cache, guardrails, GDPR, breakers, tokens, refusals, and drift), alerts about the quality (drift, refusals), the goals of the service (failures and speed) and the app itself (dead API, lost Milvus, waiting erasure, changed audit log), Langfuse-compatible traces at `/traces`, the audit ledger, and user feedback counters. Grafana sends the alerts to Slack, Discord, Teams or another webhook, if an address is set. My first alerts all used numbers that the API reports itself, so they were blind to a dead API: no numbers, no alert. `RagApiDown` now asks Prometheus if the API still answers. If the whole computer is off, nobody sends a message. **[Gap]**
 
 - **Q139. How are waterfalls produced?** `TraceCollector` records a span for each stage and sub-stage with start and duration, and `_render_waterfall_markdown` draws them as a text timeline for the UI.
 
@@ -390,7 +390,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q176. How is Grafana provisioned?** `observability/grafana` provisions the Prometheus datasource and the `rag_observability.json` dashboard with 14 panels automatically, so no manual setup is needed.
 
-- **Q177. What does the GitHub Actions workflow cover?** `.github/workflows/edd.yml` runs the key scan, the syntax checks, the test suite, the test of the alert rule, the retrieval gate on NIST documents, and the five-mode smoke test on pushes and pull requests.
+- **Q177. What does the GitHub Actions workflow cover?** `.github/workflows/edd.yml` runs the key scan, the syntax checks, the test suite, the test of the alert rules, the retrieval gate on NIST documents, and the five-mode smoke test on pushes and pull requests.
 
 - **Q178. How is configuration kept out of code?** Settings come from environment variables in `config.py`, and Compose supplies service endpoints and credentials. Production secrets should move to a secret manager rather than plain environment variables.
 

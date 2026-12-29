@@ -241,6 +241,9 @@ class HybridRetrievalEngine:
     def documents_missing(self) -> bool:
         return self._stored.missing
 
+    def state_of_milvus(self) -> Dict[str, float]:
+        return self._stored.state()
+
     def _with_vectors_of_this_model(self, stored: List[Stored]) -> List[Stored]:
         """Somebody may have changed the embedding model. A sample shows it, and then all vectors are made again."""
         embedder = self._embedder = ModelRegistry.get_embeddings()

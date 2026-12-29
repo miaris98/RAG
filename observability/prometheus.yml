@@ -5,6 +5,7 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
   - /etc/prometheus/service_goals.yml
+  - /etc/prometheus/operations.yml
   - /etc/prometheus/finetuning_alerts.yml
 
 scrape_configs:

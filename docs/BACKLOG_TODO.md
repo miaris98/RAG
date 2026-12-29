@@ -411,7 +411,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     5. Health checks for etcd, MinIO and Milvus in Compose. Change the Kubernetes file, the contracts and the smoke test.
   - **Done when:** If Milvus comes 60 s late, no question gets "the documents do not contain this", and the API becomes ready without a restart.
   - **Effort:** small to medium. **Risk:** low to medium. **Depends on:** nothing. It helps SC-7 of [specification 003](../specs/003-scale-out/spec.md).
-- [ ] **R4. An alert when the app is dead** (absence alerting)
+- [x] **R4. An alert when the app is dead** (absence alerting)
   - **Gap:** No rule in `observability/` asks if the API is there at all. All rules use numbers that the API reports itself. If it is down, the numbers are missing and nothing fires. The same holds for a broken audit chain, an open breaker, and an erasure that waits for Milvus.
   - **Why:** The worst failure is the only silent one. For interviews: "My alerts had tests, and they were blind to a dead process."
   - **Plan:**
@@ -421,6 +421,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     4. Alerts for each of them, one paragraph for each in the runbook, and a test that no alert lacks one.
     5. Make `rag_user_feedback_total` a real counter. Today it only counts the last 500 ratings and can fall.
   - **Done when:** `promtool` shows an alert within 3 minutes after the API died, and none on a normal day.
+  - **Result:** In the real Prometheus engine, `RagApiDown` fires 2 minutes after the API died, and a normal day with a fine-tuning that is off raises nothing. Five more alerts watch Milvus, passages that are not stored, waiting erasures, the language model and the audit log. All 17 alerts have an entry in the runbook, and a test checks that. Two false alarms were found while building it: the API only noticed that Milvus was back when somebody used it, and an erased passage still counted as not stored (`test_operations_alerts.py`). No message was sent to a real person in this check.
   - **Effort:** small. **Risk:** low, a sleeping laptop can raise an alarm. If the whole computer is off, nobody sends a message. **Depends on:** nothing.
 - [ ] **R5. Jobs that survive a crash** (durable queue, dead-letter queue, idempotent consumer)
   - **Gap:** The queue in [consumer.py](../backend/app/worker/consumer.py) disappears when RabbitMQ restarts. The state of a job is only in memory, so after a restart its owner gets 404 for a finished job. A message that cannot be read comes back forever and blocks all others. `RABBITMQ_DLQ` is a setting that no code uses. `/ingest-async` never uses RabbitMQ, although two documents say so, and starts a thread for each document without a limit.

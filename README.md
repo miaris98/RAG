@@ -51,7 +51,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
 - **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. In the web UI, one browser counts as one user, so a person with two browsers counts twice. One test can run at a time.
 - **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions.
-- **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself is down, no message comes.
+- **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself or the whole computer is down, no message comes.
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
 - **Somebody who may add documents can still mislead the app.** Many copies of one text no longer fill the search result. But one well-written false document, or many reworded ones, still get in ([measured](docs/BASELINE.md#poisoned-documents)).
 - **Two small traces of other tenants are visible.** The keyword search weighs words by how rare they are in all documents, also in those that the caller may not read. And `/retrieve` shows how many passages all tenants have together. Neither shows any text.
@@ -91,7 +91,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 | **SHA-256 Audit Ledger** | [http://127.0.0.1:8000/audit-logs](http://127.0.0.1:8000/audit-logs) | [http://localhost:8000/audit-logs](http://localhost:8000/audit-logs) | Tamper-evident hash-chained event history (`chain_valid: true`) |
 | **Prometheus Metrics** | [http://127.0.0.1:8000/metrics/prometheus](http://127.0.0.1:8000/metrics/prometheus) | [http://localhost:8000/metrics/prometheus](http://localhost:8000/metrics/prometheus) | Raw Prometheus exposition (`p50`/`p95`/`p99`, cache, guardrails) |
 | **Grafana Dashboard** | _Docker only_ | [http://localhost:3000](http://localhost:3000) | Pre-provisioned `Staff+ RAG Observability` dashboard (`admin`/`admin`) |
-| **Prometheus UI** | _Docker only_ | [http://localhost:9091](http://localhost:9091) | Live metric scraper targets, PromQL explorer & the drift alert (`/alerts`) |
+| **Prometheus UI** | _Docker only_ | [http://localhost:9091](http://localhost:9091) | Live metric scraper targets, PromQL explorer & the alerts (`/alerts`) |
 | **Milvus Attu UI** | _Docker only_ | [http://localhost:9090](http://localhost:9090) | Inspect Milvus vector collections & entities |
 | **RabbitMQ Management** | _Docker only_ | [http://localhost:15672](http://localhost:15672) | Inspect `rag_jobs` async queues (`guest`/`guest`) |
 | **MinIO Console** | _Docker only_ | [http://localhost:9001](http://localhost:9001) | Inspect Milvus object storage buckets (`minioadmin`/`minioadmin`) |
@@ -348,7 +348,8 @@ The API measures these while it runs. Prometheus and Grafana show them:
 | Tokens, which stand for the cost of a local model | `rag_llm_tokens_total` |
 | Answers that an LLM judge calls supported, from a random sample | `rag_judge_answers_total` |
 
-- **Alerts:** Each one fires after 5 minutes. See [http://localhost:9091/alerts](http://localhost:9091/alerts).
+- **Alerts about the app itself:** They fire if the API does not answer for 2 minutes, if Milvus is gone, if a restart would lose passages, if an erasure waits for an hour, if the language model keeps failing, or if somebody changed the audit log. The [runbook](specs/001-staff-rag-platform/operations-runbook.md) says what to do for every alert.
+- **Alerts about the quality:** Each one fires after 5 minutes. See [http://localhost:9091/alerts](http://localhost:9091/alerts).
   - `RagInputDrift`: the drift is above 0.25.
   - `RagRefusalsRise`: the share of refusals is more than 15 points above that of the first 200 answers.
   - `RagRefusalsHigh`: more than 60 % of the last answers are refusals.
@@ -434,7 +435,8 @@ RAG/
 ├── .github/workflows/edd.yml      # CI Eval-Driven Development (key scan + pytest + retrieval gate on NIST documents + smoke test)
 ├── observability/
 │   ├── prometheus.yml             # Scrapes fastapi-backend:8000/metrics/prometheus every 5s
-│   ├── alerts.yml                 # The alert for drift, and alerts.test.yml, its test in Prometheus
+│   ├── alerts.yml                 # Alerts for drift and refusals. Each file with alerts has a *.test.yml for Prometheus
+│   ├── operations.yml             # Alerts about the app itself, such as an API that does not answer
 │   └── grafana/                   # Pre-provisioned Prometheus datasource & RAG dashboard
 ├── .specify/
 │   └── memory/constitution.md     # Spec-Kit Engineering Constitution (9 CI-enforced invariants)

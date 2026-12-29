@@ -234,15 +234,26 @@ class MetricsCollector:
         from app.observability import cost, quality, service_goals
         from app.observability.feedback import feedback_store
         from app.resilience.patterns import bulkhead_registry
+        from app.retrieval.hybrid import retrieval_engine
 
         fb = feedback_store.summary(limit=1)
         bh = bulkhead_registry.snapshot()
+        milvus = retrieval_engine.state_of_milvus()
         lines.extend(
             [
+                "# HELP rag_milvus_connected 1 if Milvus answered the last time that the API asked, otherwise 0.",
+                "# TYPE rag_milvus_connected gauge",
+                f"rag_milvus_connected {milvus['connected']}",
+                "# HELP rag_passages_not_stored Passages that are only in the memory, so a restart loses them.",
+                "# TYPE rag_passages_not_stored gauge",
+                f"rag_passages_not_stored {milvus['not_stored']}",
+                "# HELP rag_oldest_waiting_erasure_seconds So long an erased document has been waiting to leave Milvus.",
+                "# TYPE rag_oldest_waiting_erasure_seconds gauge",
+                f"rag_oldest_waiting_erasure_seconds {milvus['oldest_erasure_s']}",
                 "# HELP rag_user_feedback_total Total thumbs-up and thumbs-down user feedback ratings.",
                 "# TYPE rag_user_feedback_total counter",
-                f'rag_user_feedback_total{{rating="up"}} {fb["thumbs_up"]}',
-                f'rag_user_feedback_total{{rating="down"}} {fb["thumbs_down"]}',
+                f'rag_user_feedback_total{{rating="up"}} {fb["ratings_ever"]["up"]}',
+                f'rag_user_feedback_total{{rating="down"}} {fb["ratings_ever"]["down"]}',
                 "# HELP rag_user_satisfaction_rate Share of thumbs-up among all ratings. Missing until the first rating.",
                 "# TYPE rag_user_satisfaction_rate gauge",
                 *([] if fb["satisfaction_rate"] is None else [f'rag_user_satisfaction_rate {fb["satisfaction_rate"]}']),

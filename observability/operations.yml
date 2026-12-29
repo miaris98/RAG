@@ -1,0 +1,59 @@
+# The alerts about the app itself: is it there, and does it lose something? `operations.test.yml` checks it with
+# `promtool test rules`. The runbook says what to do for each one.
+groups:
+  - name: rag-operations
+    rules:
+      # `absent` as well, because a target that nobody looks for has no `up` at all. The monitor of the fine-tuning has a
+      # job of its own and is normally off.
+      - alert: RagApiDown
+        expr: up{job="rag-fastapi-backend"} == 0 or absent(up{job="rag-fastapi-backend"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API does not answer"
+          description: "Runbook: RagApiDown"
+
+      - alert: RagAuditChainBroken
+        expr: rag_audit_chain_valid == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Somebody or something changed the audit log"
+          description: "Runbook: RagAuditChainBroken"
+
+      - alert: RagMilvusDown
+        expr: rag_milvus_connected == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API does not reach Milvus"
+          description: "Runbook: RagMilvusDown"
+
+      - alert: RagPassagesNotStored
+        expr: rag_passages_not_stored > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} passages are only in the memory, and a restart loses them"
+          description: "Runbook: RagPassagesNotStored"
+
+      - alert: RagErasureWaits
+        expr: rag_oldest_waiting_erasure_seconds > 3600
+        labels:
+          severity: critical
+        annotations:
+          summary: "A document that somebody erased is still in Milvus after {{ $value | humanizeDuration }}"
+          description: "Runbook: RagErasureWaits"
+
+      # The breaker lets one question through after each pause, so it is not open all the time.
+      - alert: RagModelSwitchedOff
+        expr: avg_over_time(rag_circuit_breaker_open{service="ollama_llm"}[5m]) > 0.5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The language model keeps failing, so the users get copied passages"
+          description: "Runbook: RagModelSwitchedOff"

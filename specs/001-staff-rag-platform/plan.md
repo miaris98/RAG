@@ -113,7 +113,7 @@ stateDiagram-v2
 | `deploy/mesh/` | Istio `STRICT` mTLS `PeerAuthentication` and `DestinationRule` retry/outlier-detection traffic manifests. |
 | `deploy/k8s/` | Immutable Kubernetes `Deployment` (`readOnlyRootFilesystem`, `runAsNonRoot`, digest-pinned), `Service`, `HPA`, `PDB`, and zero-trust `NetworkPolicy`. |
 | `deploy/terraform/` | Immutable Terraform IaC skeleton managing cluster namespace, release-track ConfigMap, and digest pinning. |
-| `observability/` | Prometheus scrape config (`prometheus.yml`), one alert rule for drift (`alerts.yml`) with its Prometheus test (`alerts.test.yml`), and pre-provisioned Grafana datasource & 15-panel dashboard (`rag_observability.json`). |
+| `observability/` | Prometheus scrape config (`prometheus.yml`), rules for alerts (`alerts.yml`, `service_goals.yml`, `operations.yml`, `finetuning_alerts.yml`), each with a Prometheus test (such as `alerts.test.yml`), and pre-provisioned Grafana datasource & 14-panel dashboard (`rag_observability.json`). |
 | `scripts/docker_stack_smoke_test.py` | Full-stack live integration smoke test verifying all 7 Docker Compose service endpoints end-to-end. |
 | `.github/workflows/edd.yml` | GitHub Actions Eval-Driven Development gate running a key scan, syntax checks, the full pytest suite, the test of the alert rule in Prometheus, the retrieval gate on NIST documents, and the 5-mode smoke test. |
 | `scripts/experiment.py` | Command line for A/B tests: the needed number of users, the plans, the report, the simulations and the paired comparison of saved runs. |

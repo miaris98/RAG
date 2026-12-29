@@ -43,7 +43,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 
 ### Journey D — Quantitative Evaluation, Judge Audit & Observability
 1. Engineers run `POST /evaluate` (or Tab 3) to execute the 5-mode IR ablation benchmark (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) plus `RAGJudgeEvaluator` (Faithfulness, Relevance, Dropbox filename/citation hallucination check, and 4 examples written in code).
-2. Operators monitor Tab 4, `/traces` (Langfuse-compatible hierarchical span waterfalls), `/metrics/prometheus`, and Grafana's 15-panel dashboard (`:3000`).
+2. Operators monitor Tab 4, `/traces` (Langfuse-compatible hierarchical span waterfalls), `/metrics/prometheus`, and Grafana's 14-panel dashboard (`:3000`).
 
 ### Journey E — Microservices Resilience, Zero Trust & Progressive Delivery
 1. Internal services register heartbeats (`/discovery/register`), pass through `APIGatewayMiddleware` (`429 Retry-After`, `X-Request-Id`, `X-Release-Track`, security headers), and authenticate every call that needs rights via short-lived HS256 JWTs (`X-Service-Token` with `jti` replay protection).
@@ -75,7 +75,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-029` | Security | Rights in the HTTP API only from the signed token, a decision about the callers of every endpoint, a key per installation, local-only web UI | `test_access_rights.py`, `test_signing_key.py` |
 | `FR-017` | Compliance | Tamper-evident SHA-256 hash-chained audit ledger, Compliance Dossier & GDPR Article 17 surgical erasure | `test_principal_rag_and_compliance.py`, `test_observability_and_audit_page.py` |
 | `FR-018` | Evaluation | 5-mode IR Ablation (`HitRate@K`, `MRR@K`, `NDCG@K`, `ContextPrecision@K`) + rule-based judge with an optional LLM | `test_rag_pipeline.py`, `test_todo_llm_judge_and_calibration.py` |
-| `FR-019` | Observability | Langfuse-compatible hierarchical span waterfalls, Zendesk feedback loop, Prometheus & 15-panel Grafana dashboard | `test_observability_and_audit_page.py`, `test_release_polish_and_docker_stack.py` |
+| `FR-019` | Observability | Langfuse-compatible hierarchical span waterfalls, Zendesk feedback loop, Prometheus & 14-panel Grafana dashboard. An alert fires if the API itself is gone, and the runbook has an entry for every alert | `test_operations_alerts.py`, `observability/operations.test.yml`, `test_observability_and_audit_page.py`, `test_release_polish_and_docker_stack.py` |
 | `FR-020` | Resilience | Exponential backoff + jitter retries, per-dependency Bulkheads, Circuit Breakers & L0–L3 Degradation Matrix. A busy model does not count as a broken one | `test_busy_model.py`, `test_todo_p4_1_resilience_patterns.py`, `test_todo_p4_6_runtime_wiring_and_ops_ui.py` |
 | `FR-021` | Traffic | Dynamic Service Discovery (TTL heartbeats/eviction), API Gateway Rate Limiter (`429`) & Istio STRICT mTLS mesh | `test_todo_p4_2_discovery_gateway_mesh.py` |
 | `FR-022` | Data | Database-per-Service ownership boundaries, Ingestion/GDPR Sagas with compensating rollbacks & CQRS read model | `test_todo_p4_3_saga_and_cqrs.py` |

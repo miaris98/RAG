@@ -107,7 +107,7 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **There is no login for people.** The API trusts only signed tokens, but whoever holds the signing key can sign any role. The web UI does that for its user, so it is open to the local computer only.
 - **An MCP client can confirm a change by itself.** The server asks, but it cannot check that a person clicked. Its tokens cannot be withdrawn one by one before they expire.
 - **No real user has taken part in an A/B test.** The method is checked with simulated traffic. In the web UI, one browser is one user, so somebody with two browsers joins twice. A caller of the API can choose any key.
-- **The monitor misses small changes** and needs 400 questions first. Alerts reach a person only if an address is set, and latency has no alert.
+- **The monitor misses small changes** and needs 400 questions first. Alerts reach a person only if an address is set.
 - **The agent depends on the wording.** It was always right on 21 of 26 questions when they were repeated, but only on 11 when they were typed in another way ([measured](../evals/reports/agent-reliability.md)).
 - **The pipeline misses questions that need the documents and the web.** If the documents look good enough, `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py) skips the web.
 - **CI does not test the real models.** It uses substitutes for embeddings and reranking and no language model, so it can miss a drop in answer quality ([edd.yml](../.github/workflows/edd.yml)).
@@ -125,7 +125,7 @@ If asked *"What would you change before deploying this to multi-region productio
 4. **Live Multi-Container Integration in CI:**
    - `scripts/docker_stack_smoke_test.py` checks a running Docker Compose stack, but CI only checks that script's syntax. CI tests run in-process without live Milvus, RabbitMQ or Ollama, and without the real embedding and reranking models.
 5. **More Alerts, and Shared Windows:**
-   - Grafana sends the alerts for drift and refusals. Add alerts for latency and the judged sample, and somebody who is on call. Several replicas also need one shared drift window instead of one for each process.
+   - Grafana sends all alerts of Prometheus. Add one for the judged sample, somebody who is on call, and a check from outside that notices if the whole computer is off. Several replicas also need one shared drift window instead of one for each process.
 
 ---
 

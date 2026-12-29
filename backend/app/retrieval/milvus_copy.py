@@ -72,7 +72,7 @@ class MilvusCopy:
         self._holds_documents: Optional[bool] = None  # as noted on the disk. None: not read yet
         self._usable = True  # False if the stored vectors come from a model with another vector length
         self._waiting: Dict[str, Stored] = {}  # added while Milvus was down
-        self._too_odd: Set[str] = set()  # passages that Milvus cannot hold
+        self._too_odd: Dict[str, str] = {}  # passages that Milvus cannot hold, and their documents
         self._next_try = 0.0
 
     # --- the connection ---
@@ -313,6 +313,9 @@ class MilvusCopy:
             for key, (chunk, _) in list(self._waiting.items()):
                 if doc_id in (chunk.doc_id, EVERYTHING):
                     del self._waiting[key]
+            for key, document in list(self._too_odd.items()):
+                if doc_id in (document, EVERYTHING):
+                    del self._too_odd[key]
 
     # --- searching ---
 
@@ -353,7 +356,19 @@ class MilvusCopy:
     @property
     def not_stored(self) -> Set[str]:
         """These passages are only in the memory, so a search in Milvus misses them."""
-        return self._too_odd | set(self._waiting)
+        return set(self._too_odd) | set(self._waiting)
+
+    def state(self) -> Dict[str, float]:
+        """For the monitoring. It asks Milvus itself, or the numbers would be old while nobody uses the app."""
+        self._use(lambda client: True)
+        with self._notes_lock:
+            since = self._db().execute("SELECT MIN(since) FROM erasures").fetchone()[0]
+        return {
+            "connected": int(self.connected),
+            "not_stored": len(self.not_stored),
+            # never 0 for a waiting one: the clock of Windows moves in steps of 16 ms
+            "oldest_erasure_s": max(time.time() - since, 0.001) if since else 0,
+        }
 
     # --- storing and loading ---
 
@@ -364,7 +379,7 @@ class MilvusCopy:
                 if fits and not any("," in role for role in chunk.access_roles):
                     self._waiting[chunk.chunk_id] = (chunk, vector)
                 else:
-                    self._too_odd.add(chunk.chunk_id)
+                    self._too_odd[chunk.chunk_id] = chunk.doc_id
                     message = f"[MilvusCopy] Milvus cannot hold {chunk.chunk_id}. It is gone after a restart."
                     print(message, file=sys.stderr)
             if self._usable:
