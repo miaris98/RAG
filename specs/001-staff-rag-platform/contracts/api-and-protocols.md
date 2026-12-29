@@ -44,7 +44,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `GET` | `/corpus/shards-and-clusters` | Inspects Airbnb tenant partition shard topology and Spotify `sem.*` Semantic ID clusters. |
 | `GET` | `/documents` | Lists per-document inventory, tenant/RBAC role lineage, and chunk counts. |
 | `DELETE` | `/documents/{doc_id}` | GDPR Article 17 surgical erasure across all indices, caches, CQRS projections and the copy in Milvus + immutable audit event. `stored_copy` is `erased`, or `waiting for Milvus` if it is down. |
-| `DELETE` | `/people/{subject}` | GDPR Article 17 for a person of the same tenant: remembered facts, agent sessions, conversations and jobs. Returns how many of each. The audit log and the documents that the person added stay. |
+| `DELETE` | `/people/{subject}` | GDPR Article 17 for a person of the same tenant: remembered facts, agent sessions, conversations, jobs and tasks of peer agents. Returns how many of each. The audit log and the documents that the person added stay. |
 
 ### Query, Retrieval, Caching & Structured Output
 | Method | Path | Purpose |

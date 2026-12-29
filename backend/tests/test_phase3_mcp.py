@@ -400,6 +400,14 @@ def test_the_server_answers_while_it_still_loads_documents():
 # --- the agent as an MCP client ---
 
 
+def test_the_audit_log_does_not_hold_what_a_client_asked(url, documents):  # noqa: F811
+    audit_logger.clear()
+    ask(url, READER, "retrieve_hybrid", query="Who eats a zucchinikuchen at lunch?")
+    ask(url, READER, "query_live_sql_inventory", sql="SELECT service_name FROM service_inventory WHERE service_name = 'zucchinikuchen'")
+    events = [event for event in audit_logger.get_logs(limit=20)["events"] if event["event_type"].startswith("mcp_")]
+    assert len(events) == 2 and "zucchinikuchen" not in str(events)
+
+
 @pytest.fixture
 def agent_over_mcp(url, monkeypatch):
     monkeypatch.setattr(settings, "agent_mcp_url", url)

@@ -21,7 +21,7 @@ from app.config import settings
 from app.data import kept_texts
 from app.experiments.assignment import Visit, enter, record
 from app.guardrails import canary, spotlight
-from app.guardrails.audit import audit_logger
+from app.guardrails.audit import audit_logger, fingerprint
 from app.guardrails.output_links import clean_links, hosts_for_the_log, known_addresses
 from app.memory.conversation import conversation_memory
 from app.models import CitationItem, PipelineTrace, QueryInput, RetrievedChunk
@@ -234,7 +234,7 @@ def _record_observability_and_audit(
         actor_roles=query_input.user_roles,
         doc_ids=doc_ids,
         chunk_ids=chunk_ids,
-        summary=f"Query='{query_input.text[:120]}' route={trace['query_route']} cache_hit={trace['cache_hit']}",
+        summary=f"Question ({fingerprint(query_input.text)}) route={trace['query_route']} cache_hit={trace['cache_hit']}",
         metadata={
             "trace_id": trace_id,
             "crag_decision": trace["crag_decision"],

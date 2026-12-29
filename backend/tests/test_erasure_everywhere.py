@@ -275,3 +275,50 @@ def test_a_forbidden_passage_does_not_show_in_the_scores_that_two_names_are_link
     graph.add_chunk("open", "Hamburg has a harbour.")
     assert graph.score_chunks(["falkestadt"], allowed_chunk_ids={"open"}) == []
 
+
+def a2a(client, method, **params):
+    return client.post("/a2a", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).json()
+
+
+def message(text):
+    return {"parts": [{"type": "text", "text": text}]}
+
+
+def test_the_tasks_of_an_erased_person_are_gone_too():
+    gone, stays = (signed_client(main.app, "engineering", subject=name) for name in ("peer-1", "peer-2"))
+    for number, person in enumerate((gone, stays)):
+        a2a(person, "tasks/send", id=f"task-{number}", message=message(QUESTION), metadata={"skill_id": "enterprise_rag_qa"})
+    assert erase_person("default", "peer-1")["kept_texts_deleted"]["a2a_tasks"] == 1
+    assert a2a(gone, "tasks/get", id="task-0")["error"]["code"] == -32001
+    assert a2a(stays, "tasks/get", id="task-1")["result"]["id"] == "task-1"
+
+
+def test_a_task_does_not_come_back_if_its_person_is_erased_while_it_runs(monkeypatch):
+    from app.a2a.server import a2a_manager
+
+    peer = signed_client(main.app, "engineering", subject="peer-1")
+
+    def erased_meanwhile(**options):
+        erase_person("default", "peer-1")
+        return "An answer.", {}
+
+    monkeypatch.setattr(a2a_manager, "_execute_skill", erased_meanwhile)
+    a2a(peer, "tasks/send", id="task-3", message=message(QUESTION))
+    assert a2a(peer, "tasks/get", id="task-3")["error"]["code"] == -32001
+
+
+def test_the_audit_log_never_holds_a_question(client):
+    """Nothing can be erased from it, so it gets only the length and a keyed hash."""
+    marked = f"Who eats a {WORD} in Helsinki?"
+    ask = {**ASK, "text": marked}
+    audit_logger.clear()
+    client.post("/query-stream", json=ask)
+    client.post("/agent/query", json={"text": marked})
+    client.post("/agent/orchestrate", json={"query": marked, "user_roles": ["engineering"]})
+    client.post("/feedback", json={"rating": "down", "query": marked, "comment": marked})
+    client.post("/query-structured", json={"text": marked, "allowed_labels": ["plant", "animal"]})
+    job_done(client, client.post("/submit-job", json=ask).json()["job_id"])
+    a2a(client, "tasks/send", id="task-4", message=message(marked))
+    events = audit_logger.get_logs(limit=100)["events"]
+    assert len({event["event_type"] for event in events}) >= 5, "or the test proves nothing"
+    assert not [event for event in events if WORD.lower() in str(event).lower()]

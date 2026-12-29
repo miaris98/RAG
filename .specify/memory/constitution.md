@@ -35,7 +35,8 @@
 ## Article V — GDPR Article 17 Right to Be Forgotten
 1. `DELETE /documents/{doc_id}` MUST surgically remove the target document across Dense vectors, BM25 index, Entity Knowledge Graph, Semantic Cache, CQRS Read Projections, saved agent sessions that read or wrote it, and every other kept answer that used it (conversations, traces, job results, tasks of peer agents), and append an immutable `gdpr_article17_erasure` event to the SHA-256 audit chain.
 2. Every way to erase or replace a document MUST use `remove_everywhere` (`backend/app/data/erasure.py`). A store that keeps text made from documents MUST register in `backend/app/data/kept_texts.py`. `test_erasure_everywhere.py` searches the memory and the files of the process, so a forgotten store fails the tests.
-3. The audit log MUST NOT hold the text of a document, because nothing can be erased from it. Titles stay there.
+3. The audit log MUST NOT hold the text of a document or of a question, because nothing can be erased from it. Titles stay there. A question or an SQL statement is noted by its length and a keyed hash (`fingerprint` in `backend/app/guardrails/audit.py`).
+4. `DELETE /people/{subject}` MUST remove what the app keeps under the name of a person: remembered facts, agent sessions, conversations, jobs, tasks of peer agents and the texts of ratings.
 
 ## Article VI — Resilient Microservices & Graceful Degradation
 1. External/downstream calls (`ollama_llm`, `web_search`, `milvus_vector`, `sql_opsbot`) MUST be isolated behind per-dependency `BulkheadPool` compartments, bounded `retry_with_backoff` with jitter, and `CircuitBreaker` state machines.
@@ -58,4 +59,4 @@
    - **Regression gate:** `python scripts/evaluate.py gate` measures retrieval on the NIST evaluation corpus (`evals/`). It MUST fail when a metric drops more than 0.02 below `evals/ci_baseline.json`, or when a user is given a document that their roles do not allow. A lower expectation MUST be committed together with the reason for it.
    - **Smoke test:** the 5-mode ablation on the 6 questions about the fictional company (`HitRate@3 >= 0.90`, `MRR@3 >= 0.90` for `hybrid_graph_rerank`). It only shows that the pipeline works.
 3. Runs that use a language model are started by hand, and their results are saved in `evals/`. The held-out test questions MUST NOT be used for tuning or training. Only labels given by a person may be called human labels, and simulated data MUST be marked as simulated.
-4. Before an A/B test starts, its hypothesis, main metric, guardrails and number of users MUST be written down in `backend/app/experiments/plans/`. A plan MUST NOT change after the first user. The report MUST hide the effect until the planned number of users is reached, and MUST reject a test with a wrong split.
+4. Before an A/B test starts, its hypothesis, main metric, guardrails and number of users MUST be written down in `backend/app/experiments/plans/`. A plan MUST NOT change after the first user. The report MUST hide the effect until the planned number of users is reached, unless the plan allows early looks. Then its interval MUST hold at every look. The report MUST reject a test with a wrong split.

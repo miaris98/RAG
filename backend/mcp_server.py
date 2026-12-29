@@ -38,7 +38,7 @@ from app import __version__
 from app.agent import operations
 from app.agent.operations import Caller
 from app.agent.tools import MAX_RESULT_CHARACTERS
-from app.guardrails.audit import audit_logger
+from app.guardrails.audit import audit_logger, fingerprint
 from app.models import RetrievedChunk
 from app.observability import otel
 from app.security.zero_trust import MCP_AUDIENCE, ZeroTrustError, zero_trust_auth
@@ -198,7 +198,7 @@ def build_server(stdio_caller: Optional[Caller] = None, prepare: Optional[Callab
         query: Annotated[str, Field(min_length=2, max_length=300, description="What to look for")],
     ) -> Annotated[CallToolResult, Passages]:
         chunks = operations.retrieve(query, who())
-        log("retrieve_hybrid", f"query '{query}'", sorted({chunk["doc_id"] for chunk in chunks}))
+        log("retrieve_hybrid", f"a question ({fingerprint(query)})", sorted({chunk["doc_id"] for chunk in chunks}))
         found = Passages(notice=NOTICE, count=len(chunks), chunks=chunks)
         # Without this text, a model would get every passage twice and a dozen scores for each.
         text = [
@@ -217,7 +217,7 @@ def build_server(stdio_caller: Optional[Caller] = None, prepare: Optional[Callab
     )
     def query_live_sql_inventory(sql: Annotated[str, Field(min_length=6, max_length=1000)]) -> Rows:
         result = operations.run_sql(sql, who())
-        log("sql_inventory_query", f"{result['row_count']} rows for {sql}")
+        log("sql_inventory_query", f"{result['row_count']} rows for a statement ({fingerprint(sql)})")
         rows = Rows(row_count=result["row_count"], rows=result["rows"])
         if len(rows.model_dump_json()) > MAX_RESULT_CHARACTERS:
             raise ToolError("The result is too long. Ask for fewer rows or columns.")

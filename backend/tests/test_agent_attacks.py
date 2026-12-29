@@ -535,9 +535,9 @@ def test_many_tasks_of_one_peer_do_not_push_out_the_ones_of_another():
     """The list of tasks is shared, so a full one loses the oldest task of the peer that holds the most."""
     manager = A2ATaskManager(max_tasks=3)
     ops = {"peer_agent_id": "peer-ops-agent", "tenant_id": "default", "effective_roles": ["public"]}
-    manager._create_or_update_task("important", "working", "A long question", ops)
+    manager._create_or_update_task("important", "submitted", "A long question", ops)
     for number in range(9):
-        manager._create_or_update_task(f"spam-{number}", "working", "x", {**ops, "peer_agent_id": "anonymous-peer"})
+        manager._create_or_update_task(f"spam-{number}", "submitted", "x", {**ops, "peer_agent_id": "anonymous-peer"})
     assert list(manager._tasks) == ["important", "spam-7", "spam-8"]
     assert manager._task_of("important", Caller("peer-ops-agent"))
 

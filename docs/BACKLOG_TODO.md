@@ -316,7 +316,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
   - **Done when:** The new tests and all tests in `test_agent_crash.py` pass.
   - **Result:** Old sessions are deleted before anybody can open them, and a yes counts for 24 hours. A no is always possible, and a change that has begun can always be finished. Two people no longer wait for each other (`test_session_expiry.py`).
   - **Effort:** small. **Risk:** low, except for step 4. **Depends on:** nothing.
-- [ ] **G2. Erase a person everywhere** (right to erasure, data minimisation)
+- [x] **G2. Erase a person everywhere** (right to erasure, data minimisation)
   - **Gap:** `DELETE /people/{subject}` does not reach the tasks of other agents, because [a2a/server.py](../backend/app/a2a/server.py) only registers the erasure of documents. The MCP server also writes the name together with the question into the audit log. The README does not say that.
   - **Why:** An app that says "erased" must not keep what a named person searched for.
   - **Plan:**
@@ -325,7 +325,8 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     3. Replace questions and SQL in the audit log by their length and a keyed hash. The trace id stays.
     4. Send a marked sentence through every way to ask, and look for it in the log.
     5. Correct the README and the constitution.
-  - **Done when:** The marked sentence is nowhere after the erasure, and approvals and erasures are still in the log.
+  - **Done when:** The marked sentence is nowhere under the name of the person after the erasure, and approvals and erasures are still in the log.
+  - **Result:** Tasks of other agents are erased too, also if one runs at that moment. The audit log holds only the length and a keyed hash of a question (`test_erasure_everywhere.py`, `test_phase3_mcp.py`). The traces and the answer cache still hold questions, but no name. That is on purpose, and the README says so.
   - **Effort:** small. **Risk:** low, an auditor can no longer read the question. **Depends on:** nothing. Do it before G3, or the text would stay on the disk.
 - [ ] **G3. Let the audit log survive a restart and a flood** (durable, tamper-evident audit trail)
   - **Gap:** The log in [audit.py](../backend/app/guardrails/audit.py) is a list in memory. A restart deletes every proof of an erasure. It holds 2,000 events, and each question adds one, so about four minutes at the allowed 600 requests per minute push everything else out. After that, every event gets the number 2001. Removing events at the start or at the end still counts as "valid", and without a key anybody who can change the log can compute it again.

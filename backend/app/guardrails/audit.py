@@ -1,13 +1,23 @@
 """Tamper-Evident SHA-256 Hash-Chained Audit Logger for GDPR, EU AI Act & SOC2 Compliance."""
 
 import hashlib
+import hmac
 import json
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
 from app.guardrails.security import guardrails
-from app.security.zero_trust import secrets_provider
+from app.security.zero_trust import secrets_provider, zero_trust_auth
+
+
+def fingerprint(text: str) -> str:
+    """Stands for a text that a person wrote. Nothing can be erased from the log, so the text itself must not get in.
+
+    Whoever holds the key of the app can check if a certain question was asked. The hash alone tells nothing.
+    """
+    digest = hmac.new(zero_trust_auth.key_for("audit log"), text.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{len(text)} characters, {digest[:16]}"
 
 
 class TamperEvidentAuditLogger:

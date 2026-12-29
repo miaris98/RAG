@@ -36,7 +36,7 @@ from app.evaluation import candidates
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.experiments.assignment import record_outcome
 from app.gateway import APIGatewayMiddleware, gateway_rate_limiter, service_registry
-from app.guardrails.audit import audit_logger
+from app.guardrails.audit import audit_logger, fingerprint
 from app.guardrails.security import guardrails
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import (
@@ -422,7 +422,7 @@ def record_user_feedback(req: UserFeedbackRequest, who: Caller = Depends(caller)
         actor_tenant=who.tenant_id,
         actor_roles=roles,
         chunk_ids=req.chunk_ids,
-        summary=f"User rated response '{req.rating}' for query '{req.query[:80]}'",
+        summary=f"User rated response '{req.rating}' for a question ({fingerprint(req.query)})",
         metadata={"feedback_id": entry["feedback_id"], "trace_id": req.trace_id, "rating": req.rating},
     )
     totals = feedback_store.summary()

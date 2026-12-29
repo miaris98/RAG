@@ -153,6 +153,8 @@ class A2ATaskManager:
                     "artifacts": list(artifacts or []),
                     "metadata": dict(metadata),
                 }
+                if state != "submitted":
+                    return task  # it was erased while it ran, so it must not come back
                 if len(self._tasks) >= self._max_tasks:
                     # The peer with the most tasks loses its oldest one, so nobody can push out the tasks of others
                     peers = {key: (t["metadata"]["tenant_id"], t["metadata"]["peer_agent_id"]) for key, t in self._tasks.items()}
@@ -245,6 +247,15 @@ class A2ATaskManager:
                 del self._tasks[key]
             return len(gone)
 
+    def forget_person(self, tenant_id: str, subject: str) -> int:
+        """Callers without a token share one name, so nobody can say whose tasks these are."""
+        with self._lock:
+            owners = {key: (task["metadata"]["tenant_id"], task["metadata"]["peer_agent_id"]) for key, task in self._tasks.items()}
+            gone = [key for key, owner in owners.items() if owner == (tenant_id, subject) and subject != ANONYMOUS_PEER]
+            for key in gone:
+                del self._tasks[key]
+            return len(gone)
+
     def run_task(self, params: Dict[str, Any], who: Caller) -> Dict[str, Any]:
         task_id = str(params.get("id") or f"a2a_{uuid.uuid4().hex[:12]}")
         with self._lock:
@@ -293,13 +304,9 @@ class A2ATaskManager:
                 }
             ]
             with self._lock:
-                self._tasks[task_id]["history"].append(
-                    {
-                        "role": "agent",
-                        "parts": [{"type": "text", "text": answer_text}],
-                        "timestamp": self._now_iso(),
-                    }
-                )
+                if task_id in self._tasks:
+                    said = {"role": "agent", "parts": [{"type": "text", "text": answer_text}], "timestamp": self._now_iso()}
+                    self._tasks[task_id]["history"].append(said)
             final_task = self._create_or_update_task(task_id, "completed", user_text, task_meta, artifacts=artifacts)
             kept_texts.check(kept_texts.documents_behind(data_payload))
             audit_logger.log_event(
@@ -407,4 +414,4 @@ class A2ATaskManager:
 
 
 a2a_manager = A2ATaskManager()
-kept_texts.register("a2a_tasks", a2a_manager.forget_document)
+kept_texts.register("a2a_tasks", a2a_manager.forget_document, a2a_manager.forget_person)
