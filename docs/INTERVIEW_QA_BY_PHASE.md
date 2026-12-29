@@ -1,6 +1,6 @@
 # Interview Questions and Answers by Phase
 
-Each section covers one phase of the upgrade. In Phase 1, three AI graders checked the LLM judge, and no person did. Answers are written to be spoken aloud. The numbers come from [BASELINE.md](BASELINE.md), the linked reports or the linked code. For the wider design, see the [interview guide](INTERVIEW_GUIDE.md).
+Each section covers one phase of the upgrade. In Phase 1, other AI graders checked the LLM judge, and no person did. Answers are written to be spoken aloud. The numbers come from [BASELINE.md](BASELINE.md), the linked reports or the linked code. For the wider design, see the [interview guide](INTERVIEW_GUIDE.md).
 
 ---
 
@@ -84,7 +84,7 @@ Each section covers one phase of the upgrade. In Phase 1, three AI graders check
 
 ### 5. How far can you trust an LLM as a judge?
 
-**Answer:** "Only as far as I have checked it against a person. My judge is a different model family from the one that writes the answers, and it has narrow labels: correct, wrong or refused, and supported or unsupported. I built a small tool that shows a person 50 answers without the judge's grades and then calculates Cohen's kappa, which is agreement beyond chance. So far, three other AI graders did this instead of a person. They agreed with the judge on 40 of 50 answers, a kappa of 0.60, and found it too kind. They are all the same model and Claude also wrote the questions, so I do not call this a human check, and my reports still say that the scores are provisional. I also learned that small technical details matter. When I cut the judge's explanation short to save time, the same answer changed from supported to unsupported. So the judge now writes its full reason before it gives the label."
+**Answer:** "Only as far as I have checked it against a person. My judge is a different model family from the one that writes the answers, and it has narrow labels: correct, wrong or refused, and supported or unsupported. I built a small tool that shows a person 50 answers without the judge's grades and then calculates Cohen's kappa, which is agreement beyond chance. So far, a stronger AI did this instead of a person, for all 206 answers. It gave the same grade to 74 percent of them, a kappa of 0.55, and found my judge too kind, above all to the agent. With its grades, the agent's lead over all document questions is not clear any more. That model also wrote the questions, so I do not call this a human check, and my reports still say that the scores are provisional. I also learned that small technical details matter. When I cut the judge's explanation short to save time, the same answer changed from supported to unsupported. So the judge now writes its full reason before it gives the label."
 
 **Evidence:** [llm_judge.py](../backend/app/evaluation/llm_judge.py), [labelling.py](../backend/app/evaluation/labelling.py), commit `ce6499c`
 
@@ -100,7 +100,7 @@ Each section covers one phase of the upgrade. In Phase 1, three AI graders check
 
 **Evidence:** [Phase 2 results](BASELINE.md#phase-2-agent-compared-with-the-pipeline), [document questions](../evals/reports/agent-vs-baseline-dev.md), [tool questions](../evals/reports/agent-vs-baseline-tools.md)
 
-**Likely follow-up:** *How sure are you?* For these two types, the judge and a strict text match agree, and the intervals exclude zero. But Claude wrote the questions, no person has checked the judge yet, and I improved the agent with the same questions. The held-out test set is still unused.
+**Likely follow-up:** *How sure are you?* For these two types, the judge and a strict text match agree, and the intervals exclude zero. A second AI, which graded all answers again, also sees both. But it wrote the questions too, no person has checked the grades, and I improved the agent with the same questions. The held-out test set is still unused.
 
 ### 2. How do you stop a language model from giving itself more rights?
 
@@ -256,7 +256,7 @@ Each section covers one phase of the upgrade. In Phase 1, three AI graders check
 
 **Evidence:** [paired-vs-unpaired.md](../evals/reports/paired-vs-unpaired.md), [paired.py](../backend/app/experiments/paired.py), `mcnemar_p_value` in [statistics.py](../backend/app/experiments/statistics.py)
 
-**Likely follow-up:** *Who decides what is right in these runs?* An LLM judge. Three other AI graders checked it on 50 answers, but no person did, so I call these numbers provisional.
+**Likely follow-up:** *Who decides what is right in these runs?* An LLM judge. A stronger AI agreed with it on 74 percent of the answers, but no person has checked it, so I call these numbers provisional.
 
 ### 5. How do you notice that a RAG system gets worse, if nobody labels the live answers?
 
@@ -388,7 +388,7 @@ Each section covers one phase of the upgrade. In Phase 1, three AI graders check
 
 **Evidence:** [few_labels.py](../backend/app/evaluation/few_labels.py), [few-labels.md](../evals/reports/few-labels.md)
 
-**Likely follow-up:** *And what is your real result?* I have one with the grades of three AIs instead of a person. The judge alone says 65 percent right answers, the corrected value is 60, with an interval from 48 to 71. On document questions, the agent falls from 72 to 54 percent, the same as the pipeline. But with 10 to 13 grades for each version, the intervals are too wide to compare them.
+**Likely follow-up:** *And what is your real result?* I tested it with a stronger AI in the role of the person. From 50 of its grades, the method estimated that 60 percent of the answers are right, with an interval from 48 to 71. Later that AI graded all 206 answers, and the result was 58. My judge alone said 65. But for a single version, 10 to 13 grades were too few: those intervals were useless.
 
 ### 5. What happens to your search if users make typing errors?
 

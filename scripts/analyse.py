@@ -23,7 +23,8 @@ from app.evaluation.document_faults import quality_report  # noqa: E402
 from app.evaluation.experiment import apply_environment, load_run, load_version  # noqa: E402
 from app.evaluation.failures import failure_report  # noqa: E402
 from app.evaluation.few_labels import few_labels_report  # noqa: E402
-from app.evaluation.labelling import accepted_labels  # noqa: E402
+from app.evaluation.grader_report import grader_report  # noqa: E402
+from app.evaluation.labelling import accepted_labels, majority_labels, read_labels  # noqa: E402
 from app.evaluation.number_accuracy import number_report  # noqa: E402
 from app.evaluation.selective import selective_report  # noqa: E402
 
@@ -70,7 +71,19 @@ def path(args) -> int:
 def labels(args) -> int:
     from evaluate import AI_VOTES_FILE, LABELS_FILE, all_questions, full_runs
 
-    return save("few-labels.md", few_labels_report(full_runs(), all_questions(), *accepted_labels(LABELS_FILE, AI_VOTES_FILE)))
+    everything, grader = accepted_labels(LABELS_FILE, AI_VOTES_FILE)
+    if grader == "person":
+        return save("few-labels.md", few_labels_report(full_runs(), all_questions(), everything))
+    few = [label for label in everything if label["graders"] == 3]
+    return save("few-labels.md", few_labels_report(full_runs(), all_questions(), few, "majority of three AIs", everything))
+
+
+def graders(args) -> int:
+    from evaluate import AI_VOTES_FILE, all_questions, full_runs
+
+    runs = {name: run for name, run in full_runs().items() if name.split("/")[0] in ("dev", "tools")}
+    pairs = [("dev/baseline", "dev/agent"), ("dev/baseline", "dev/low-threshold"), ("tools/baseline", "tools/agent")]
+    return save("ai-graders.md", grader_report(runs, all_questions(), majority_labels(read_labels(AI_VOTES_FILE))[0], pairs))
 
 
 def _time_the_check(documents) -> list:
@@ -152,7 +165,8 @@ def main() -> int:
         (sentences, "compare the check of single sentences with the rules that count words"),
         (path, "grade every tool call of the agent"),
         (documents, "check the corpus for faults, and count which planted faults are found"),
-        (labels, "combine the grades of a person with those of the judge"),
+        (labels, "combine a few accepted grades with many of the judge"),
+        (graders, "compare the judge with the AI graders, and repeat the comparisons with their grades"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
     args = parser.parse_args()

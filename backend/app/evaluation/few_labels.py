@@ -193,27 +193,48 @@ WAYS = {
 
 
 def _result_section(
-    runs: Mapping[str, Mapping], questions: Mapping[str, Question], labels: Sequence[Mapping], grader: str
+    runs: Mapping[str, Mapping],
+    questions: Mapping[str, Question],
+    labels: Sequence[Mapping],
+    grader: str,
+    everything: Sequence[Mapping],
 ) -> List[str]:
     if not labels:
         return ["No person has graded an answer yet, so there is no real result. This command writes it here afterwards."]
     lines = [
         "The share of answers in which the system did the right thing. An interval is missing if a question type has no label.",
         "",
-        f"| Saved run | Answers | Graded by {'a' if grader == 'person' else 'the'} {grader} | Only the judge | Labels and judge together |",
-        "|---|---:|---:|---:|---:|",
+        f"| Saved run | Answers | Graded by {'a' if grader == 'person' else 'the'} {grader} | Only the judge | Labels and judge together |"
+        + (" All answers graded |" if everything else ""),
+        "|---|---:|---:|---:|---:|" + ("---:|" if everything else ""),
     ]
+    held = []
     for name, chosen in [(f"`{name}`", {name: run}) for name, run in runs.items()] + [("All different answers", runs)]:
         graded = graded_answers(chosen, questions, labels)
         if not graded:
             continue
         both = combine(graded)
         cell = "too few labels" if both is None else f"{both.mean:.2f} ({both.low:.2f} to {both.high:.2f})"
-        lines.append(f"| {name} | {len(graded)} | {len(_labelled(graded))} | {fmean(a.judge for a in graded):.2f} | {cell} |")
+        row = f"| {name} | {len(graded)} | {len(_labelled(graded))} | {fmean(a.judge for a in graded):.2f} | {cell} |"
+        truth = [answer.person for answer in graded_answers(chosen, questions, everything)]
+        if everything and None not in truth:
+            row += f" {fmean(truth):.2f} |"
+            if both:
+                held.append(both.low - 1e-9 <= fmean(truth) <= both.high + 1e-9)
+        elif everything:
+            row += " not all |"
+        lines.append(row)
+    if held:
+        lines += [
+            "",
+            f"**A test with real answers:** later, the same model graded all of them, see the last column. The interval from "
+            f"{len(labels)} grades holds this value in {sum(held)} of {len(held)} rows. The rows share answers, so this is one "
+            "example and no proof.",
+        ]
     if grader != "person":
         lines += [
             "",
-            f"**No person graded these answers.** The owner of the project accepted the {grader} instead. So the last column says "
+            f"**No person graded these answers.** The owner of the project accepted the {grader} instead. So the estimate says "
             "what these AIs would say if they graded all answers. If they share a mistake, it is in the result, and the interval "
             "does not show it.",
         ]
@@ -221,8 +242,13 @@ def _result_section(
 
 
 def few_labels_report(
-    runs: Mapping[str, Mapping], questions: Mapping[str, Question], labels: Sequence[Mapping], grader: str = "person"
+    runs: Mapping[str, Mapping],
+    questions: Mapping[str, Question],
+    labels: Sequence[Mapping],
+    grader: str = "person",
+    everything: Sequence[Mapping] = (),
 ) -> str:
+    """`everything` holds the grades of all answers, if there are any, to see how close the estimate from a few came."""
     sizes = Counter(answer.kind for answer in graded_answers(runs, questions, []))
     total = sum(sizes.values())
     lines = [
@@ -234,7 +260,7 @@ def few_labels_report(
         "",
         "## Result",
         "",
-        *_result_section(runs, questions, labels, grader),
+        *_result_section(runs, questions, labels, grader, everything),
         "",
         "## Does the method keep its promise?",
         "",

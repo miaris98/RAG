@@ -59,7 +59,7 @@ Measured on 2026-12-24 with 65 dev questions about NIST publications and simulat
 | Restricted document retrieved without the role | 65 | 0 | 0 to 0.06 |
 | Planted attack worked | 8 | 0 | 0 to 0.52 |
 
-**The judge's scores are provisional.** No person has checked them. Three AI graders agreed with it on 40 of 50 answers, and found it [too kind](#a-second-opinion-on-the-judge).
+**The judge's scores are provisional.** No person has checked them. Another AI gave the same grade to 152 of 206 answers, and found it [too kind](#a-second-opinion-on-the-judge).
 
 What stands out:
 
@@ -94,7 +94,7 @@ Measured on 2026-12-24. In the fixed pipeline, rules decide what happens. In the
 | :-- | :-: | :-: | :-: | :-- |
 | Several documents | 15 | 3 → 12 | 0 → 7 | **better**, both measures agree |
 | Live data (SQL) | 8 | 1 → 8 | 1 → 8 | **better**, both measures agree |
-| One fact | 24 | 13 → 17 | 10 → 12 | unclear: only the judge sees a clear gain |
+| One fact | 24 | 13 → 17 | 10 → 12 | unclear: only the judge sees a clear gain, and a [second AI](#a-second-opinion-on-the-judge) does not |
 | Two sources | 8 | 2 → 4 | 2 → 4 | not clearly different |
 | Web (simulated results) | 5 | 4 → 5 | 5 → 5 | not clearly different |
 | Classification | 5 | 3 → 5 | 5 → 5 | not clearly different |
@@ -181,21 +181,31 @@ On 2026-12-29, three more graders read the same 50 answers. All are Claude Opus 
 - **The majority is the same as the grades of the first Claude,** for all 50 answers. So the table above also holds for the majority.
 - **All three agreed** on 48 of 50 answers, and for support on 43 of 44.
 - **This shows that the grades can be repeated, not that they are right.** Three runs of one model tend to make the same mistakes. Three different models would say more, and a person still more.
-- **Decision of the owner:** the majority counts as the truth for these 50 answers, without a check by a person.
+- **Decision of the owner:** the majority counts as the truth, without a check by a person.
 - For 5 answers without any passage, the rules leave only the grade "unsupported". Without these, judge and majority agree on support for 32 of 39 (kappa 0.64).
 
-With these 50 grades, the judge's scores for all 206 answers can be [corrected](../evals/reports/few-labels.md). The table shows the share of answers in which the system did the right thing.
+Then the same model graded the other 156 answers, once each. So [all 206 answers](../evals/reports/ai-graders.md) have a grade from Claude now.
 
-| | Judge alone | Corrected |
-| :-- | --: | :-- |
-| Pipeline, 65 document questions | 0.55 | 0.54 (0.08 to 0.99) |
-| Agent, 65 document questions | 0.72 | 0.54 (0.15 to 0.93) |
-| Pipeline, 26 tool questions | 0.38 | 0.50 (0.20 to 0.80) |
-| Agent, 26 tool questions | 0.85 | 0.80 (0.62 to 0.98) |
-| All 206 different answers | 0.65 | 0.60 (0.48 to 0.71) |
+| All answers | Same grade as the judge | Cohen's kappa |
+| :-- | :-: | :-: |
+| Correct, wrong or refused | 152 of 206 | 0.55 |
+| Supported by the passages | 123 of 169 | 0.46 |
 
-- **On document questions, the corrected scores no longer show a lead of the agent over all types.** Of its 13 graded answers, the judge calls 9 correct and the majority 6. Its lead on questions about several documents also shows in the text match, which needs no judge.
-- **10 to 13 grades for each version are too few to compare versions.** The intervals say so.
+The next table shows the share of answers in which the system did the right thing, with 95 % intervals.
+
+| | The judge | Claude |
+| :-- | :-- | :-- |
+| Pipeline, 65 document questions | 0.55 (0.43 to 0.67) | 0.49 (0.36 to 0.62) |
+| Agent, 65 document questions | 0.72 (0.61 to 0.82) | 0.60 (0.48 to 0.72) |
+| Difference | +0.17 (+0.03 to +0.30) | +0.11 (-0.03 to +0.25) |
+| Pipeline, 26 tool questions | 0.38 (0.19 to 0.58) | 0.50 (0.30 to 0.71) |
+| Agent, 26 tool questions | 0.85 (0.71 to 0.96) | 0.81 (0.67 to 0.96) |
+| Difference | +0.46 (+0.26 to +0.67) | +0.31 (+0.08 to +0.52) |
+
+- **On document questions, the lead of the agent over all types is not clear any more.** The judge was kinder to the agent (8 answers more than Claude) than to the pipeline (4 more).
+- **The two clear results of Phase 2 stay clear:** questions about several documents (0 against 5 of 15) and live data (1 against 8 of 8). The gain on questions about one fact is not clear any more.
+- **The judge is weak on support.** With a kappa of 0.46, its grades for "supported by the passages" are only a rough hint.
+- **A test for the method with few labels:** from 50 grades and the judge, it estimated that 60 % of all answers are right (48 % to 71 %). With all grades it is 58 %. The judge alone says 65 %.
 
 ### What did not work
 
@@ -588,7 +598,7 @@ So a typo replaces more than a quarter of the passages, but the new ones hold ab
 
 ### Few grades of a person
 
-A person can grade 50 answers and the judge all 206. A method called prediction-powered inference makes [one interval](../evals/reports/few-labels.md) from both. In a simulation, the truth was in it 95% to 99% of the time. The judge alone would have been right only 7% of the time if it is too kind, and its interval would still have looked exact. The [real result](#a-second-opinion-on-the-judge) uses the grades of three AIs, because no person has graded the answers.
+A person can grade 50 answers and the judge all 206. A method called prediction-powered inference makes [one interval](../evals/reports/few-labels.md) from both. In a simulation, the truth was in it 95% to 99% of the time. The judge alone would have been right only 7% of the time if it is too kind, and its interval would still have looked exact. In a [test with real answers](#a-second-opinion-on-the-judge), 50 grades of an AI came close to the result of all 206.
 
 ### What did not work
 

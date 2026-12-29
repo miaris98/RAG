@@ -138,7 +138,7 @@ def _majority(votes: List[Optional[str]]) -> Optional[str]:
 
 
 def majority_labels(rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
-    """One label for each answer that several AIs graded, and the number of answers without a majority.
+    """One label for each answer that one or more AIs graded, and the number of answers without a majority.
 
     Who calls an answer a refusal gives no grade for its support, so that grade may stay open.
     """
@@ -147,19 +147,20 @@ def majority_labels(rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], i
         content = _majority([vote["content"] for vote in row["votes"]])
         if content:
             support = _majority([vote["support"] for vote in row["votes"] if vote["support"]]) if content != "refused" else None
-            labels.append({**{key: value for key, value in row.items() if key != "votes"}, "content": content, "support": support})
+            kept = {key: value for key, value in row.items() if key != "votes"}
+            labels.append({**kept, "content": content, "support": support, "graders": len(row["votes"])})
     return labels, len(rows) - len(labels)
 
 
 def accepted_labels(person: Path, ais: Path) -> Tuple[List[Dict[str, Any]], str]:
     """The labels that the judge is measured with, and who gave them.
 
-    On 2026-12-29, the owner accepted the majority of three AIs as the truth for these answers. It is still no person, so
-    every report names the grader. Labels of a person come first as soon as there are any.
+    On 2026-12-29, the owner accepted the AI graders as the truth: the majority of three for 50 answers, and one for each of
+    the others. They are still no person, so every report names them. Labels of a person come first as soon as there are any.
     """
     labels = read_labels(person)
     votes = read_labels(ais)
-    return (labels, "person") if labels or not votes else (majority_labels(votes)[0], "majority of three AIs")
+    return (labels, "person") if labels or not votes else (majority_labels(votes)[0], "AI graders")
 
 
 def measure_agreement(

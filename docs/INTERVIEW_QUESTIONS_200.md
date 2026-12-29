@@ -242,7 +242,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q108. How does the older judge check citations?** `RAGJudgeEvaluator` extracts `[Doc N]` references and backticked artifacts, then flags references beyond the context, and filenames that do not appear in the retrieved chunks, as likely hallucinations.
 
-- **Q109. How is the judge calibrated?** Not by a person yet. The tool for it exists: a person grades 50 answers without seeing the judge's grades, and Cohen's kappa measures the agreement. The majority of three AI graders agreed with a kappa of 0.60 on correctness and 0.69 on support, but that is no human check. All three were the same model and agreed with each other on 48 of 50 answers, so they are hardly three opinions. The four cases in `HUMAN_CALIBRATION_SET` were written in code. **[Gap]**
+- **Q109. How is the judge calibrated?** Not by a person yet. The tool for it exists: a person grades 50 answers without seeing the judge's grades, and Cohen's kappa measures the agreement. A stronger AI graded all 206 answers again: the same grade for 74 % (kappa 0.55), and only 0.46 on support. The judge is too kind, above all to the agent. That is no human check. The four cases in `HUMAN_CALIBRATION_SET` were written in code. **[Gap]**
 
 - **Q110. How does the older faithfulness heuristic work?** It splits the answer into sentences, drops glue words, and counts the share of content tokens found in the context, with a 5-character stem match. It measures word overlap, not semantic entailment, which is why the evaluation now uses an LLM judge.
 
@@ -264,7 +264,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q119. What makes the evaluation trustworthy?** Relevance is labeled with exact quotes, every score has a 95 % interval, two versions are compared question by question, and a held-out `test` set is kept for a final check. What is missing: human grades to check the judge, and a set of several hundred questions.
 
-- **Q120. What are the main evaluation gaps?** Only other AIs and no person checked the LLM judge, an AI drafted the questions, 65 `dev` questions only show large differences, and CI tests no real model. The held-out set has not been used so far. The numbers support a comparison of versions, but not a claim about production quality. **[Gap]**
+- **Q120. What are the main evaluation gaps?** Only another AI and no person checked the LLM judge, an AI drafted the questions, 65 `dev` questions only show large differences, and CI tests no real model. The held-out set has not been used so far. The numbers support a comparison of versions, but not a claim about production quality. **[Gap]**
 
 ---
 

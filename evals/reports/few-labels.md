@@ -6,16 +6,18 @@ The judge graded all 206 different answers of the saved runs, but nobody knows h
 
 The share of answers in which the system did the right thing. An interval is missing if a question type has no label.
 
-| Saved run | Answers | Graded by the majority of three AIs | Only the judge | Labels and judge together |
-|---|---:|---:|---:|---:|
-| `dev/agent` | 65 | 13 | 0.72 | 0.54 (0.15 to 0.93) |
-| `dev/baseline` | 65 | 11 | 0.55 | 0.54 (0.08 to 0.99) |
-| `dev/low-threshold` | 65 | 10 | 0.58 | 0.67 (0.03 to 1.00) |
-| `tools/agent` | 26 | 13 | 0.85 | 0.80 (0.62 to 0.98) |
-| `tools/baseline` | 26 | 10 | 0.38 | 0.50 (0.20 to 0.80) |
-| All different answers | 206 | 50 | 0.65 | 0.60 (0.48 to 0.71) |
+| Saved run | Answers | Graded by the majority of three AIs | Only the judge | Labels and judge together | All answers graded |
+|---|---:|---:|---:|---:|---:|
+| `dev/agent` | 65 | 13 | 0.72 | 0.54 (0.15 to 0.93) | 0.60 |
+| `dev/baseline` | 65 | 11 | 0.55 | 0.54 (0.08 to 0.99) | 0.49 |
+| `dev/low-threshold` | 65 | 10 | 0.58 | 0.67 (0.03 to 1.00) | 0.49 |
+| `tools/agent` | 26 | 13 | 0.85 | 0.80 (0.62 to 0.98) | 0.81 |
+| `tools/baseline` | 26 | 10 | 0.38 | 0.50 (0.20 to 0.80) | 0.50 |
+| All different answers | 206 | 50 | 0.65 | 0.60 (0.48 to 0.71) | 0.58 |
 
-**No person graded these answers.** The owner of the project accepted the majority of three AIs instead. So the last column says what these AIs would say if they graded all answers. If they share a mistake, it is in the result, and the interval does not show it.
+**A test with real answers:** later, the same model graded all of them, see the last column. The interval from 50 grades holds this value in 6 of 6 rows. The rows share answers, so this is one example and no proof.
+
+**No person graded these answers.** The owner of the project accepted the majority of three AIs instead. So the estimate says what these AIs would say if they graded all answers. If they share a mistake, it is in the result, and the interval does not show it.
 
 ## Does the method keep its promise?
 

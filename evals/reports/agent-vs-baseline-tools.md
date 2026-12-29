@@ -100,8 +100,8 @@ Counts an answer only if it holds every key fact. This is stricter than the judg
 
 ## How far to trust this
 
-- Correct, wrong or refused: the judge gave the same label as the majority of three AIs for 40 of 50 answers. Cohen's kappa is 0.60.
-- Supported by the passages: the judge gave the same label as the majority of three AIs for 37 of 44 answers. Cohen's kappa is 0.69.
+- Correct, wrong or refused: the judge gave the same label as the AI graders for 152 of 206 answers. Cohen's kappa is 0.55.
+- Supported by the passages: the judge gave the same label as the AI graders for 123 of 169 answers. Cohen's kappa is 0.46.
 - **No person has checked the LLM judge yet.** Treat its scores as provisional.
 - In `baseline`, the judge called 0 of 26 answers correct that miss a key fact by text match, and 3 wrong that hold all of them.
 - In `agent`, the judge called 0 of 26 answers correct that miss a key fact by text match, and 0 wrong that hold all of them.

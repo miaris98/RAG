@@ -630,19 +630,20 @@ def label(args) -> int:
 def agreement(args) -> int:
     from app.evaluation.labelling import majority_labels, measure_agreement, read_labels
 
-    grader = "majority of three AIs" if args.ai else "person"
+    grader = "AI graders" if args.ai else "person"
     if args.ai:
         rows = read_labels(AI_VOTES_FILE)
         labels, undecided = majority_labels(rows)
-        united = sum(len({vote["content"] for vote in row["votes"]}) == 1 for row in rows)
-        log(f"The three AIs gave the same grade for {united} of {len(rows)} answers. {undecided} have no majority.")
+        three = [row for row in rows if len(row["votes"]) == 3]
+        united = sum(len({vote["content"] for vote in row["votes"]}) == 1 for row in three)
+        log(f"Three AIs graded {len(three)} answers and gave the same grade for {united}. {undecided} have no majority.")
     else:
         labels = read_labels(LABELS_FILE)
     result = measure_agreement(labels, full_runs(), grader)
     if result is None:
         log("No human labels yet. Start with: python scripts/evaluate.py label")
         return 1
-    log(f"The judge compared with a {grader}:")
+    log(f"The judge compared with {'the' if args.ai else 'a'} {grader}:")
     for part in result["parts"]:
         kappa = "not defined" if part["kappa"] is None else f"{part['kappa']:.2f}"
         log(f"{part['name']}: same label for {part['agree']} of {part['n']} answers, Cohen's kappa {kappa}")
@@ -726,7 +727,7 @@ def main() -> int:
     command = add(label, "label answers to check the LLM judge (for a person)")
     command.add_argument("--count", type=int, default=50)
     command = add(agreement, "how well the LLM judge agrees with the human labels")
-    command.add_argument("--ai", action="store_true", help="use the majority of three AIs, not a person")
+    command.add_argument("--ai", action="store_true", help="use the grades of other AIs, not of a person")
     command = add(mcp, "compare the agent's tools over MCP with direct calls")
     command.add_argument("--count", type=int, default=26, help="number of agent tasks")
     command = add(gate, "fast regression check for CI")

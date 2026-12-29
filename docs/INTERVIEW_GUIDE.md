@@ -148,7 +148,8 @@ Phase 1 replaced it with a harder evaluation on real NIST documents:
 
 Phase 2 compared the pipeline with an agent that chooses its own tools:
 
-- **Better at two question types:** For questions that need several documents, 7 of 15 agent answers held every key fact, and none of the pipeline's did. For live data, 8 of 8 were right instead of 1 of 8. The judge and a strict text match agree on both.
+- **Better at two question types:** For questions that need several documents, 7 of 15 agent answers held every key fact, and none of the pipeline's did. For live data, 8 of 8 were right instead of 1 of 8. The judge, a second AI and a strict text match agree on both.
+- **A weak judge can invent a winner:** Over all document questions, the judge saw a clear lead of the agent (+17 points). With the grades of a stronger AI for the same answers, it is +11 and not clear any more ([results](BASELINE.md#a-second-opinion-on-the-judge)).
 - **Not clearly different elsewhere:** Both systems refuse equally often when they should, but they fail in different ways. The pipeline answered 3 unanswerable questions from the model's memory. The agent refused those, but answered 3 others.
 - **Cost:** About six times as many tokens on document questions, and three model calls instead of one. The pipeline stays the default.
 - **The lesson to tell:** My first measurement was unfair in both directions. The judge did not see the queries of the agent's database results, and the pipeline got credit for a table that the model had not written. I found both by reading single answers, not by looking at averages.
@@ -184,7 +185,7 @@ After the phases came 50 smaller items in five waves ([specification 002](../spe
 
 ## 7. Upgrade Plan
 
-All phases are done. In Phase 1, three AI graders checked the LLM judge instead of a person ([results](BASELINE.md#a-second-opinion-on-the-judge)). Say this openly, and never call these grades human. Phase 4 ended with a no: the app uses no tuned model. Describe it as an experiment, not as a feature.
+All phases are done. In Phase 1, other AI graders checked the LLM judge instead of a person ([results](BASELINE.md#a-second-opinion-on-the-judge)). Say this openly, and never call these grades human. Phase 4 ended with a no: the app uses no tuned model. Describe it as an experiment, not as a feature.
 
 | Phase | Status | Goal |
 | :--- | :--- | :--- |

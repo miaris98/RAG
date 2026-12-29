@@ -75,11 +75,15 @@ def test_three_different_grades_give_no_result():
     assert majority_labels([votes(("correct", "supported"), ("wrong", "supported"), ("refused", None))]) == ([], 1)
 
 
-def test_the_saved_votes_come_from_three_ais_for_the_answers_that_a_person_would_get():
+def test_every_saved_answer_has_a_grade_of_an_ai_and_fifty_have_three():
     rows = read_labels(EVALS_DIR / "ai_grades" / "votes.jsonl")
     single = read_labels(EVALS_DIR / "ai_grades" / "answers.jsonl")
-    assert {(r["run"], r["id"], r["answer_hash"]) for r in rows} == {(r["run"], r["id"], r["answer_hash"]) for r in single}
-    assert len(rows) == 50 and all(len(r["votes"]) == 3 and r["graded_by"].startswith("AI: three") for r in rows)
+    three, one = ([r for r in rows if len(r["votes"]) == count] for count in (3, 1))
+    assert {(r["run"], r["id"], r["answer_hash"]) for r in three} == {(r["run"], r["id"], r["answer_hash"]) for r in single}
+    assert all(r["graded_by"].startswith("AI: three") for r in three) and all(r["graded_by"].startswith("AI: one") for r in one)
+    runs = [experiment.load_run(p) for p in (EVALS_DIR / "runs").glob("*/*.json") if ".retrieval" not in p.name]
+    answers = {(r["id"], answer_hash(r)) for run in runs for r in run.get("records", []) if not r["model_failed"]}
+    assert len(rows) == len(three) + len(one) and {(r["id"], r["answer_hash"]) for r in rows} == answers
     for vote in (v for r in rows for v in r["votes"]):
         assert vote["content"] in ("correct", "wrong", "refused")
         assert (vote["support"] is None) == (vote["content"] == "refused")
@@ -90,7 +94,7 @@ def test_the_votes_count_until_a_person_has_labelled_answers(tmp_path):
     assert accepted_labels(person, ais) == ([], "person")
     ais.write_text(json.dumps(votes(("wrong", "supported"), ("wrong", "supported"), ("correct", "supported"))) + "\n", "utf-8")
     labels, grader = accepted_labels(person, ais)
-    assert (labels[0]["content"], grader) == ("wrong", "majority of three AIs")
+    assert (labels[0]["content"], labels[0]["graders"], grader) == ("wrong", 3, "AI graders")
     person.write_text(json.dumps({"id": "q", "content": "correct"}) + "\n", "utf-8")
     assert accepted_labels(person, ais) == ([{"id": "q", "content": "correct"}], "person")
 
