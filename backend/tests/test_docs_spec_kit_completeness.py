@@ -98,3 +98,17 @@ def test_the_tasks_of_spec_002_match_the_spec_and_ticked_ones_name_their_test():
         tests = re.findall(r"`(test_\w+\.py)`", text)
         assert not done.strip() or tests, f"{item} is ticked but names no test"
         assert all((REPO_ROOT / "backend" / "tests" / name).exists() for name in tests), f"{item} names a missing test"
+
+
+def test_the_tasks_of_spec_003_are_complete_and_ticked_ones_name_their_test():
+    folder = REPO_ROOT / "specs" / "003-scale-out"
+    spec, plan, tasks = ((folder / name).read_text(encoding="utf-8") for name in ("spec.md", "plan.md", "tasks.md"))
+    lines = re.findall(r"(?m)^- \[([ x])\] \*\*(S\d\d)\*\* (.+)$", tasks)
+    assert [item for _, item, _ in lines] == [f"S{number:02d}" for number in range(1, len(lines) + 1)] and lines
+    steps = re.findall(r"(?m)^#+ (Step \d: .+)$", plan)
+    assert steps == re.findall(r"(?m)^#+ (Step \d: .+)$", tasks) and len(steps) == 6
+    assert re.findall(r"(?m)^\| (SC-\d) \|", spec) == [f"SC-{number}" for number in range(1, 9)]
+    for done, item, text in lines:
+        tests = re.findall(r"`(test_\w+\.py)`", text)
+        assert not done.strip() or tests, f"{item} is ticked but names no test"
+        assert all((REPO_ROOT / "backend" / "tests" / name).exists() for name in tests), f"{item} names a missing test"

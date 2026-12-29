@@ -1,0 +1,45 @@
+# Tasks 003
+
+> **Spec-Kit Artifact:** `specs/003-scale-out/tasks.md`. **What and why:** [spec.md](spec.md). **How:** [plan.md](plan.md).
+
+A task is ticked when its test passes, its number is measured and it is committed. The line then names the test.
+
+## Step 1: Measure and make the faults visible
+
+- [ ] **S01** Repeats the load test with today's code, and says how much of a search each part takes
+- [ ] **S02** Measures the memory of one API process, split into models, passages and the rest
+- [ ] **S03** Starts two API processes in one test, and shows every fault of the table in the specification
+
+## Step 2: The reranker
+
+- [ ] **S04** Checks if TEI loads the reranker, and if its scores are the same
+- [ ] **S05** Compares the five ways to run it: time, searches per second, memory, evidence
+- [ ] **S06** Builds in the winner, with a limit for the waiting time and the order of the first stage as a way out
+- [ ] **S07** Repeats the load test
+
+## Step 3: The new Milvus
+
+- [ ] **S08** Starts Milvus 3.0.8 next to the old one, and measures its memory
+- [ ] **S09** Repeats the checks for the known faults of 2.3, and compares the results of the vector search
+- [ ] **S10** Changes the Compose file and describes how to move
+
+## Step 4: Keyword search in Milvus
+
+- [ ] **S11** Checks if BM25 in Milvus takes a filter for tenant and roles, and which documents count for rare words
+- [ ] **S12** Compares its results with today's keyword search on the `dev` questions
+- [ ] **S13** Compares the search without the entity graph with one that has it in Milvus, and keeps the better one
+- [ ] **S14** Removes passages, words and vectors from the memory of the API process
+- [ ] **S15** Refuses typo correction and earlier dates if more than one process runs
+
+## Step 5: What the processes must share
+
+- [ ] **S16** Shares the used one-time tokens and the rate limit
+- [ ] **S17** Shares the answer cache, and an erasure waits until it is clean
+- [ ] **S18** Gives the audit log one chain for all processes
+- [ ] **S19** Shares jobs, ratings, and the snapshot of the documents
+
+## Step 6: Two processes
+
+- [ ] **S20** Puts two API processes behind one address, and all tests of S03 pass
+- [ ] **S21** Repeats the load test, also while one process is stopped
+- [ ] **S22** Updates the known gaps, the interview guide and the questions

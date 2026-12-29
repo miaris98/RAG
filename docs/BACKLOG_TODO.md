@@ -52,6 +52,8 @@ Collected on 2026-12-29. Every item names the gap in this app, the usual term, t
 
 ### Scale
 
+The first two are planned in [specification 003](../specs/003-scale-out/spec.md), with success criteria, order and risks.
+
 - [ ] **Move the keyword search out of the API process** (stateless service)
   - **Gap:** BM25, the entity graph and a copy of all passages are in the memory of every API process.
   - **Tools:** Milvus from version 2.5 on has BM25 built in. The Compose file uses 2.3.0.
