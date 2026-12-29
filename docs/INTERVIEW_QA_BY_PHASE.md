@@ -1,6 +1,6 @@
 # Interview Questions and Answers by Phase
 
-Each section covers one phase of the upgrade. In Phase 1, one step is still open: no person has checked the LLM judge yet. Answers are written to be spoken aloud. The numbers come from [BASELINE.md](BASELINE.md), the linked reports or the linked code. For the wider design, see the [interview guide](INTERVIEW_GUIDE.md).
+Each section covers one phase of the upgrade. In Phase 1, three AI graders checked the LLM judge, and no person did. Answers are written to be spoken aloud. The numbers come from [BASELINE.md](BASELINE.md), the linked reports or the linked code. For the wider design, see the [interview guide](INTERVIEW_GUIDE.md).
 
 ---
 
@@ -84,7 +84,7 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 
 ### 5. How far can you trust an LLM as a judge?
 
-**Answer:** "Only as far as I have checked it against a person. My judge is a different model family from the one that writes the answers, and it has narrow labels: correct, wrong or refused, and supported or unsupported. I built a small tool that shows a person 50 answers without the judge's grades and then calculates Cohen's kappa, which is agreement beyond chance. Until that is done, my reports say that the judge's scores are provisional. I also learned that small technical details matter. When I cut the judge's explanation short to save time, the same answer changed from supported to unsupported. So the judge now writes its full reason before it gives the label."
+**Answer:** "Only as far as I have checked it against a person. My judge is a different model family from the one that writes the answers, and it has narrow labels: correct, wrong or refused, and supported or unsupported. I built a small tool that shows a person 50 answers without the judge's grades and then calculates Cohen's kappa, which is agreement beyond chance. So far, three other AI graders did this instead of a person. They agreed with the judge on 40 of 50 answers, a kappa of 0.60, and found it too kind. They are all the same model and Claude also wrote the questions, so I do not call this a human check, and my reports still say that the scores are provisional. I also learned that small technical details matter. When I cut the judge's explanation short to save time, the same answer changed from supported to unsupported. So the judge now writes its full reason before it gives the label."
 
 **Evidence:** [llm_judge.py](../backend/app/evaluation/llm_judge.py), [labelling.py](../backend/app/evaluation/labelling.py), commit `ce6499c`
 
@@ -256,7 +256,7 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 
 **Evidence:** [paired-vs-unpaired.md](../evals/reports/paired-vs-unpaired.md), [paired.py](../backend/app/experiments/paired.py), `mcnemar_p_value` in [statistics.py](../backend/app/experiments/statistics.py)
 
-**Likely follow-up:** *Who decides what is right in these runs?* An LLM judge, and no person has checked it yet. That is an open step, so I call these numbers provisional.
+**Likely follow-up:** *Who decides what is right in these runs?* An LLM judge. Three other AI graders checked it on 50 answers, but no person did, so I call these numbers provisional.
 
 ### 5. How do you notice that a RAG system gets worse, if nobody labels the live answers?
 
@@ -388,7 +388,7 @@ Each section covers one phase of the upgrade. In Phase 1, one step is still open
 
 **Evidence:** [few_labels.py](../backend/app/evaluation/few_labels.py), [few-labels.md](../evals/reports/few-labels.md)
 
-**Likely follow-up:** *And what is your real result?* I do not have one yet. The numbers are simulated, and the report says so in bold.
+**Likely follow-up:** *And what is your real result?* I have one with the grades of three AIs instead of a person. The judge alone says 65 percent right answers, the corrected value is 60, with an interval from 48 to 71. On document questions, the agent falls from 72 to 54 percent, the same as the pipeline. But with 10 to 13 grades for each version, the intervals are too wide to compare them.
 
 ### 5. What happens to your search if users make typing errors?
 

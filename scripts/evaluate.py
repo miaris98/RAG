@@ -124,7 +124,7 @@ def judge(args) -> int:
 
 
 def compare(args) -> int:
-    from app.evaluation.labelling import measure_agreement, read_labels
+    from app.evaluation.labelling import accepted_labels, measure_agreement
     from app.evaluation.llm_judge import needs_grade
 
     names = (args.a, args.b)
@@ -153,7 +153,8 @@ def compare(args) -> int:
     a, b = (load_run(run_path(name, args.split, args.retrieval_only)) for name in names)
     for saved in (a, b):
         refresh_scores(saved, load_questions(args.split), documents)
-    agreement = None if args.retrieval_only else measure_agreement(read_labels(LABELS_FILE), full_runs())
+    labels, grader = accepted_labels(LABELS_FILE, AI_VOTES_FILE)
+    agreement = None if args.retrieval_only else measure_agreement(labels, full_runs(), grader)
     text = compare_runs(a, b, agreement)
     suffix = "-retrieval" if args.retrieval_only else ""
     path = EVALS_DIR / "reports" / f"{args.b}-vs-{args.a}-{args.split}{suffix}.md"

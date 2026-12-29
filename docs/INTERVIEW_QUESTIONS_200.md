@@ -264,7 +264,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q119. What makes the evaluation trustworthy?** Relevance is labeled with exact quotes, every score has a 95 % interval, two versions are compared question by question, and a held-out `test` set is kept for a final check. What is missing: human grades to check the judge, and a set of several hundred questions.
 
-- **Q120. What are the main evaluation gaps?** No person has checked the LLM judge yet, an AI drafted the questions, 65 `dev` questions only show large differences, and CI tests no real model. The held-out set has not been used so far. The numbers support a comparison of versions, but not a claim about production quality. **[Gap]**
+- **Q120. What are the main evaluation gaps?** Only other AIs and no person checked the LLM judge, an AI drafted the questions, 65 `dev` questions only show large differences, and CI tests no real model. The held-out set has not been used so far. The numbers support a comparison of versions, but not a claim about production quality. **[Gap]**
 
 ---
 

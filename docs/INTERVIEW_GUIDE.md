@@ -144,7 +144,7 @@ Phase 1 replaced it with a harder evaluation on real NIST documents:
 
 - **Baseline:** The evidence is in the top 5 for 81 % of the questions and reaches the model for 69 %. A local LLM judge calls 52 % of the answers correct and 44 % fully supported by the passages. No restricted document leaked. No planted attack worked, but there were only 8 such questions.
 - **First comparison:** Lowering the relevance threshold gave the model clearly more evidence, but the answers did not clearly improve, so the old threshold stays. Tell this story as it is: a good retrieval number is not yet a better product.
-- **Limits to name:** Claude wrote the questions, no person has checked the judge yet, and 65 questions only show large differences.
+- **Limits to name:** Claude wrote the questions, only other AIs and no person checked the judge, and 65 questions only show large differences.
 
 Phase 2 compared the pipeline with an agent that chooses its own tools:
 
@@ -184,12 +184,12 @@ After the phases came 50 smaller items in five waves ([specification 002](../spe
 
 ## 7. Upgrade Plan
 
-Phases 0, 2, 3, 4 and 5 are done. Phase 1 is done except for one step: a person still has to label 50 answers to check the LLM judge. Phase 4 ended with a no: the app uses no tuned model. Describe it as an experiment, not as a feature.
+All phases are done. In Phase 1, three AI graders checked the LLM judge instead of a person ([results](BASELINE.md#a-second-opinion-on-the-judge)). Say this openly, and never call these grades human. Phase 4 ended with a no: the app uses no tuned model. Describe it as an experiment, not as a feature.
 
 | Phase | Status | Goal |
 | :--- | :--- | :--- |
 | **0. Baseline** | Done | Fix the failing tests, require the real LangGraph, move to Python 3.12, and record the baseline. |
-| **1. Evals** | Judge check open | Compare two versions with one command, on 110 questions about real documents ([evaluation set](../evals/README.md)). |
+| **1. Evals** | Done, judge checked by AIs only | Compare two versions with one command, on 110 questions about real documents ([evaluation set](../evals/README.md)). |
 | **2. LangGraph agent** | Done | An agent that chooses its tools, with limits, saved sessions and human approval, compared with the pipeline by question type ([results](BASELINE.md#phase-2-agent-compared-with-the-pipeline)). |
 | **3. MCP server** | Done | A server that MCP clients can connect to, tested with real clients and with attempts to gain more roles ([results](BASELINE.md#phase-3-mcp-server)). |
 | **4. LoRA/QLoRA** | Done, no model adopted | Fine-tune two small models and compare them with simple rules and larger prompted models ([results](BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)). |

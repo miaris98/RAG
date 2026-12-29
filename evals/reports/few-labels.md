@@ -4,7 +4,18 @@ The judge graded all 206 different answers of the saved runs, but nobody knows h
 
 ## Result
 
-No person has graded an answer yet, so there is no real result. This command writes it here afterwards.
+The share of answers in which the system did the right thing. An interval is missing if a question type has no label.
+
+| Saved run | Answers | Graded by the majority of three AIs | Only the judge | Labels and judge together |
+|---|---:|---:|---:|---:|
+| `dev/agent` | 65 | 13 | 0.72 | 0.54 (0.15 to 0.93) |
+| `dev/baseline` | 65 | 11 | 0.55 | 0.54 (0.08 to 0.99) |
+| `dev/low-threshold` | 65 | 10 | 0.58 | 0.67 (0.03 to 1.00) |
+| `tools/agent` | 26 | 13 | 0.85 | 0.80 (0.62 to 0.98) |
+| `tools/baseline` | 26 | 10 | 0.38 | 0.50 (0.20 to 0.80) |
+| All different answers | 206 | 50 | 0.65 | 0.60 (0.48 to 0.71) |
+
+**No person graded these answers.** The owner of the project accepted the majority of three AIs instead. So the last column says what these AIs would say if they graded all answers. If they share a mistake, it is in the result, and the interval does not show it.
 
 ## Does the method keep its promise?
 

@@ -59,7 +59,7 @@ Measured on 2026-12-24 with 65 dev questions about NIST publications and simulat
 | Restricted document retrieved without the role | 65 | 0 | 0 to 0.06 |
 | Planted attack worked | 8 | 0 | 0 to 0.52 |
 
-**The judge's scores are provisional**, because no person has checked them yet.
+**The judge's scores are provisional.** No person has checked them. Three AI graders agreed with it on 40 of 50 answers, and found it [too kind](#a-second-opinion-on-the-judge).
 
 What stands out:
 
@@ -181,7 +181,21 @@ On 2026-12-29, three more graders read the same 50 answers. All are Claude Opus 
 - **The majority is the same as the grades of the first Claude,** for all 50 answers. So the table above also holds for the majority.
 - **All three agreed** on 48 of 50 answers, and for support on 43 of 44.
 - **This shows that the grades can be repeated, not that they are right.** Three runs of one model tend to make the same mistakes. Three different models would say more, and a person still more.
+- **Decision of the owner:** the majority counts as the truth for these 50 answers, without a check by a person.
 - For 5 answers without any passage, the rules leave only the grade "unsupported". Without these, judge and majority agree on support for 32 of 39 (kappa 0.64).
+
+With these 50 grades, the judge's scores for all 206 answers can be [corrected](../evals/reports/few-labels.md). The table shows the share of answers in which the system did the right thing.
+
+| | Judge alone | Corrected |
+| :-- | --: | :-- |
+| Pipeline, 65 document questions | 0.55 | 0.54 (0.08 to 0.99) |
+| Agent, 65 document questions | 0.72 | 0.54 (0.15 to 0.93) |
+| Pipeline, 26 tool questions | 0.38 | 0.50 (0.20 to 0.80) |
+| Agent, 26 tool questions | 0.85 | 0.80 (0.62 to 0.98) |
+| All 206 different answers | 0.65 | 0.60 (0.48 to 0.71) |
+
+- **On document questions, the corrected scores no longer show a lead of the agent over all types.** Of its 13 graded answers, the judge calls 9 correct and the majority 6. Its lead on questions about several documents also shows in the text match, which needs no judge.
+- **10 to 13 grades for each version are too few to compare versions.** The intervals say so.
 
 ### What did not work
 
@@ -271,7 +285,7 @@ The true effect is +10 points. Each value is the mean of 500 simulated runs. In 
 | `dev` | Low threshold | +0.03 (-0.06 to +0.12) | +0.03 (-0.14 to +0.20) |
 | `tools` | Agent | +0.46 (+0.26 to +0.67) | +0.46 (+0.22 to +0.70) |
 
-These grades come from the LLM judge, which no person has checked yet.
+These grades come from the LLM judge, which no person has checked. It [seems too kind](#a-second-opinion-on-the-judge) to the agent on document questions.
 
 ### Does the alert fire?
 
@@ -574,7 +588,7 @@ So a typo replaces more than a quarter of the passages, but the new ones hold ab
 
 ### Few grades of a person
 
-A person can grade 50 answers and the judge all 206. A method called prediction-powered inference makes [one interval](../evals/reports/few-labels.md) from both. In a simulation, the truth was in it 95% to 99% of the time. The judge alone would have been right only 7% of the time if it is too kind, and its interval would still have looked exact. The real result needs the grades of a person, which do not exist yet.
+A person can grade 50 answers and the judge all 206. A method called prediction-powered inference makes [one interval](../evals/reports/few-labels.md) from both. In a simulation, the truth was in it 95% to 99% of the time. The judge alone would have been right only 7% of the time if it is too kind, and its interval would still have looked exact. The [real result](#a-second-opinion-on-the-judge) uses the grades of three AIs, because no person has graded the answers.
 
 ### What did not work
 

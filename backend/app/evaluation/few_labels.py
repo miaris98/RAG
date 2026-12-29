@@ -13,6 +13,8 @@ Two things differ from the paper:
   rare types are graded more often. Each type is therefore estimated alone, and then weighted by its size.
 - The interval is about these saved answers: what would the person say on average, if they graded all of them? It says
   nothing about other questions. The reports show that uncertainty separately.
+
+Other AIs can take the place of the person. Then the result says what they would say, and it can only be as good as they are.
 """
 
 from __future__ import annotations
@@ -190,13 +192,15 @@ WAYS = {
 }
 
 
-def _result_section(runs: Mapping[str, Mapping], questions: Mapping[str, Question], labels: Sequence[Mapping]) -> List[str]:
+def _result_section(
+    runs: Mapping[str, Mapping], questions: Mapping[str, Question], labels: Sequence[Mapping], grader: str
+) -> List[str]:
     if not labels:
         return ["No person has graded an answer yet, so there is no real result. This command writes it here afterwards."]
     lines = [
         "The share of answers in which the system did the right thing. An interval is missing if a question type has no label.",
         "",
-        "| Saved run | Answers | Graded by a person | Only the judge | Labels and judge together |",
+        f"| Saved run | Answers | Graded by {'a' if grader == 'person' else 'the'} {grader} | Only the judge | Labels and judge together |",
         "|---|---:|---:|---:|---:|",
     ]
     for name, chosen in [(f"`{name}`", {name: run}) for name, run in runs.items()] + [("All different answers", runs)]:
@@ -206,10 +210,19 @@ def _result_section(runs: Mapping[str, Mapping], questions: Mapping[str, Questio
         both = combine(graded)
         cell = "too few labels" if both is None else f"{both.mean:.2f} ({both.low:.2f} to {both.high:.2f})"
         lines.append(f"| {name} | {len(graded)} | {len(_labelled(graded))} | {fmean(a.judge for a in graded):.2f} | {cell} |")
+    if grader != "person":
+        lines += [
+            "",
+            f"**No person graded these answers.** The owner of the project accepted the {grader} instead. So the last column says "
+            "what these AIs would say if they graded all answers. If they share a mistake, it is in the result, and the interval "
+            "does not show it.",
+        ]
     return lines
 
 
-def few_labels_report(runs: Mapping[str, Mapping], questions: Mapping[str, Question], labels: Sequence[Mapping]) -> str:
+def few_labels_report(
+    runs: Mapping[str, Mapping], questions: Mapping[str, Question], labels: Sequence[Mapping], grader: str = "person"
+) -> str:
     sizes = Counter(answer.kind for answer in graded_answers(runs, questions, []))
     total = sum(sizes.values())
     lines = [
@@ -221,7 +234,7 @@ def few_labels_report(runs: Mapping[str, Mapping], questions: Mapping[str, Quest
         "",
         "## Result",
         "",
-        *_result_section(runs, questions, labels),
+        *_result_section(runs, questions, labels, grader),
         "",
         "## Does the method keep its promise?",
         "",

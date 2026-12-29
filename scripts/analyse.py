@@ -23,7 +23,7 @@ from app.evaluation.document_faults import quality_report  # noqa: E402
 from app.evaluation.experiment import apply_environment, load_run, load_version  # noqa: E402
 from app.evaluation.failures import failure_report  # noqa: E402
 from app.evaluation.few_labels import few_labels_report  # noqa: E402
-from app.evaluation.labelling import read_labels  # noqa: E402
+from app.evaluation.labelling import accepted_labels  # noqa: E402
 from app.evaluation.number_accuracy import number_report  # noqa: E402
 from app.evaluation.selective import selective_report  # noqa: E402
 
@@ -68,9 +68,9 @@ def path(args) -> int:
 
 
 def labels(args) -> int:
-    from evaluate import LABELS_FILE, all_questions, full_runs
+    from evaluate import AI_VOTES_FILE, LABELS_FILE, all_questions, full_runs
 
-    return save("few-labels.md", few_labels_report(full_runs(), all_questions(), read_labels(LABELS_FILE)))
+    return save("few-labels.md", few_labels_report(full_runs(), all_questions(), *accepted_labels(LABELS_FILE, AI_VOTES_FILE)))
 
 
 def _time_the_check(documents) -> list:

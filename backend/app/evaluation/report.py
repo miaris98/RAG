@@ -94,7 +94,7 @@ def _changed_prompts(a: Optional[Dict[str, str]], b: Optional[Dict[str, str]]) -
 
 
 def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[str, Any]] = None) -> str:
-    """`agreement` is the result of labelling.measure_agreement, if a person has labelled answers."""
+    """`agreement` is the result of labelling.measure_agreement, if somebody has checked the judge."""
     ids_a, ids_b = [[r["id"] for r in run["records"]] for run in (a, b)]
     if ids_a != ids_b:
         raise ValueError("the two runs must hold the same questions in the same order")
@@ -194,10 +194,10 @@ def compare_runs(a: Dict[str, Any], b: Dict[str, Any], agreement: Optional[Dict[
             for part in agreement["parts"]:
                 kappa = "not defined" if part["kappa"] is None else f"{part['kappa']:.2f}"
                 lines.append(
-                    f"- {part['name']}: the judge gave the same label as a person for {part['agree']} of {part['n']} "
+                    f"- {part['name']}: the judge gave the same label as the {agreement['grader']} for {part['agree']} of {part['n']} "
                     f"answers. Cohen's kappa is {kappa}."
                 )
-        else:
+        if not agreement or agreement["grader"] != "person":
             lines.append("- **No person has checked the LLM judge yet.** Treat its scores as provisional.")
         for run in (a, b):
             both = [r["scores"] for r in run["records"] if {"correct", "key_facts"} <= r["scores"].keys()]

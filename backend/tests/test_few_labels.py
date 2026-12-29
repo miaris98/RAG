@@ -144,3 +144,7 @@ def test_the_report_says_that_the_labels_are_missing_and_that_the_rest_is_simula
     text = few_labels_report(runs, questions, labels)
     assert "No person has graded" not in text
     assert "| `dev/old` | 3 | 3 | 0.67 | 0.67 (0.67 to 0.67) |" in text
+    assert "Graded by a person" in text
+    text = few_labels_report(runs, questions, labels, "majority of three AIs")
+    assert "Graded by the majority of three AIs" in text and "Graded by a person" not in text
+    assert "**No person graded these answers.**" in text

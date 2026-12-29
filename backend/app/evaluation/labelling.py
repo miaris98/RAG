@@ -151,6 +151,17 @@ def majority_labels(rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], i
     return labels, len(rows) - len(labels)
 
 
+def accepted_labels(person: Path, ais: Path) -> Tuple[List[Dict[str, Any]], str]:
+    """The labels that the judge is measured with, and who gave them.
+
+    On 2026-12-29, the owner accepted the majority of three AIs as the truth for these answers. It is still no person, so
+    every report names the grader. Labels of a person come first as soon as there are any.
+    """
+    labels = read_labels(person)
+    votes = read_labels(ais)
+    return (labels, "person") if labels or not votes else (majority_labels(votes)[0], "majority of three AIs")
+
+
 def measure_agreement(
     labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, Any]], grader: str = "person"
 ) -> Optional[Dict[str, Any]]:
@@ -180,7 +191,7 @@ def measure_agreement(
                     "disagreements": {f"{grader} {p}, judge {j}": n for (p, j), n in Counter(pairs).items() if p != j},
                 }
             )
-    return {"parts": parts}
+    return {"grader": grader, "parts": parts}
 
 
 def review_questions(

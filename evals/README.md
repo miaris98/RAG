@@ -81,7 +81,7 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 
 `ai_grades/answers.jsonl` holds grades for 50 answers by a second AI, Claude Opus 5.6. It did not see the judge's grades and was not told which system wrote an answer. **These are not human labels.** They can show where the judge is probably wrong, but Claude also wrote the questions, so they cannot prove that the judge is right. The labels of a person belong in `labels/`, and only the `label` command writes there.
 
-`ai_grades/votes.jsonl` holds the grades of three more AI graders for the same 50 answers, with a reason for each. All three are Claude Opus 5.6. Each got the answers in another order and saw no other grade. The result of an answer is what at least two of them say, and `python scripts/evaluate.py agreement --ai` compares it with the judge. **These are not human labels either.** If you are going to label answers, do that before you open the file.
+`ai_grades/votes.jsonl` holds the grades of three more AI graders for the same 50 answers, with a reason for each. All three are Claude Opus 5.6. Each got the answers in another order and saw no other grade. The result of an answer is what at least two of them say, and `python scripts/evaluate.py agreement --ai` compares it with the judge. The owner accepted the majority as the truth for these answers on 2026-12-29, so the reports use it as long as `labels/` is empty. **These are not human labels either.** If you are going to label answers, do that before you open the file.
 
 `ai_grades/sentences.jsonl` holds what Claude Opus 5.6 said about single sentences of the baseline answers: does a cited passage prove the sentence? It is **not from a person** either. `python scripts/analyse.py sentences` compares the check of the app with it. If you are going to label answers, do that before you open the file.
 
@@ -102,7 +102,7 @@ With Docker, the app writes `backend/feedback_candidates.sqlite`. Set `FEEDBACK_
 - Each score has a 95 % bootstrap interval. It shows how much the score could change with other questions of the same kind.
 - The two versions are compared question by question. A difference counts only if its interval excludes 0.
 - With this few questions, only large differences show. "No clear difference" does not mean "equal".
-- The scores of the LLM judge are provisional until a person has labelled answers. Times depend on how hot the machine is.
+- The scores of the LLM judge are provisional. Three AI graders checked it on 50 answers, but no person did. Times depend on how hot the machine is.
 
 ## Files
 

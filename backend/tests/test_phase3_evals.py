@@ -12,8 +12,8 @@ from app.agent import mcp_client
 from app.config import settings
 from app.evaluation import experiment
 from app.evaluation.dataset import EVALS_DIR
-from app.evaluation.labelling import answer_hash, majority_labels, measure_agreement, read_labels
-from app.evaluation.report import mcp_report
+from app.evaluation.labelling import accepted_labels, answer_hash, majority_labels, measure_agreement, read_labels
+from app.evaluation.report import compare_runs, mcp_report
 from app.retrieval.embeddings import DeterministicFallbackEmbeddings
 
 
@@ -83,6 +83,28 @@ def test_the_saved_votes_come_from_three_ais_for_the_answers_that_a_person_would
     for vote in (v for r in rows for v in r["votes"]):
         assert vote["content"] in ("correct", "wrong", "refused")
         assert (vote["support"] is None) == (vote["content"] == "refused")
+
+
+def test_the_votes_count_until_a_person_has_labelled_answers(tmp_path):
+    person, ais = tmp_path / "labels.jsonl", tmp_path / "votes.jsonl"
+    assert accepted_labels(person, ais) == ([], "person")
+    ais.write_text(json.dumps(votes(("wrong", "supported"), ("wrong", "supported"), ("correct", "supported"))) + "\n", "utf-8")
+    labels, grader = accepted_labels(person, ais)
+    assert (labels[0]["content"], grader) == ("wrong", "majority of three AIs")
+    person.write_text(json.dumps({"id": "q", "content": "correct"}) + "\n", "utf-8")
+    assert accepted_labels(person, ais) == ([{"id": "q", "content": "correct"}], "person")
+
+
+def test_a_comparison_says_who_checked_the_judge():
+    first, second = judged_run("a", ["20 minutes", "one hour"]), judged_run("b", ["20 minutes", "one hour"])
+    record = first["records"][0]
+    label = {"run": "dev/a", "id": record["id"], "answer_hash": answer_hash(record), "reference": record["judge"]["reference"]}
+    labels = [{**label, "content": "correct", "support": None}]
+    text = compare_runs(first, second, measure_agreement(labels, {"dev/a": first}, "majority of three AIs"))
+    assert "the same label as the majority of three AIs for 1 of 1" in text
+    assert "No person has checked the LLM judge yet" in text
+    text = compare_runs(first, second, measure_agreement(labels, {"dev/a": first}))
+    assert "the same label as the person for 1 of 1" in text and "No person has checked" not in text
 
 
 def test_grades_of_an_ai_are_never_called_a_person():
