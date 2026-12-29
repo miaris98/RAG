@@ -1,8 +1,10 @@
 """Phase 5: A/B tests in the pipeline. Plans, assignment, storage, the cache, and an honest analysis."""
 
 import dataclasses
+import importlib.util
 import json
 import random
+from pathlib import Path
 
 import pytest
 from api_client import signed_client
@@ -54,6 +56,49 @@ def test_the_interval_covers_the_difference():
     assert statistics.compare([1.0], [0.0, 1.0]) is None, "one user has no spread"
 
 
+def test_an_interval_for_many_looks_is_wider_and_narrowest_at_the_planned_size():
+    """It pays for the right to look at any time. The estimate itself does not change."""
+    once = statistics.compare([0, 1] * 200, [1, 1, 1, 0] * 100)
+    always = statistics.compare([0, 1] * 200, [1, 1, 1, 0] * 100, planned_users=800)
+    assert always.difference == once.difference
+    assert (always.high - always.low) / (once.high - once.low) == pytest.approx(1.549, abs=0.001), "formula of the paper"
+    too_small, too_large = (statistics.compare([0, 1] * 200, [1, 1, 1, 0] * 100, planned_users=n) for n in (80, 8000))
+    assert always.high < min(too_small.high, too_large.high)
+
+
+def test_the_right_to_look_early_costs_users():
+    once, always = statistics.users_needed(0.54, 0.10), statistics.users_needed(0.54, 0.10, early_looks=True)
+    assert 1.8 < always / once < 2.0
+
+
+def test_the_command_tells_the_price_of_early_looks(capsys):
+    path = Path(__file__).parents[2] / "scripts" / "experiment.py"
+    spec = importlib.util.spec_from_file_location("experiment_script", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.main(["size", "--baseline", "0.54", "--effect", "0.1"]) == 0
+    assert script.main(["size", "--baseline", "0.54", "--effect", "0.1", "--early-looks"]) == 0
+    fixed, early = capsys.readouterr().out.splitlines()
+    assert fixed.startswith("379 users") and early.startswith("at most 726 users")
+
+
+def test_earlier_answers_of_a_user_remove_noise_but_do_not_move_the_result():
+    """CUPED: a user who was hard to please before is still hard to please, whatever the variant does."""
+    rng = random.Random(3)
+    before = [[rng.gauss(0, 1) for _ in range(500)] for _ in range(2)]
+    after = [[0.8 * b + rng.gauss(0, 0.6) + shift for b in group] for group, shift in zip(before, (0, 0.1))]
+    plain, adjusted = statistics.compare(*after), statistics.compare(*statistics.adjust(*after, *before))
+    assert (adjusted.high - adjusted.low) / (plain.high - plain.low) == pytest.approx(0.6, abs=0.04), "root of 1 - 0.8 ** 2"
+    assert adjusted.low < 0.1 < adjusted.high
+
+
+def test_earlier_answers_that_say_nothing_change_nothing():
+    same = [1.0] * 4
+    assert statistics.adjust([0, 1, 0, 1], [1, 1, 0, 1], same, same) == ([0, 1, 0, 1], [1, 1, 0, 1])
+    with pytest.raises(ValueError, match="one earlier value"):
+        statistics.adjust([0, 1], [1, 1], [0.5], [0.5, 0.5])
+
+
 def test_answers_to_the_same_questions_need_a_paired_test():
     """Only the questions where the two versions differ say something. 10 to 2 is not chance, 6 to 6 is."""
     assert statistics.mcnemar_p_value(2, 10) == pytest.approx(0.0386, abs=0.001)
@@ -91,6 +136,8 @@ def running(tmp_path, monkeypatch):
         ({"treatment_percent": 0}, "treatment_percent"),
         ({"main_metric": "vibes"}, "vibes"),
         ({"surprise": 1}, "surprise"),
+        ({"early_looks": True}, "at least 75"),
+        ({"early_looks": "yes"}, "early_looks"),
     ],
 )
 def test_a_plan_must_be_complete_before_the_test_starts(change, problem):
@@ -109,6 +156,14 @@ def test_a_plan_cannot_change_after_the_start(running):
     changed = dataclasses.replace(plans.load("test-threshold"), users_per_variant=60)
     with pytest.raises(ValueError, match="changed"):
         running.start(changed)
+
+
+def test_a_new_kind_of_plan_leaves_running_tests_alone():
+    """The fingerprint of a plan that says nothing about early looks must stay what it was before they existed."""
+    assert plans.load("aa-check").fingerprint.startswith("e052fd55356b")
+    assert plans.load("low-threshold").fingerprint.startswith("9684b419d6b3")
+    early = plans.check({**PLAN, "users_per_variant": 100, "early_looks": True})
+    assert early.fingerprint != dataclasses.replace(early, early_looks=False).fingerprint
 
 
 # --- assignment ---
@@ -252,6 +307,35 @@ def test_nobody_sees_the_effect_before_the_planned_size(running):
     text = analysis.report(result)
     assert "30 of 50" in text and "better" not in text
     assert "refused" in text, "guardrails are visible from the start"
+
+
+@pytest.fixture()
+def early(running):
+    """A plan that allows early looks. It is written down before the test, like everything else."""
+    plan = {**PLAN, "users_per_variant": 100, "early_looks": True}
+    (plans.PLAN_DIR / "test-threshold.json").write_text(json.dumps(plan), encoding="utf-8")
+    return running
+
+
+def test_a_plan_with_early_looks_may_stop_at_a_clear_effect(early):
+    result = analysis.analyse(fill(early, 0.1, 0.9, users=(40, 40)), early)
+    assert result["status"] == "decided" and result["main"].low > 0
+    text = analysis.report(result)
+    assert "treatment is better" in text and "40 of 100" in text and "too large" in text
+    fixed = statistics.compare([0, 1] * 50, [0, 1] * 50)
+    assert fixed.high < statistics.compare([0, 1] * 50, [0, 1] * 50, planned_users=200).high
+
+
+def test_a_plan_with_early_looks_goes_on_while_nothing_is_clear(early):
+    result = analysis.analyse(fill(early, 0.5, 0.55, users=(40, 40)), early)
+    assert result["status"] == "running" and result["main"] is not None, "it may be read at any time"
+    text = analysis.report(result)
+    assert "Keep the test running" in text and "hidden" not in text
+
+
+def test_early_looks_need_some_users_too(early):
+    result = analysis.analyse(fill(early, 0.0, 1.0, users=(10, 10)), early)
+    assert result["status"] == "running" and result["main"] is None
 
 
 def test_a_guardrail_is_not_ok_after_two_users(running):

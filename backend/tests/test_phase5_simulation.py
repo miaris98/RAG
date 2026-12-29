@@ -18,6 +18,28 @@ def test_looking_every_day_finds_effects_that_are_not_there():
     assert result["false_alarms_with_ten_looks"] > 2 * result["false_alarms"]
 
 
+def test_ten_looks_keep_the_promise_with_the_wider_interval():
+    result = simulation.check_aa_tests(tests=1000, users=400)
+    assert result["false_alarms_with_ten_looks"] > 0.10, "the usual interval breaks its promise"
+    assert result["false_alarms_with_early_looks"] <= 0.05
+
+
+def test_early_looks_end_a_test_with_a_large_effect_sooner():
+    expected, larger = (simulation.check_early_looks(0.54, 0.10, true_effect=effect, tests=200) for effect in (0.10, 0.20))
+    assert expected["found"] >= 0.80 and larger["found"] > 0.95
+    assert larger["users"] < expected["users"] < expected["most_users"]
+    assert expected["estimate"] > 0.10, "a test that stops at a good moment overstates the effect"
+
+
+def test_earlier_answers_help_only_if_users_differ():
+    little, much = (simulation.check_earlier_answers(spread, tests=300) for spread in (0.05, 0.30))
+    assert little["width"] > 0.97 and much["width"] < 0.85
+    for row in (little, much):
+        assert 0.02 <= row["false_alarms"] <= 0.09, "about 5 % are expected"
+        assert row["width"] == pytest.approx((1 - row["correlation"] ** 2) ** 0.5, abs=0.02)
+    assert much["found"] > much["found_without"] + 0.05
+
+
 def test_the_planned_size_finds_the_planned_effect():
     assert 0.74 <= simulation.check_power(0.54, 0.10, tests=300) <= 0.87
 

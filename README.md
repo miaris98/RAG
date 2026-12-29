@@ -305,6 +305,8 @@ An offline comparison shows if answers are correct. An A/B test shows if users a
    .\.venv312\Scripts\python.exe scripts\experiment.py size --baseline 0.54 --effect 0.05
    ```
 
+   To read the result before the end, add `--early-looks` here and `"early_looks": true` to the plan. The report then uses wider intervals, so looking often finds no false effects. The price: the test may need almost twice as many users at most. In [simulated tests](evals/reports/ab-test-check.md) it saved users only if the effect was larger than planned.
+
 2. **Set the plan in the terminal of the API, then start the API** as in Step 1. Begin with `aa-check`. Both variants are the same there, so a difference means that the measurement is broken.
 
    ```powershell
@@ -320,7 +322,7 @@ An offline comparison shows if answers are correct. An A/B test shows if users a
    Invoke-RestMethod http://127.0.0.1:8000/feedback -Method Post -ContentType "application/json" -Body $body
    ```
 
-4. **Read the report.** It hides the effect until enough users have come, and rejects a test with a wrong split.
+4. **Read the report.** It hides the effect until enough users have come, unless the plan allows early looks. It rejects a test with a wrong split.
 
    ```powershell
    .\.venv312\Scripts\python.exe scripts\experiment.py report aa-check

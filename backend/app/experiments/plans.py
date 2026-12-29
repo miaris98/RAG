@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.experiments.statistics import users_needed
 
@@ -31,14 +31,24 @@ class Plan:
     guardrails: Dict[str, float]  # the largest increase that is still acceptable
     alpha: float = 0.05
     power: float = 0.8
+    early_looks: bool = False  # the result may be read at any time. Costs wider intervals, and so more users at most
 
     @property
     def fingerprint(self) -> str:
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode("utf-8")).hexdigest()
+        values = asdict(self)
+        if not self.early_looks:
+            del values["early_looks"]  # so that a test from before this field existed can go on
+        return hashlib.sha256(json.dumps(values, sort_keys=True).encode("utf-8")).hexdigest()
 
     @property
     def needed(self) -> int:
-        return users_needed(self.expected_baseline, self.smallest_useful_effect, self.alpha, self.power)
+        return users_needed(self.expected_baseline, self.smallest_useful_effect, self.alpha, self.power, self.early_looks)
+
+    @property
+    def planned_users(self) -> Optional[int]:
+        """Users of both variants together, for intervals that hold at every look. None: only one look, at the end."""
+        smaller = min(self.treatment_percent, 100 - self.treatment_percent) / 100
+        return round(self.users_per_variant / smaller) if self.early_looks else None
 
 
 def check(values: Dict[str, Any]) -> Plan:
@@ -52,6 +62,8 @@ def check(values: Dict[str, Any]) -> Plan:
         raise ValueError("Write down the hypothesis before the test starts.")
     if not 1 <= plan.treatment_percent <= 99:
         raise ValueError("treatment_percent must be between 1 and 99.")
+    if not isinstance(plan.early_looks, bool):
+        raise ValueError("early_looks must be true or false.")
     if plan.main_metric not in MAIN_METRICS:
         raise ValueError(f"'{plan.main_metric}' is no main metric. Choose one of {', '.join(MAIN_METRICS)}.")
     if not plan.guardrails or not set(plan.guardrails) <= set(GUARDRAILS):

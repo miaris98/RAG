@@ -36,6 +36,7 @@ def main(arguments: Optional[List[str]] = None) -> int:
     size = commands.add_parser("size", help="users for each variant that a test needs")
     size.add_argument("--baseline", type=float, required=True, help="the share today, such as 0.54")
     size.add_argument("--effect", type=float, required=True, help="the smallest change that matters, such as 0.05")
+    size.add_argument("--early-looks", action="store_true", help="for a plan that may be read before the end")
     commands.add_parser("plans", help="list the plans")
     show = commands.add_parser("report", help="the state or the result of a test")
     show.add_argument("name")
@@ -47,7 +48,9 @@ def main(arguments: Optional[List[str]] = None) -> int:
 
     try:
         if options.command == "size":
-            print(f"{users_needed(options.baseline, options.effect)} users for each variant (95 % confidence, 80 % power)")
+            users = users_needed(options.baseline, options.effect, early_looks=options.early_looks)
+            most = "at most " if options.early_looks else ""
+            print(f"{most}{users} users for each variant (95 % confidence, 80 % power)")
         elif options.command == "plans":
             for name in plans.names():
                 plan = plans.load(name)

@@ -1,4 +1,8 @@
-"""Reads a finished A/B test. It hides the effect until the planned number of users is reached."""
+"""Reads an A/B test. It hides the effect until the planned number of users is reached.
+
+A plan with `early_looks` may be read at any time instead. Its intervals are wider, so that looking often finds no more
+effects that are not there than looking once.
+"""
 
 from __future__ import annotations
 
@@ -41,16 +45,19 @@ def analyse(plan: Plan, store: ExperimentStore) -> Dict[str, Any]:
     main = _per_user(visits, plan.main_metric)
     measured = {variant: len(main[variant]) for variant in VARIANTS}
     split = sample_ratio_p_value(users["control"], users["treatment"], plan.treatment_percent / 100)
+    effect = compare(main["control"], main["treatment"], plan.alpha, plan.planned_users)
     if split < SPLIT_ALARM:
-        status = "invalid"
-    elif min(measured.values()) < plan.users_per_variant:
-        status = "running"
-    else:
+        status, effect = "invalid", None
+    elif min(measured.values()) >= plan.users_per_variant:
         status = "finished"
+    elif not plan.early_looks or min(measured.values()) < MIN_USERS:
+        status, effect = "running", None
+    else:
+        status = "running" if effect.low <= 0 <= effect.high else "decided"
     guardrails = {}
     for metric, limit in plan.guardrails.items():
         values = _per_user(visits, metric)
-        difference = compare(values["control"], values["treatment"], plan.alpha)
+        difference = compare(values["control"], values["treatment"], plan.alpha, plan.planned_users)
         guardrails[metric] = {"difference": difference, "limit": limit, "verdict": _guardrail(difference, limit)}
     return {
         "plan": plan,
@@ -58,7 +65,7 @@ def analyse(plan: Plan, store: ExperimentStore) -> Dict[str, Any]:
         "users": users,
         "measured": measured,
         "split_p_value": split,
-        "main": compare(main["control"], main["treatment"], plan.alpha) if status == "finished" else None,
+        "main": effect,
         "guardrails": guardrails,
     }
 
@@ -71,12 +78,23 @@ def _decision(result: Dict[str, Any]) -> str:
             f"{result['users']['control']} and {result['users']['treatment']} users came. Such a split is not chance. Find the "
             "reason first, for example a variant that crashes before its visit is stored."
         )
+    progress = f"{min(result['measured'].values())} of {plan.users_per_variant} planned users in the smaller variant have a result."
+    if result["status"] == "running" and plan.early_looks:
+        return f"**Keep the test running.** {progress} Nothing is clear yet. You may look as often as you like."
     if result["status"] == "running":
         return (
-            f"**Keep the test running.** {min(result['measured'].values())} of {plan.users_per_variant} planned users in the "
-            "smaller variant have a result. The effect stays hidden until then, because stopping at the first good day finds "
-            "effects that are not there."
+            f"**Keep the test running.** {progress} The effect stays hidden until then, because stopping at the first good day "
+            "finds effects that are not there."
         )
+    if result["status"] == "decided":
+        return (
+            f"{_verdict(main, verdicts)} You may stop early: {progress} The effect probably looks too large, because the test "
+            "stops at a good moment."
+        )
+    return _verdict(main, verdicts)
+
+
+def _verdict(main: Comparison, verdicts: List[str]) -> str:
     if main.low <= 0 <= main.high:
         return "**There is no clear difference.** Keep the current version."
     if main.high < 0:

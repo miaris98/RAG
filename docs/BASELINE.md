@@ -274,8 +274,12 @@ Measured on 2026-12-24. **The traffic in this section is simulated,** except in 
 | :-- | --: | --: |
 | Both variants are the same, and the report finds a difference | 6.0 % | 5 % |
 | The same, but somebody looks ten times and stops at the first difference | 20.1 % | more than 5 % |
+| The same ten looks, with the wider interval of a plan with `early_looks` (since 2026-12-29) | 1.4 % | at most 5 % |
 | The split check raises a false alarm | 0.0 % | 0.1 % |
 | The planned number of users finds the planned gain | 78.1 % | 80 % |
+
+- **Early looks are no free lunch.** If the gain is as large as planned, such a test needs 23 % more users on average than a fixed one. If the gain is twice as large, it needs 53 % fewer. The gain that it shows is too large, for example 12.6 points instead of 10, because the test stops at a good moment.
+- **Fewer users through earlier answers (CUPED) work only on paper here.** If users differ much from each other, 45 % of the users are enough. If they differ little, it saves nobody. The app keeps nothing about a user from before a test, so it cannot use this yet.
 
 ### Does the agent help, if it gets the harder questions?
 

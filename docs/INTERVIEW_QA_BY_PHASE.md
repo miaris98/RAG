@@ -240,7 +240,7 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 
 **Evidence:** `analyse` in [analysis.py](../backend/app/experiments/analysis.py), `check_aa_tests` in [simulation.py](../backend/app/experiments/simulation.py), [ab-test-check.md](../evals/reports/ab-test-check.md)
 
-**Likely follow-up:** *Can you stop early in a correct way?* Yes, with sequential tests, which use wider limits for each look. I chose the fixed size because it is easier to explain and to check.
+**Likely follow-up:** *Can you stop early in a correct way?* Yes, if the plan says so before the start. The report then uses wider intervals that hold at every look. Ten looks gave 1.4 percent false alarms instead of 20. But it is not free: if the gain is as large as planned, the test needs 23 percent more users on average, and it saves users only if the gain is larger. It also shows a gain that is too large, because it stops at a good moment. So the fixed size is still my default.
 
 ### 3. Your router sends hard questions to the agent. Can you compare agent and pipeline from the logs?
 

@@ -111,10 +111,14 @@ The first two are planned in [specification 003](../specs/003-scale-out/spec.md)
   - **Gap:** After a crash, a run goes on only when the same request is sent again.
   - **Tools:** Temporal with its LangGraph plugin.
   - **Done when:** A test stops the process in the middle, and the run finishes by itself with every change made once.
-- [ ] **Look at an A/B test early without false alarms, and need fewer users** (sequential testing, CUPED)
+- [x] **Look at an A/B test early without false alarms, and need fewer users** (sequential testing, CUPED)
   - **Gap:** The report may only be read at the end, and every test needs the full number of users.
   - **Tools:** GrowthBook has both in its paid plans. The formulas are public, so own code with the simulator of this repository is enough.
   - **Done when:** 1,000 simulated tests with ten looks each keep the promised rate of false alarms.
+  - **Result:** Ten looks give 1.4 % false alarms instead of 20.1 %, if the plan says `early_looks` ([report](../evals/reports/ab-test-check.md)). It saves users only if the effect is larger than planned. CUPED is checked with simulated users, and the app cannot use it yet.
+- [ ] **Use what is known about a user from before a test** (CUPED in the app)
+  - **Gap:** Each test stores another hash of the user, so nothing connects them to their earlier ratings. That protects them, and this protection would have to change.
+  - **Waits for:** Real users who rate often, and a decision about their privacy.
 - [ ] **Check if better scores here mean happier users** (offline-online gap)
   - **Gap:** No real user has taken part in an A/B test yet.
   - **Waits for:** Real users.
