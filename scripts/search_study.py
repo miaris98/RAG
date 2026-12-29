@@ -4,6 +4,7 @@
   python scripts/search_study.py weights    learned weights of the three searches (some minutes)
   python scripts/search_study.py stability  typos, capitals and other forms of the same question (about half an hour)
   python scripts/search_study.py disagreements  hints about documents that state different values (some minutes)
+  python scripts/search_study.py copies     where evidence is lost, and the last step against others (about 15 minutes)
   python scripts/search_study.py fetch      downloads the other models for the next three commands (about 1 GB)
   python scripts/search_study.py sparse     BM25 against two learned sparse models
   python scripts/search_study.py late       the reranker against a late-interaction model (ColBERT)
@@ -279,6 +280,94 @@ def disagreements(args) -> int:
         log(text)
         return 0
     return save("disagreement-check.md", text)
+
+
+# --- the last step of the search (the rule is in last_step.py) ---
+
+
+def last_step_cases(version: dict, questions: list) -> list:
+    """What the real search hands to its last step, and how much evidence is left after every step before it."""
+    from app.agent.graph import _build_initial_state
+    from app.agent.nodes import analyze_and_expand_query
+    from app.evaluation import last_step as study
+    from app.retrieval.explain import SearchWatch
+    from app.retrieval.hybrid import retrieval_engine
+    from app.retrieval.postprocessor import context_postprocessor
+
+    cases, handed, original = [], [], context_postprocessor.select_mmr
+
+    def last_step(candidates, top_k):
+        handed.append([passage.model_copy() for passage in candidates])
+        return original(candidates, top_k=top_k)
+
+    context_postprocessor.select_mmr = last_step
+    try:
+        for number, question in enumerate(questions, start=1):
+            state = _build_initial_state(experiment._query_input(version, question))
+            state, watch = {**state, **analyze_and_expand_query(state)}, SearchWatch()
+            handed.clear()
+            found = retrieval_engine.retrieve(
+                state["expanded_queries"], top_k=experiment.TOP_K, user_roles=question.user_roles, watch=watch,
+                dense_weight=state["dense_weight"], sparse_weight=state["sparse_weight"],
+            )
+            quotes = {}
+            for evidence in question.evidence:
+                quotes.setdefault(evidence.part, []).append(evidence.quote)
+            left = lambda some: len(frozenset().union(*(study.evidence_in(quotes, p.parent_content) for p in some))) / len(quotes)
+            by_id, top = {passage.chunk_id: passage for passage in watch.pool}, experiment.TOP_K
+            steps = (
+                watch.fused, watch.merged, watch.pool,
+                sorted(watch.pool, key=lambda passage: -passage.rerank_logit)[:top],
+                [by_id[name] for name, _ in watch.reranked[:top]], handed[0][:top] if handed else [],
+            )
+            offered = handed[0] if handed else []
+            case = study.Case(
+                question.id, question.group, len(quotes), offered,
+                [study.evidence_in(quotes, passage.parent_content) for passage in offered],
+                dict(zip(study.STEPS, map(left, steps))),
+            )
+            if [p.chunk_id for p in study.mmr(offered, top)] != [p.chunk_id for p in found]:
+                raise SystemExit(f"The copy of the last step differs from the real search for {question.id}.")
+            cases.append(case)
+            if number % 50 == 0:
+                log(f"{number} of {len(questions)} questions")
+    finally:
+        context_postprocessor.select_mmr = original
+    return cases
+
+
+def generated_questions(path: Path) -> list:
+    """The questions that `scripts/finetune.py questions` wrote. They are not in the repository."""
+    import json
+
+    from app.evaluation.dataset import Question
+
+    rows = [row for row in map(json.loads, path.read_text("utf-8").splitlines()) if not row["rejected"]]
+    return [
+        Question(
+            id=f"gq-{number:03d}", type="single_fact" if len(row["quotes"]) == 1 else "multi_document",
+            group=json.dumps(row["quotes"], sort_keys=True), question=row["question"], user_roles=["public", "compliance"],
+            expected="answer", reference_answer="Not needed for the search.", drafted_by="a local model (generated)",
+            evidence=[{"doc": doc, "quote": quote, "part": int(part)}
+                      for (part, quotes), doc in zip(row["quotes"].items(), row["docs"]) for quote in quotes],
+        )
+        for number, row in enumerate(rows, start=1)
+    ]  # fmt: skip
+
+
+def answerable(split: str) -> list:
+    return [question for question in load_questions(split) if question.expected == "answer" and question.evidence]
+
+
+def copies(args) -> int:
+    from app.evaluation import last_step as study
+    from finetuning.telemetry import home_dir
+
+    questions = {"dev": answerable("dev"), "generated": generated_questions(home_dir() / "data" / "questions.jsonl")}
+    version = prepare()
+    cases = {name: last_step_cases(version, some) for name, some in questions.items()}
+    test = last_step_cases(version, answerable("test")) if args.test else None
+    return save("last-step.md", study.last_step_report(cases, experiment.TOP_K, test))
 
 
 # --- other models (the rule and the candidates are in model_choice.py) ---
@@ -620,6 +709,7 @@ def main() -> int:
         (weights, "learn the weights of the three searches with cross-validation"),
         (stability, "ask the same questions with typos, in capitals and in other forms"),
         (disagreements, "check the hints about documents that state different values"),
+        (copies, "show where evidence is lost, and compare the last step with others"),
         (fetch, "download the other models"),
         (sparse, "compare BM25 with learned sparse models"),
         (late, "compare the reranker with late interaction"),
@@ -629,6 +719,7 @@ def main() -> int:
     commands.choices["disagreements"].add_argument(
         "--test", action="store_true", help="also use the test pairs, once, and write the report"
     )
+    commands.choices["copies"].add_argument("--test", action="store_true", help="also ask the test questions, once")
     args = parser.parse_args()
     if os.environ.get("PYTHONHASHSEED") != REPEATABLE["PYTHONHASHSEED"]:
         return subprocess.run([sys.executable, __file__, *sys.argv[1:]], env={**os.environ, **REPEATABLE}).returncode
