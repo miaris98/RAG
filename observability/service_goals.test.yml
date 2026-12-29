@@ -5,6 +5,10 @@ rule_files:
 
 evaluation_interval: 1m
 
+# The alerts read what the first group calculates. Without this line, promtool runs the groups in a random order, and the
+# alerts sometimes see numbers that are one minute old.
+group_eval_order: [rag-goal-burn, rag-goals]
+
 tests:
   - name: after ten good hours, a complete outage of 30 minutes is noticed after 9 minutes, and the alert ends half an hour after the repair
     interval: 1m
