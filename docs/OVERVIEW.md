@@ -78,9 +78,9 @@ Implemented in [`backend/app/retrieval/reranker.py`](../backend/app/retrieval/re
   2. **Calibrated Scoring:** `ce_prob = sigmoid(logit, temperature=1.5)`, blended as `0.82 * ce_prob + 0.18 * lex_overlap` (`lex_overlap` = `0.7` unigram recall + `0.3` ordered bigram recall).
   3. **CRAG Threshold Gate:** `is_relevant = calibrated_prob >= 0.25`. Node 3 (`grade_retrieval_crag`) classifies top score `>= 0.40` as `sufficient`, `< 0.40` as `ambiguous_web_augmented`, and empty as `insufficient_web_fallback`.
   4. **Negation Adjustment:** Multiplies `calibrated_prob` by `0.85` when the query contains negation (`not`, `no`, `never`, `neither`, `nor`, `disabled`, `cannot`, `without`) and the chunk does not.
-  5. **MMR Diversity (`lambda=0.65`):** `0.65 * rel - 0.35 * max_jaccard(cand.parent_content, selected)` trims redundant chunks down to `top_k`.
+  5. **Cut to `top_k`:** The best passages by score. At most two nearly identical ones can be among them, because `limit_floods` drops more copies before the reranker. An MMR step was [measured and removed](../evals/reports/last-step.md).
   6. **Lost-in-the-Middle Reordering:** Arranges relevant chunks in U-shape `[Rank 1, Rank 3, ..., Rank 4, Rank 2]`.
-- **Why:** Prevents near-duplicate chunks from wasting context budget, fixes Bi-Encoder negation blindness, and turns uncalibrated similarity scores into an abstention gate against hallucinations.
+- **Why:** Fixes Bi-Encoder negation blindness, and turns uncalibrated similarity scores into an abstention gate against hallucinations.
 - **Tradeoffs:** Adds Cross-Encoder CPU latency; thresholds `0.25` / `0.40` are calibrated for `ms-marco-MiniLM-L-6-v2` with `temperature=1.5` and require recalibration if swapping reranker models.
 
 ---

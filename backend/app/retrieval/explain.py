@@ -24,7 +24,7 @@ SEARCHES = ("dense", "bm25", "graph")
 STAGES = {
     "in_the_result": "The search returned it, and it is relevant enough for the model to read.",
     "below_the_threshold": "The search returned it, but its relevance is too low, so the model does not read it.",
-    "not_chosen_after_reranking": "The reranker compared it, but other passages were better or added more that is new.",
+    "not_chosen_after_reranking": "The reranker compared it, but other passages were better.",
     "not_among_the_first": "This mode has no reranker, and the joined ranking has better passages.",
     "cut_before_the_reranker": "A search found it, but its place in the joined ranking was too low for the reranker.",
     "near_copy": "Two better passages say nearly the same, so it was left out.",

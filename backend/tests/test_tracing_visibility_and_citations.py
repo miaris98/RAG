@@ -57,7 +57,7 @@ def test_end_to_end_hierarchical_distributed_tracing_and_waterfall():
         "retrieval.sparse_bm25_search",
         "retrieval.entity_graph_traversal",
         "retrieval.rrf_and_parent_promotion",
-        "retrieval.cross_encoder_and_mmr",
+        "retrieval.cross_encoder",
     ):
         assert sub_name in span_names, f"Missing nested retrieval sub-span: {sub_name}"
 
@@ -94,7 +94,7 @@ def test_deep_retrieval_visibility_funnel_and_chunk_explainability():
         "rrf_fused_pool_count",
         "parent_promoted_count",
         "crag_relevant_count",
-        "mmr_selected_count",
+        "returned_count",
         "pruned_chunks",
         "substage_latencies_ms",
     ):

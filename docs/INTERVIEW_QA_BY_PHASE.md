@@ -481,3 +481,23 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 **Evidence:** [writing.py](../backend/app/observability/writing.py), [test_first_token.py](../backend/tests/test_first_token.py)
 
 **Likely follow-up:** *Why did no test catch it?* My stand-in for the model always ended properly. A test can only find the failures that its stand-in can produce, so now it can also break off.
+
+---
+
+## After Specification 002: Where the Search Loses Evidence
+
+### 1. Your search has many steps. How do you find the one that hurts?
+
+**Answer:** "I measure how much of the evidence is left after every step, and not only at the end. A later step can never bring back what an earlier one lost, so the table shows where to look. In my app the last step surprised me. It should bring variety, but it threw out useful passages. The scores of the reranker were so close together that the shared words decided. Two versions of the same standard look alike, so the step removed one of them, and sometimes the answer was in that one. On 572 questions in everyday words, the evidence found rose from 0.320 to 0.352 when I removed the step."
+
+**Evidence:** [last-step.md](../evals/reports/last-step.md), [last_step.py](../backend/app/evaluation/last_step.py), `test_a_new_version_does_not_push_the_old_one_out_of_the_result` in [test_last_step.py](../backend/tests/test_last_step.py)
+
+**Likely follow-up:** *Did the answers get better?* Not on my small question set. The passages that came back were below the relevance limit, so the model did not read them. I say this openly, because a better search score is not yet a better answer.
+
+### 2. You looked at the results and then had a new idea. How do you test it fairly?
+
+**Answer:** "Not with the same questions, because the idea came from them. My first rule was committed before the run, and no candidate passed it. But the results showed that having no step at all might be best. So I wrote a second rule, committed it too, and asked 572 questions that were not measured before. Only after that did I ask the test questions, once."
+
+**Evidence:** commits `2affa7f` and `00cdb03`, [last-step.md](../evals/reports/last-step.md)
+
+**Likely follow-up:** *Were the new questions really independent?* Not fully. They are the first questions in other words, so the passages with the evidence are the same. That is written in the report.

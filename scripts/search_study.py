@@ -378,7 +378,17 @@ def copies(args) -> int:
     version = prepare()
     cases = {name: last_step_cases(version, some) for name, some in questions.items()}
     test = last_step_cases(version, answerable("test")) if args.test else None
-    return save("last-step.md", study.last_step_report(cases, experiment.TOP_K, test))
+    without_the_reranker()
+    fallback = {name: last_step_cases(version, questions[name]) for name in ("dev", "everyday")}
+    return save("last-step.md", study.last_step_report(cases, experiment.TOP_K, test, fallback))
+
+
+def without_the_reranker() -> None:
+    """What the app does if the reranker cannot be loaded: it scores with shared words and the first search."""
+    from app.retrieval.embeddings import ModelRegistry
+
+    ModelRegistry._reranker, ModelRegistry._reranker_backend = None, "LexicalSemanticCrossScorerFallback"
+    assert ModelRegistry.get_reranker() is None
 
 
 # --- other models (the rule and the candidates are in model_choice.py) ---

@@ -6,7 +6,6 @@ import pytest
 
 from app.evaluation import last_step as study
 from app.models import RetrievedChunk
-from app.retrieval.postprocessor import context_postprocessor
 
 WORDS = [f"word{number}" for number in range(400)]
 
@@ -27,20 +26,12 @@ def names(passages):
     return [one.chunk_id for one in passages]
 
 
-def test_the_step_of_the_app_was_copied_correctly():
-    rng = random.Random(0)
-    for _ in range(50):
-        texts = related(rng, 10, rng.randrange(0, 30))
-        offered = [passage(f"p{n}", score, text) for n, (score, text) in enumerate(zip(sorted((rng.random() for _ in texts), reverse=True), texts))]
-        assert names(study.mmr(offered, 5)) == names(context_postprocessor.select_mmr(offered, top_k=5))
-
-
-def test_todays_step_throws_out_a_good_passage_that_is_no_copy():
+def test_the_old_step_throws_out_a_good_passage_that_is_no_copy():
     """The fault: all scores are close together, so the shared words of one topic decide."""
     same_topic, other = related(random.Random(1), 5, 16), " ".join(WORDS[200:240])
     offered = [passage(f"p{n}", 0.14 - n / 100, text) for n, text in enumerate([*same_topic, other])]
     assert "p4" not in names(study.mmr(offered, 5)) and "p5" in names(study.mmr(offered, 5))
-    assert names(study.near_copies_last(offered, 5)) == ["p0", "p1", "p2", "p3", "p4"]
+    assert names(study.near_copies_last(offered, 5)) == names(study.WAYS[study.IN_THE_APP](offered, 5)) == ["p0", "p1", "p2", "p3", "p4"]
 
 
 def test_near_copies_only_get_places_that_nobody_else_needs():
@@ -136,7 +127,9 @@ def test_the_rule_of_the_second_round_only_looks_at_new_questions(new, allowed):
 
 def test_the_report_names_the_decision_and_what_it_cannot_say():
     cases = {"dev": simulated_cases("d", 10), "generated": simulated_cases("g", 40), "everyday": simulated_cases("e", 40)}
-    text = study.last_step_report(cases, 5, test=simulated_cases("t", 5))
+    text = study.last_step_report(cases, 5, test=simulated_cases("t", 5), fallback={"dev": cases["dev"]})
+    assert "## If the reranker is missing" in text and "a lead and not a result" in text
+    assert "| Questions without any passage | 10 of 10 | 10 of 10 | |" in text
     assert "**The step goes**" in text and "They confirm it." in text
     assert "easier than a real question" in text and "What this round got wrong" in text
     worse = [study.Case(c.id, c.group, 1, c.offered, [frozenset({1}) if n == 5 else frozenset() for n in range(6)], c.steps) for c in simulated_cases("t", 5)]
@@ -171,3 +164,40 @@ def test_the_study_sees_what_the_app_does(monkeypatch):
     for case in cases:
         steps = [case.steps[step] for step in study.STEPS]
         assert steps[0] >= steps[1] >= steps[2] >= max(steps[3:]), "a step can only lose evidence"
+
+
+def test_a_new_version_does_not_push_the_old_one_out_of_the_result(monkeypatch):
+    """The fault that the study found. The reranker puts both versions on top, so both must be in the result."""
+    from app.evaluation.experiment import use_ci_substitutes
+    from app.models import ChunkRecord
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.explain import SearchWatch
+    from app.retrieval.hybrid import retrieval_engine
+
+    for name in ("_embeddings", "_embeddings_backend", "_reranker", "_reranker_backend"):
+        monkeypatch.setattr(ModelRegistry, name, getattr(ModelRegistry, name))
+    use_ci_substitutes()
+    rng, rule = random.Random(5), " ".join(WORDS[:30])
+    texts = {
+        "old": f"Look-up secrets {rule} have at least 20 bits.", "new": f"Look-up secrets {rule} have at least 64 bits.",
+        **{f"other-{n}": f"Look-up secrets {' '.join(rng.sample(WORDS[40:], 30))}" for n in range(8)},
+    }  # fmt: skip
+
+    class Reranker:
+        def predict(self, pairs):
+            """The two versions fit a little better than the rest, as with real models: all scores are close."""
+            return [-2.0 if rule in text else -2.4 for _, text in pairs]
+
+    ModelRegistry._reranker = Reranker()
+    retrieval_engine.clear()
+    try:
+        retrieval_engine.add_chunks([
+            ChunkRecord(chunk_id=name, doc_id=name, parent_id=name, title=name, source="s", section="", content=text, parent_content=text)
+            for name, text in texts.items()
+        ])  # fmt: skip
+        watch = SearchWatch()
+        found = names(retrieval_engine.retrieve(["How many bits do look-up secrets have"], top_k=5, watch=watch))
+    finally:
+        retrieval_engine.clear()
+    assert {"old", "new"} <= set(found)
+    assert found == [name for name, _ in watch.reranked[:5]], "the search returns the best passages of the reranker"

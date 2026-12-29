@@ -76,7 +76,7 @@ Scaling the corpus from 3 sample documents to **103 documents (`322` chunks)** i
 2. **Dense vs. Sparse (BM25) vs. RRF (`k=60`):**
    - **Why:** Bi-encoders compress text into 384 floats and lose exact out-of-vocabulary IDs (`ERR_LEDGER_9042`), whereas BM25 misses semantic paraphrases. Rank-based RRF fuses both without brittle score normalization across bounded cosine and unbounded BM25 scores.
 3. **Why Tri-Modal GraphRAG (`hybrid_graph_rerank`):**
-   - **Design:** Adds a 1-hop Entity Knowledge Graph (`125` entities across `322` chunks in this run) alongside Dense and BM25, then reranks top RRF candidates with `ms-marco-MiniLM-L-6-v2`, applies **MMR** diversity, and **Lost-in-the-Middle** U-shaped prompt ordering.
+   - **Design:** Adds a 1-hop Entity Knowledge Graph (`125` entities across `322` chunks in this run) alongside Dense and BM25, then reranks top RRF candidates with `ms-marco-MiniLM-L-6-v2` and applies **Lost-in-the-Middle** U-shaped prompt ordering. When this was measured, an **MMR** step for variety followed the reranker. It was removed later ([why](../evals/reports/last-step.md)).
    - **Measured Result:** Achieved the highest **`ContextPrecision@5` (`0.3000`)** and **`1.000` MRR@5**, promoting the exact answer to Rank 1 across every benchmark query.
    - **Tradeoff:** Cross-Encoder self-attention adds ~`400–790 ms` vs. `1.29 ms` BM25-only—acceptable for high-stakes enterprise RAG where Rank-1 accuracy prevents hallucinations.
 

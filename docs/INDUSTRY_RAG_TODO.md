@@ -29,7 +29,7 @@
 | 14 | **Spotify** | Semantic IDs & multi-task search + recommendation retrieval | Implemented (`semantic_ids.py` 4-level `sem.*` IDs + prefix filter) |
 | 15 | **Slack** | Scoped context retrieval strictly inheriting workspace/channel ACLs | Implemented |
 | 16 | **Yelp** | FAISS PQ sub-20ms @ p99 + reranking folding in business-logic & freshness scores | Implemented (`freshness_boost` & `version_boost` in RRF) |
-| 17 | **Cursor** | AST-aware code chunking, symbol resolution, minimizing prompt pollution | Implemented (Atomic fenced code + Python AST + MMR) |
+| 17 | **Cursor** | AST-aware code chunking, symbol resolution, minimizing prompt pollution | Implemented (Atomic fenced code + Python AST) |
 | 18 | **GitHub** | Hybrid code + documentation indexing with symbol-aware retrieval | Implemented (`extract_code_symbols` AST/polyglot metadata) |
 
 ### C. Marketplaces, Delivery & Travel (9 Companies)
@@ -86,7 +86,8 @@
   - Implemented cyclic conditional edge after `verify_faithfulness_self_rag`: when `faithfulness_score < 0.75` and `retry_count < max_retries`, broadens `top_k`, rewrites the query using critique feedback, and loops back to `retrieve_and_rerank`.
 - [x] **P0.2 Negation-Aware Reranking & MMR Diversity + Lost-in-the-Middle Reordering** (`backend/app/retrieval/postprocessor.py`)
   - *Inspired by:* **Grab**, **OpenAI**, **Cursor**
-  - Implemented Maximal Marginal Relevance (MMR) deduplication, U-shaped Lost-in-the-Middle reordering (`[Rank 1, Rank 3, ..., Rank 2]`), and explicit negation penalty detection.
+  - Maximal Marginal Relevance (MMR) was implemented too, and removed in December 2026 because it [lost evidence](../evals/reports/last-step.md).
+  - Implemented U-shaped Lost-in-the-Middle reordering (`[Rank 1, Rank 3, ..., Rank 2]`), and explicit negation penalty detection.
 - [x] **P0.3 Table-Header & Code-Block-Aware Chunking + Optional Contextualizer** (`backend/app/ingestion/chunking.py`)
   - *Inspired by:* **Anthropic**, **NVIDIA**, **Cursor**, **GitHub**, **Atlassian**
   - Preserves Markdown table headers across split boundaries, keeps fenced code blocks atomic (ignoring `#` comments inside fences), extracts Python AST + polyglot code symbols (`code_symbols`, `code_languages`), and supports optional Anthropic-style contextual document prefixes (`enable_contextual_enrichment`).

@@ -363,7 +363,7 @@ def format_pipeline_trace_markdown(trace: Optional[Dict[str, Any]], tools: list)
                 f"`RRF Pool: {funnel.get('rrf_fused_pool_count', 0)}` → "
                 f"`Parent Windows: {funnel.get('parent_promoted_count', 0)}` → "
                 f"`CRAG Relevant: {funnel.get('crag_relevant_count', 0)}` → "
-                f"`MMR Selected: {funnel.get('mmr_selected_count', 0)}`",
+                f"`Returned: {funnel.get('returned_count', 0)}`",
             ]
         )
 

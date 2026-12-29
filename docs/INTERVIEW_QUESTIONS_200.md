@@ -120,7 +120,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q53. What are the candidate pool sizes?** Dense and sparse each keep the top 10 (`RETRIEVAL_TOP_K_DENSE` and `_SPARSE`). The rerank pool is `max(3 × top_k, 12)`, and the final `top_k` defaults to 5 and ranges 1 to 20 per request.
 
-- **Q54. What does the retrieval funnel show?** Counts at each stage (corpus, RBAC-authorized, dense/BM25/graph candidates, RRF pool, parent windows, CRAG-relevant, MMR-selected) and per-stage timings. The UI renders it as the candidate funnel.
+- **Q54. What does the retrieval funnel show?** Counts at each stage (corpus, RBAC-authorized, dense/BM25/graph candidates, RRF pool, parent windows, CRAG-relevant, returned) and per-stage timings. The UI renders it as the candidate funnel.
 
 - **Q55. Is the funnel telemetry safe under concurrency?** No. It is stored on the shared engine as `_last_funnel` and read in a separate call after `retrieve()` returns, so concurrent queries can swap each other's telemetry. **[Gap]**
 
@@ -150,9 +150,9 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q66. How does the negation adjustment work?** If the query contains a negation word (not, never, without, and so on), chunks without one have their probability multiplied by 0.85 and are re-sorted. It is a word-presence heuristic, not a semantic check.
 
-- **Q67. What is MMR and what does it optimize?** Maximal Marginal Relevance picks the next chunk that maximizes `0.65 × relevance − 0.35 × max Jaccard similarity` to already selected parents. It removes near-duplicate parent windows.
+- **Q67. What is MMR and what does it optimize?** Maximal Marginal Relevance picks the next chunk that maximizes `0.65 × relevance − 0.35 × max Jaccard similarity` to already selected parents. The app had this step until December 2026. I removed it, because it lost evidence: the scores of the reranker lie so close together that the shared words decided, and it threw out the second version of a standard when the answer was in it. On 572 questions, evidence recall rose from 0.320 to 0.352 without it ([report](../evals/reports/last-step.md)).
 
-- **Q68. Why Jaccard for MMR similarity?** It is cheap and needs no embeddings. Its weakness is that paraphrased duplicates share few exact tokens and slip through.
+- **Q68. Why Jaccard for MMR similarity?** It is cheap and needs no embeddings. Its weakness is that paraphrased duplicates share few exact tokens and slip through. It also cannot tell a useless copy from a new version of the same text, and this is why the step is gone.
 
 - **Q69. What is the Lost-in-the-Middle reordering?** Chunks are placed in the order [1, 3, 5, …, 6, 4, 2], so the strongest evidence sits at the start and end of the prompt. The motivation is the finding that models attend less to the middle of long contexts.
 
@@ -176,7 +176,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q79. Is the 0.25 threshold calibrated?** No. The blend is a heuristic, and the value was set by hand. It has been tested, though: a lower value of 0.10 let the evidence reach the model for 77 % instead of 69 % of the questions, but gave no clear gain in right answers, so 0.25 stays. **[Gap]**
 
-- **Q80. How can you see what was dropped?** The funnel's `pruned_chunks` (first five shown) lists each rejected chunk with a reason, such as `crag_below_threshold`, `mmr_diversity_filtered`, or `below_threshold`.
+- **Q80. How can you see what was dropped?** The funnel's `pruned_chunks` (first five shown) lists each rejected chunk with a reason, such as `crag_below_threshold`, `others_were_better`, or `below_threshold`.
 
 ---
 
@@ -428,7 +428,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q193. Why is the fallback embedder a risk?** If MiniLM fails to load, the hashed n-gram embedder keeps running, so cache similarity and dense ranking degrade silently. `ModelRegistry.status()` reports the backend, but query responses do not flag reduced quality. **[Gap]**
 
-- **Q194. Why is the retrieval funnel valuable?** Each stage count shows where evidence was lost (RBAC, scoring, pruning, MMR), which is the most useful debugging view for a RAG system. It also needs the concurrency fix described in Q55.
+- **Q194. Why is the retrieval funnel valuable?** Each stage count shows where evidence was lost (RBAC, scoring, pruning), which is the most useful debugging view for a RAG system. It also needs the concurrency fix described in Q55.
 
 - **Q195. Where is concurrency risk highest?** In the state that every API process keeps for itself: the BM25 index that is built again for every new document, the rate limits, and the circuit breaker's unlimited probes. The first throughput bottleneck is the reranker, because it runs one batch at a time. **[Gap]**
 

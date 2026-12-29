@@ -1,55 +1,20 @@
 """Post-Retrieval Context Optimization:
-1. Maximal Marginal Relevance (MMR) Diversity Selection (eliminates redundant chunks).
-2. Lost-in-the-Middle U-Shaped Reordering (places highest-relevance chunks at start & end of context window).
-3. Negation-Aware Consistency Check (detects polarity inversions like 'not', 'never', 'disabled').
+1. Lost-in-the-Middle U-Shaped Reordering (places highest-relevance chunks at start & end of context window).
+2. Negation-Aware Consistency Check (detects polarity inversions like 'not', 'never', 'disabled').
+
+Until December 2026 there was a third step, which preferred passages that differ from each other (MMR). It lost more
+evidence than it brought, see evals/reports/last-step.md.
 """
 
 from typing import List, Set
 
 from app.models import RetrievedChunk
-from app.retrieval.reranker import tokenize_content_words
-
 
 NEGATION_WORDS: Set[str] = {"not", "no", "never", "neither", "nor", "disabled", "cannot", "without"}
 
 
-def jaccard_similarity(text_a: str, text_b: str) -> float:
-    toks_a = set(tokenize_content_words(text_a))
-    toks_b = set(tokenize_content_words(text_b))
-    if not toks_a or not toks_b:
-        return 0.0
-    return len(toks_a & toks_b) / len(toks_a | toks_b)
-
-
 class ContextPostProcessor:
-    """Applies MMR diversity and Lost-in-the-Middle U-shaped ordering."""
-
-    def __init__(self, mmr_lambda: float = 0.65):
-        self.mmr_lambda = mmr_lambda
-
-    def select_mmr(self, candidates: List[RetrievedChunk], top_k: int) -> List[RetrievedChunk]:
-        """Selects diverse, high-relevance chunks using Maximal Marginal Relevance."""
-        if len(candidates) <= top_k:
-            return list(candidates)
-
-        remaining = list(candidates)
-        selected: List[RetrievedChunk] = [remaining.pop(0)]
-
-        while remaining and len(selected) < top_k:
-            best_idx = 0
-            best_mmr = -1e9
-            for idx, cand in enumerate(remaining):
-                rel = cand.calibrated_prob
-                max_sim = max(
-                    jaccard_similarity(cand.parent_content, sel.parent_content) for sel in selected
-                )
-                mmr_score = self.mmr_lambda * rel - (1.0 - self.mmr_lambda) * max_sim
-                if mmr_score > best_mmr:
-                    best_mmr = mmr_score
-                    best_idx = idx
-            selected.append(remaining.pop(best_idx))
-
-        return selected
+    """Applies the rule for questions with "not" and Lost-in-the-Middle U-shaped ordering."""
 
     @staticmethod
     def lost_in_the_middle_reorder(chunks: List[RetrievedChunk]) -> List[RetrievedChunk]:

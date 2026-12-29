@@ -738,4 +738,30 @@ The filters were tried on questions with known mistakes first. They rejected 188
 - **The better passage is a misleading signal for a cascade.** Questions with a weak best passage gained nothing from the larger model.
 - **A line around foreign text did not stop any more orders** than no marks at all (34% and 36%).
 
+## The last step of the search lost evidence
+
+The search ended with a step for variety (maximal marginal relevance, MMR). It chose 5 of the 10 best passages and preferred those that share few words with each other. [The report](../evals/reports/last-step.md) shows how much evidence is left after every step. No language model ran.
+
+| Evidence found | With the step | Without it | Difference (95% interval) |
+| :-- | --: | --: | :-- |
+| 48 `dev` questions | 0.698 | 0.740 | +0.042 (0.000 to 0.114), not clear |
+| 572 generated questions in everyday words | 0.320 | 0.352 | **+0.032 (0.014 to 0.052)** |
+| 34 `test` questions, asked once | 0.706 | 0.721 | +0.015 (0.000 to 0.044), not clear |
+
+- **The cause:** the scores of the reranker are often very close together, so the shared words decided. Two versions of the same standard share most of their words. The step kept one of them and threw out the other, even when the answer was in it.
+- **What changed:** the step is gone. The search returns the 5 best passages. Copies are still held back, because at most two nearly identical passages get to the reranker. The attack with copies pushes the right passage out in 0% of the tries, as before.
+- **How it was decided:** both rules were committed before their runs. In the first round, no other way of keeping copies away passed. The idea of having no step at all came from its results, so it was tested with questions that had not been measured before.
+
+**What it does not show**
+
+- **The answers on `dev` do not get better from this.** The evidence that comes back lies below the relevance limit of 0.25, so the model does not read it: 0.594 before and after.
+- The questions that decided were written by a small local model, and no person has read them all.
+- **The check in CI got worse, and its expected values were lowered:** hit rate from 0.6875 to 0.6250, evidence recall from 0.5833 to 0.5521, and `evidence_in_prompt` from 0.6458 to 0.6042. CI has no reranker, and a small substitute without any sense for meaning replaces the search model. With the real search model and no reranker, evidence recall on `dev` rises from 0.698 to 0.760 without the step. So the drop comes from the substitute, and it was accepted.
+
+**Leads from the same runs**
+
+- **The reranker may not be worth its time.** Without it, the search found about as much evidence for the `dev` questions and more for those in everyday words (0.387 instead of 0.352). But the model would also read nearly twice as many passages, and the answers were not measured.
+- **Mixing in shared words costs evidence for everyday words:** 0.393 before that step and 0.353 after it.
+- **Everyday words are the largest loss of all.** The three searches together find 0.564 of the evidence for them, and 0.904 for the generated questions in the words of the documents.
+
 What is still missing is in the [Known Gaps](../README.md#known-gaps).

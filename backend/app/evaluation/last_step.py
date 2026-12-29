@@ -23,7 +23,7 @@ from app.evaluation.model_choice import difference, verdict
 from app.models import RetrievedChunk
 from app.retrieval.reranker import tokenize_content_words
 
-SHARE = 0.65  # today: 65 % for the score of a passage, 35 % against the words that it shares with a chosen one
+SHARE = 0.65  # the old step: 65 % for the score of a passage, 35 % against the words that it shares with a chosen one
 SAME = 0.6  # a near-copy shares six of ten words with a better passage. Chosen without looking at any evidence: only
 # 16 of 2,160 pairs of passages for the dev questions are that similar, and most share one or two of ten words
 
@@ -85,7 +85,7 @@ WAYS: Dict[str, Callable[[Passages, int], List[RetrievedChunk]]] = {
     ONLY_SCORE: lambda offered, top_k: list(offered[:top_k]),
 }
 CANDIDATES = (COPIES_LAST, STRETCHED)  # of the first round, the simpler one first. ONLY_SCORE was only a yardstick
-IN_THE_APP = TODAY
+IN_THE_APP = ONLY_SCORE  # since the second round
 
 
 # --- scores ---
@@ -219,7 +219,25 @@ def _table(results: Mapping[str, Results], questions: str, groups: Mapping[str, 
     return lines
 
 
-def last_step_report(cases: Mapping[str, Sequence[Case]], top_k: int, test: Optional[Sequence[Case]] = None) -> str:
+def _with_and_without(real: Sequence[Case], none: Sequence[Case], top_k: int, groups: Mapping[str, str]) -> List[str]:
+    """The same questions, both without the last step: what does the reranker itself bring?"""
+    a, b = (measure(cases, top_k)[ONLY_SCORE] for cases in (real, none))
+    read = [[sum(one.is_relevant for one in case.offered[:top_k]) for case in cases] for cases in (real, none)]
+    lines = ["| | With the reranker | Without it | Difference |", "|---|---:|---:|---|"]
+    for text, name in (("Evidence found", "evidence_recall"), ("MRR", "mrr"), ("Evidence that reaches the model", "read")):
+        lines.append(f"| {text} | {mean(a[name]):.3f} | {mean(b[name]):.3f} | {_change(a, b, name, groups)} |")
+    average, nothing = [sum(n) / len(n) for n in read], [sum(one == 0 for one in n) for n in read]
+    return [
+        *lines,
+        f"| Passages that the model reads | {average[0]:.2f} | {average[1]:.2f} | |",
+        f"| Questions without any passage | {nothing[0]} of {len(real)} | {nothing[1]} of {len(none)} | |",
+    ]
+
+
+def last_step_report(
+    cases: Mapping[str, Sequence[Case]], top_k: int, test: Optional[Sequence[Case]] = None,
+    fallback: Optional[Mapping[str, Sequence[Case]]] = None,
+) -> str:  # fmt: skip
     groups = {case.id: case.group for part in (*cases.values(), test or ()) for case in part}
     measured = {name: measure(part, top_k) for name, part in cases.items()}
     results = {way: {name: measured[name][way] for name in cases} for way in WAYS}
@@ -298,4 +316,31 @@ def last_step_report(cases: Mapping[str, Sequence[Case]], top_k: int, test: Opti
         said = "They confirm it." if confirmed(scores[TODAY], scores[ONLY_SCORE]) else "**They do not confirm it, so the step stays.**"
         table = _table({way: {"test": scores[way]} for way in (TODAY, ONLY_SCORE)}, "test", groups)
         lines += [f"## The {len(test)} `test` questions, asked once", "", *table, "", said, ""]
+    if fallback:
+        lines += [
+            "## If the reranker is missing",
+            "",
+            "If the reranker cannot be loaded, the app scores a passage with the words that it shares with the question and "
+            "with the places in the first searches. CI also works that way. This was measured after the decision, because "
+            "the check in CI became worse. There, a small substitute without any sense for meaning replaces the search model.",
+            "",
+        ]
+        for name, part in fallback.items():
+            scores = {way: {name: values} for way, values in measure(part, top_k).items() if way in (TODAY, ONLY_SCORE)}
+            lines += [f"**The {SETS[name].replace('`', '')}**", "", *_table(scores, name, groups), ""]
+        lines += [
+            "## An open question: what does the reranker bring?",
+            "",
+            "The same runs, compared in another way. Both sides have no last step. Nobody planned this comparison, so it is a "
+            "lead and not a result.",
+            "",
+        ]
+        for name, part in fallback.items():
+            lines += [f"**The {SETS[name].replace('`', '')}**", "", *_with_and_without(cases[name], part, top_k, groups), ""]
+        lines += [
+            "More passages can bring more evidence to the model, but also more text that does not help. The two ways of "
+            "scoring share one relevance limit that was not set for both. Whether the answers get better, and whether the app "
+            "still says \"I do not know\" when it should, was not measured. That needs a language model.",
+            "",
+        ]
     return "\n".join(lines)

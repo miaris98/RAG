@@ -462,7 +462,7 @@ class HybridRetrievalEngine:
                 "parent_promoted_count": 0,
                 "reranked_pool_count": 0,
                 "crag_relevant_count": 0,
-                "mmr_selected_count": 0,
+                "returned_count": 0,
                 "pruned_chunks": [],
                 "spelling_corrections": {},
                 "substage_latencies_ms": {},
@@ -482,7 +482,7 @@ class HybridRetrievalEngine:
                 "parent_promoted_count": 0,
                 "reranked_pool_count": 0,
                 "crag_relevant_count": 0,
-                "mmr_selected_count": 0,
+                "returned_count": 0,
                 "pruned_chunks": [],
                 "spelling_corrections": {},
                 "substage_latencies_ms": substage_latencies,
@@ -697,7 +697,7 @@ class HybridRetrievalEngine:
             watch.merged, watch.threshold = list(candidates), settings.relevance_threshold
         substage_latencies["rrf_and_parent_promotion_ms"] = round((time.perf_counter() - t_rrf) * 1000.0, 3)
 
-        # 6. Stage 2: Cross-Encoder Reranking + Negation Adjustment + MMR Diversity
+        # 6. Stage 2: Cross-Encoder Reranking + Negation Adjustment
         t_rerank = time.perf_counter()
         pruned_chunks: List[Dict[str, Any]] = []
         if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
@@ -716,7 +716,9 @@ class HybridRetrievalEngine:
                 watch.reranked = [(c.chunk_id, c.calibrated_prob) for c in ranked]
             reranked = ranked[: top_k * 2]
             reranked = context_postprocessor.apply_negation_adjustment(primary_query, reranked)
-            final_chunks = context_postprocessor.select_mmr(reranked, top_k=top_k)
+            # Similar passages are limited before the reranker (poisoning.py). Doing it here again hid the evidence when it
+            # was in the second version of a document, see evals/reports/last-step.md
+            final_chunks = reranked[:top_k]
             selected_ids = {c.chunk_id for c in final_chunks}
             for cand in reranked:
                 if not cand.is_relevant:
@@ -734,7 +736,7 @@ class HybridRetrievalEngine:
                             "chunk_id": cand.chunk_id,
                             "title": cand.title,
                             "calibrated_prob": cand.calibrated_prob,
-                            "reason": "mmr_diversity_filtered",
+                            "reason": "others_were_better",
                         }
                     )
         else:
@@ -750,7 +752,7 @@ class HybridRetrievalEngine:
                             "reason": "below_threshold",
                         }
                     )
-        substage_latencies["cross_encoder_and_mmr_ms"] = round((time.perf_counter() - t_rerank) * 1000.0, 3)
+        substage_latencies["cross_encoder_ms"] = round((time.perf_counter() - t_rerank) * 1000.0, 3)
 
         # Somebody may have erased a document, or changed its rights, while this search was running
         with self._lock:
@@ -777,7 +779,7 @@ class HybridRetrievalEngine:
             "parent_promoted_count": deduped_candidates_count,
             "reranked_pool_count": len(pool),
             "crag_relevant_count": sum(1 for c in final_chunks if c.is_relevant),
-            "mmr_selected_count": len(final_chunks),
+            "returned_count": len(final_chunks),
             "pruned_chunks": pruned_chunks[:5],
             "spelling_corrections": self._corrections_to_keep(corrections, final_chunks),
             "substage_latencies_ms": substage_latencies,

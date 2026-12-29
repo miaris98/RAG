@@ -16,7 +16,6 @@ from app.retrieval import hybrid
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import PurePythonBM25Okapi, cosine_similarity, retrieval_engine
 from app.retrieval.poisoning import limit_floods, similarity
-from app.retrieval.postprocessor import context_postprocessor
 from app.retrieval.reranker import CrossEncoderReranker, tokenize_content_words
 
 TOP_K = 5
@@ -173,7 +172,7 @@ def search(question, texts, defended):
     if defended:
         candidates = limit_floods(candidates)
     ranked = CrossEncoderReranker().rerank(question, candidates[:max(TOP_K * 3, 12)], top_k=TOP_K * 2)
-    return [c.chunk_id[1:] for c in context_postprocessor.select_mmr(ranked, top_k=TOP_K)]
+    return [c.chunk_id[1:] for c in ranked[:TOP_K]]
 
 
 def measure(count, defended, trick="copies"):

@@ -26,7 +26,7 @@ SUBSTAGE_SPAN_NAMES: Dict[str, str] = {
     "bm25_search_ms": "retrieval.sparse_bm25_search",
     "entity_graph_ms": "retrieval.entity_graph_traversal",
     "rrf_and_parent_promotion_ms": "retrieval.rrf_and_parent_promotion",
-    "cross_encoder_and_mmr_ms": "retrieval.cross_encoder_and_mmr",
+    "cross_encoder_ms": "retrieval.cross_encoder",
 }
 
 
@@ -192,7 +192,7 @@ class TraceCollector:
                 elif clean_name == "hybrid_retrieval_rerank":
                     stage_attrs = {
                         "authorized": funnel.get("rbac_authorized_chunks", 0),
-                        "selected": funnel.get("mmr_selected_count", 0),
+                        "selected": funnel.get("returned_count", 0),
                     }
                 elif clean_name == "crag_grading":
                     stage_attrs = {"decision": trace_data.get("crag_decision", "sufficient")}
@@ -234,10 +234,10 @@ class TraceCollector:
                                 "rrf_pool": funnel.get("rrf_fused_pool_count", 0),
                                 "parents": funnel.get("parent_promoted_count", 0),
                             }
-                        elif sub_key == "cross_encoder_and_mmr_ms":
+                        elif sub_key == "cross_encoder_ms":
                             sub_attrs = {
                                 "relevant": funnel.get("crag_relevant_count", 0),
-                                "final_k": funnel.get("mmr_selected_count", 0),
+                                "final_k": funnel.get("returned_count", 0),
                             }
                         spans.append(
                             {
