@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Annotated, Any, Dict, List, Optional, Set, Tuple, TypedDict
+from weakref import WeakValueDictionary
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
@@ -517,7 +518,14 @@ def build_agent_graph() -> StateGraph:
 
 
 _builder = build_agent_graph()
-_one_approval_at_a_time = threading.Lock()  # so that two quick clicks do not run an action twice
+_locks: "WeakValueDictionary[str, threading.Lock]" = WeakValueDictionary()  # one for each session, as long as it is used
+_look_at_locks = threading.Lock()
+
+
+def _one_approval_at_a_time(thread_id: str) -> threading.Lock:
+    """So that two quick clicks do not run an action twice. Other sessions do not wait."""
+    with _look_at_locks:
+        return _locks.setdefault(thread_id, threading.Lock())
 
 
 # --- entry points ---
@@ -587,6 +595,7 @@ def run_agent(
     limits: Optional[Limits] = None,
 ) -> Dict[str, Any]:
     """Answers a question, or returns "needs_approval" with an action that a person has to decide on."""
+    agent_sessions.delete_expired()
     if session_id is None:
         session_id = uuid.uuid4().hex
     else:
@@ -637,8 +646,10 @@ def answer_approval(session_id: str, approval_id: str, approved: bool, caller: C
     The same decision can be sent again, for example if no answer came because the program stopped. It then continues
     where it was, or returns the result that is already there. The action never happens twice.
     """
-    with _one_approval_at_a_time:
-        change = agent_sessions.begun_change(approval_id, thread_id_of(caller, session_id)) if approved is True else None
+    agent_sessions.delete_expired()
+    thread_id = thread_id_of(caller, session_id)
+    with _one_approval_at_a_time(thread_id):
+        change = agent_sessions.begun_change(approval_id, thread_id) if approved is True else None
         if change and change.tool == "delete_document" and caller.may_write:
             return _finish_deletion(change, caller)
         try:
@@ -657,6 +668,11 @@ def answer_approval(session_id: str, approval_id: str, approved: bool, caller: C
             if not snapshot.tasks:
                 return {"status": "done", "session_id": session_id, **snapshot.values["output"]}
             again = True
+        hours = settings.agent_approval_hours
+        # An action that has begun must be finished, also much later. To decline an old one does no harm.
+        if approved is True and not change and not again and time.time() - agent_sessions.used_at(thread_id) > hours * 3_600:
+            raise ApprovalExpired(f"This approval was only valid for {hours:g} hours. Please ask again.")
+        agent_sessions.used_again(thread_id)
         # With the roles of the session, not the new ones: more roles would change the action that was shown.
         caller = replace(caller, roles=tuple(snapshot.values["roles"]))
         context = RunContext(caller, Limits(), snapshot.values["allow_web"], thread_id_of(caller, session_id))

@@ -76,6 +76,7 @@ class RAGSettings:
     agent_memory: bool = field(default_factory=lambda: os.getenv("AGENT_MEMORY", "false").lower() == "true")
     agent_sessions_db: str = field(default_factory=lambda: os.getenv("AGENT_SESSIONS_DB", "agent_sessions.sqlite"))
     agent_session_days: float = field(default_factory=lambda: float(os.getenv("AGENT_SESSION_DAYS", "30")))
+    agent_approval_hours: float = field(default_factory=lambda: float(os.getenv("AGENT_APPROVAL_HOURS", "24")))
     # Tells the agent's model what a document search can find. Titles are not listed automatically, because anyone
     # who can upload a document could then write into the instructions of the model.
     agent_documents: str = field(

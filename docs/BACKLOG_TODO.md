@@ -304,7 +304,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
 
 ### Agent and Security
 
-- [ ] **G1. Let old sessions and approvals really expire** (session expiry)
+- [x] **G1. Let old sessions and approvals really expire** (session expiry)
   - **Gap:** The README promises that a session is deleted after 30 days without use. But the agent opens the session first, and `touch` in [sessions.py](../backend/app/agent/sessions.py) sets it to "used now" before it looks for old ones. So an old session comes back to life. `answer_approval` never checks the age: a forgotten "delete this document" can still be approved months later. Without new questions nothing is deleted at all. All approvals also share one lock, so one person waits for the model of another one.
   - **Why:** The app keeps texts longer than it promises. For interviews: a check in the wrong order.
   - **Plan:**
@@ -314,6 +314,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     4. A change that has already begun must still finish after a crash.
     5. One lock for each session, with a test that two sessions do not wait for each other.
   - **Done when:** The new tests and all tests in `test_agent_crash.py` pass.
+  - **Result:** Old sessions are deleted before anybody can open them, and a yes counts for 24 hours. A no is always possible, and a change that has begun can always be finished. Two people no longer wait for each other (`test_session_expiry.py`).
   - **Effort:** small. **Risk:** low, except for step 4. **Depends on:** nothing.
 - [ ] **G2. Erase a person everywhere** (right to erasure, data minimisation)
   - **Gap:** `DELETE /people/{subject}` does not reach the tasks of other agents, because [a2a/server.py](../backend/app/a2a/server.py) only registers the erasure of documents. The MCP server also writes the name together with the question into the audit log. The README does not say that.

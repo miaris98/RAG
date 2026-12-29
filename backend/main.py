@@ -107,6 +107,7 @@ async def lifespan(app: FastAPI):
     """Prepares the signing key, and starts the RabbitMQ worker, the MCP server, the quality monitor and the export of traces."""
     zero_trust_auth.prepare()
     candidates.candidate_store.delete_expired()
+    agent_sessions.delete_expired()
     start_background_worker()
     quality.quality_monitor.enabled = True
     otel.start()

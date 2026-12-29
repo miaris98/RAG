@@ -87,9 +87,22 @@ class AgentSessions:
             return cursor.execute(sql, values).fetchall()
 
     def touch(self, thread_id: str, person: str) -> None:
-        """Notes that a session is in use, and deletes the ones that nobody used for a while."""
+        """Notes that a session is in use. Call `delete_expired` first, or an expired one comes back to life."""
         self.execute("INSERT OR REPLACE INTO session_people VALUES (?, ?)", thread_id, person)
         self.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?)", thread_id, time.time())
+
+    def used_at(self, thread_id: str) -> float:
+        rows = self.execute("SELECT used_at FROM sessions WHERE thread_id = ?", thread_id)
+        return rows[0][0] if rows else 0.0
+
+    def used_again(self, thread_id: str) -> None:
+        """Unlike `touch`, this never brings back a session that was erased a moment ago."""
+        self.execute("UPDATE sessions SET used_at = ? WHERE thread_id = ?", time.time(), thread_id)
+
+    def delete_expired(self) -> None:
+        """Deletes the sessions that nobody used for a while."""
+        if self._unused:
+            return
         oldest = time.time() - settings.agent_session_days * 86_400
         for (expired,) in self.execute("SELECT thread_id FROM sessions WHERE used_at < ?", oldest):
             self.delete(expired)
