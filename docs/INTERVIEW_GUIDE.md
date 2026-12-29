@@ -110,7 +110,6 @@ Say these before the interviewer finds them. They follow the Known Gaps list in 
 - **The monitor misses small changes** and needs 400 questions first. Alerts reach a person only if an address is set, and latency has no alert.
 - **The agent depends on the wording.** It was always right on 21 of 26 questions when they were repeated, but only on 11 when they were typed in another way ([measured](../evals/reports/agent-reliability.md)).
 - **The pipeline misses questions that need the documents and the web.** If the documents look good enough, `route_after_crag` in [nodes.py](../backend/app/agent/nodes.py) skips the web.
-- **The CI workflow has not run on GitHub yet.** Its steps were only run locally.
 - **CI does not test the real models.** It uses substitutes for embeddings and reranking and no language model, so it can miss a drop in answer quality ([edd.yml](../.github/workflows/edd.yml)).
 
 ### Changes for production scale

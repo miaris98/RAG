@@ -234,7 +234,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q104. What does the CI gate assert?** `evaluate.py gate` measures retrieval on the NIST corpus and fails if a metric drops more than 0.02 below `evals/ci_baseline.json`, or if a user gets a document that their roles do not allow. The smoke test also needs HitRate@3 and MRR@3 of at least 0.9. CI uses stand-ins for the models, so it catches broken code but not a worse model. **[Gap]**
 
-- **Q105. What else does the CI workflow run?** On Python 3.12 with Ubuntu: a scan of the whole Git history for keys, syntax checks, `pytest`, and a test of the alert rule in the real Prometheus engine. It has not run on GitHub yet, because the branch was not pushed. **[Gap]**
+- **Q105. What else does the CI workflow run?** On Python 3.12 with Ubuntu: a scan of the whole Git history for keys, syntax checks, `pytest`, and a test of the alert rule in the real Prometheus engine. Its first run on GitHub with these steps, on 2026-12-29, passed: 1,886 tests, and 6 were skipped.
 
 - **Q106. How many tests are there?** 336 test functions in 45 files. Some run with several inputs, so `pytest` reports 454 tests.
 

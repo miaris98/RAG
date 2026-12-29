@@ -48,7 +48,6 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **The agent depends on the wording.** It answered 21 of 26 questions right every time when they were repeated in the same words. With typing errors or other small changes it was only 11 ([measured](evals/reports/agent-reliability.md)).
 - **The app uses no fine-tuned model.** A grader and a reranker were trained with QLoRA and LoRA, but neither earned its place ([results](docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora)).
 - **CI does not test the real embedding and reranking models, or any language model.** Its retrieval gate uses real documents and questions, but simple built-in substitutes for the models. It catches broken code, not a worse model.
-- **The GitHub workflow has not run on GitHub yet.** Its steps were only run locally.
 - **No real user has taken part in an A/B test yet.** The method is checked with simulated traffic only. In the web UI, one browser counts as one user, so a person with two browsers counts twice. One test can run at a time.
 - **Drift is measured only after 400 questions,** and a small change is missed. Each API process counts for itself, and after a restart it needs 200 new questions.
 - **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself is down, no message comes.
