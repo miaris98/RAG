@@ -13,7 +13,11 @@
       "revision": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
       "licence": "Apache-2.0",
       "used_for": "Reranks the passages",
-      "files": {"model.safetensors": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae"}
+      "files": {
+        "model.safetensors": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae",
+        "onnx/model.onnx": "5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a",
+        "onnx/model_qint8_avx512_vnni.onnx": "3573b6b9593cb2f75987a31815d409ca3dd8808629118fd20451bb1a5d90cec7"
+      }
     },
     "cross-encoder/nli-deberta-v3-xsmall": {
       "source": "huggingface",

@@ -208,8 +208,10 @@ def test_a_switch_waits_for_the_last_vector(models, monkeypatch):
     assert model_move.switch()["in_use"] == NEW
 
 
-def test_questions_go_before_the_new_vectors(models):
+@pytest.mark.parametrize("places", [1, 4])
+def test_questions_go_before_the_new_vectors(models, monkeypatch, places):
     """Both need the processor. Without a turn for each, searches were twice as slow during a move."""
+    monkeypatch.setattr(ModelRegistry.reranker_gate, "places", places)  # 4: the reranker takes four questions at once
     library()
     with ModelRegistry.reranker_gate.use():  # a question is being answered
         model_move.begin(NEW)

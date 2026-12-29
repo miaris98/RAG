@@ -4,7 +4,7 @@
  "specVersion": "1.7",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-28T09:44:10Z",
+  "timestamp": "2026-12-29T18:28:21Z",
   "component": {
    "type": "application",
    "bom-ref": "app",
@@ -54,6 +54,14 @@
     {
      "alg": "SHA-256",
      "content": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "5d3e70fd0c9ff14b9b5169a51e957b7a9c74897afd0a35ce4bd318150c1d4d4a"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "3573b6b9593cb2f75987a31815d409ca3dd8808629118fd20451bb1a5d90cec7"
     }
    ],
    "licenses": [
@@ -863,14 +871,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/annotated-types@0.8.0",
+   "bom-ref": "pkg:pypi/annotated-types@0.9.0",
    "name": "annotated-types",
-   "version": "0.8.0",
-   "purl": "pkg:pypi/annotated-types@0.8.0",
+   "version": "0.9.0",
+   "purl": "pkg:pypi/annotated-types@0.9.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+     "content": "aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0"
     }
    ],
    "licenses": [
@@ -1368,14 +1376,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/fastapi@0.169.0",
+   "bom-ref": "pkg:pypi/fastapi@0.170.3",
    "name": "fastapi",
-   "version": "0.169.0",
-   "purl": "pkg:pypi/fastapi@0.169.0",
+   "version": "0.170.3",
+   "purl": "pkg:pypi/fastapi@0.170.3",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "c612853cb48e34377e462428547401d35ed688141ee16ad574d84bf66db5cfa2"
+     "content": "1bc7bfcd9fdc0eea8817a9e97b1eb4dddbe0fa0fd1518e6635eb38e2412655f9"
     }
    ],
    "licenses": [
@@ -1418,6 +1426,32 @@
     },
     {
      "name": "frontend",
+     "value": "needed by a package"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/flatbuffers@26.12.11",
+   "name": "flatbuffers",
+   "version": "26.12.11",
+   "purl": "pkg:pypi/flatbuffers@26.12.11",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "name": "Apache 2.0"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
      "value": "needed by a package"
     }
    ]
@@ -1722,14 +1756,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/httpcore2@2.18.2",
+   "bom-ref": "pkg:pypi/httpcore2@2.18.4",
    "name": "httpcore2",
-   "version": "2.18.2",
-   "purl": "pkg:pypi/httpcore2@2.18.2",
+   "version": "2.18.4",
+   "purl": "pkg:pypi/httpcore2@2.18.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "cd1679a427a9ae15145b8c5489d38f1a2e3eaf800c6172ad5047c4eb0fececf9"
+     "content": "e9f94085143ae194800c2bc0278a4be9e313cab3924ee456471f3fd05145cc4e"
     }
    ],
    "licenses": [
@@ -1808,21 +1842,19 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/httpx2@2.18.2",
+   "bom-ref": "pkg:pypi/httpx2@2.18.4",
    "name": "httpx2",
-   "version": "2.18.2",
-   "purl": "pkg:pypi/httpx2@2.18.2",
+   "version": "2.18.4",
+   "purl": "pkg:pypi/httpx2@2.18.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "fd5a5442460e9ee9ca8c20cb8a804353a6405b53ede0deb63eecc530e357acc9"
+     "content": "4927c24567c854a0dc8b36fdfad0c112145d201b6471da55e033bb12a1a7f689"
     }
    ],
    "licenses": [
     {
-     "license": {
-      "id": "BSD-3-Clause"
-     }
+     "expression": "BSD-3-Clause AND MIT"
     }
    ],
    "properties": [
@@ -2504,14 +2536,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/langsmith@0.18.3",
+   "bom-ref": "pkg:pypi/langsmith@0.18.4",
    "name": "langsmith",
-   "version": "0.18.3",
-   "purl": "pkg:pypi/langsmith@0.18.3",
+   "version": "0.18.4",
+   "purl": "pkg:pypi/langsmith@0.18.4",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "fd99931696dc588e0272f9fe71d50af503b6da11ad8cb8f1b75f7a3b791149a2"
+     "content": "d4cb24d7eaccd1f00d99a660c88fe96764761b04299c9e8c93c643e4bb945776"
     }
    ],
    "licenses": [
@@ -2849,7 +2881,27 @@
     {
      "name": "backend",
      "value": "required"
-    },
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/numpy@2.6.0",
+   "name": "numpy",
+   "version": "2.6.0",
+   "purl": "pkg:pypi/numpy@2.6.0",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "9c1737987e8ec612b39a357447e3a6a4d5dbb385b05aa234ea913b2dacd3ecf4"
+    }
+   ],
+   "licenses": [
+    {
+     "expression": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0"
+    }
+   ],
+   "properties": [
     {
      "name": "frontend",
      "value": "needed by a package"
@@ -3215,6 +3267,32 @@
     {
      "name": "backend",
      "value": "needed by a package"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/onnxruntime@1.32.0",
+   "name": "onnxruntime",
+   "version": "1.32.0",
+   "purl": "pkg:pypi/onnxruntime@1.32.0",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "99e1074c4b2197accd5073052a465361be17b89c093b8ffb6e6bd8f986c52df8"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "name": "MIT License"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
+     "value": "required"
     }
    ]
   },
@@ -3618,14 +3696,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/primp@2.0.3",
+   "bom-ref": "pkg:pypi/primp@2.1.0",
    "name": "primp",
-   "version": "2.0.3",
-   "purl": "pkg:pypi/primp@2.0.3",
+   "version": "2.1.0",
+   "purl": "pkg:pypi/primp@2.1.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "a3213d141339b5fe8c3a774b77ecde1c67078db5539efa11ea5e04db4aa313f7"
+     "content": "3f13156881f42fcff031398ef036691e3dad36fc6ccd9878a971d982d0ad758d"
     }
    ],
    "licenses": [
@@ -4166,14 +4244,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/regex@2026.12.28",
+   "bom-ref": "pkg:pypi/regex@2026.12.31",
    "name": "regex",
-   "version": "2026.12.28",
-   "purl": "pkg:pypi/regex@2026.12.28",
+   "version": "2026.12.31",
+   "purl": "pkg:pypi/regex@2026.12.31",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "30d137b63e16587cc1e69596941783b0e04060a793e55e80371373393105ab0d"
+     "content": "70cfa94325327d32cc77c21002004895ca8ed224819300c344897cff86b3dd92"
     }
    ],
    "licenses": [
@@ -4618,14 +4696,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/sse-starlette@4.0.4",
+   "bom-ref": "pkg:pypi/sse-starlette@5.0.0",
    "name": "sse-starlette",
-   "version": "4.0.4",
-   "purl": "pkg:pypi/sse-starlette@4.0.4",
+   "version": "5.0.0",
+   "purl": "pkg:pypi/sse-starlette@5.0.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "9e4527f9aa94b8ed73c41ebec1dc7be34c8558d03b3088a0dc4fa06b8b1853ca"
+     "content": "b661fdea3bca44a2f5e3c0bfdcdab74437ae2562351e65dd14322acbe27608fd"
     }
    ],
    "licenses": [
@@ -4798,7 +4876,7 @@
    "properties": [
     {
      "name": "backend",
-     "value": "needed by a package"
+     "value": "required"
     }
    ]
   },
@@ -4992,14 +5070,14 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:pypi/typer@0.30.1",
+   "bom-ref": "pkg:pypi/typer@0.31.0",
    "name": "typer",
-   "version": "0.30.1",
-   "purl": "pkg:pypi/typer@0.30.1",
+   "version": "0.31.0",
+   "purl": "pkg:pypi/typer@0.31.0",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "598887a1a4367d0d2ff3d94006e35a60acd410a6911c63d1df4250e70391b0bd"
+     "content": "682aa9814dfd4ded6cea33343fcdf0a590bcd8936b7d8b2f3f84a1ce07021a8c"
     }
    ],
    "licenses": [

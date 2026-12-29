@@ -9,6 +9,7 @@
   python scripts/search_study.py sparse     BM25 against two learned sparse models
   python scripts/search_study.py late       the reranker against a late-interaction model (ColBERT)
   python scripts/search_study.py embedders  the embedding model against four other small ones
+  python scripts/search_study.py rerankers  six ways to run the reranker (needs onnxruntime, and TEI for --cpu and --gpu)
 
 All but `fetch` need the real embedding model and reranker. No language model runs, and nothing in the app
 changes: what is replaced, is replaced in this process only.
@@ -18,7 +19,9 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
+from statistics import median
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -38,6 +41,7 @@ END_VARIANTS = (
     ("PCA to 128 numbers, float", 1), ("first 64 numbers, float", 1), ("PCA to 64 numbers, float", 1),
 )
 REPEATABLE = {"PYTHONHASHSEED": "0"}  # the search loops over sets
+PYTORCH = {"RERANKER": "cross-encoder"}  # what "today" meant when these studies ran
 
 
 def log(message: str) -> None:
@@ -411,14 +415,15 @@ def fetch(args) -> int:
 class Bench:
     """The app with all passages, and the questions as it asks them."""
 
-    def __init__(self):
+    def __init__(self, split: str = "dev", **environment: str):
+        os.environ.update(environment)
         version = prepare()
         from app.agent.graph import _build_initial_state
         from app.agent.nodes import analyze_and_expand_query
         from app.retrieval.embeddings import ModelRegistry
         from app.retrieval.hybrid import retrieval_engine
 
-        self.engine, self.models, self.questions = retrieval_engine, ModelRegistry, load_questions("dev")
+        self.engine, self.models, self.questions = retrieval_engine, ModelRegistry, load_questions(split)
         self.groups = {question.id: question.group for question in self.questions}
         self.reranker = ModelRegistry.get_reranker()
         ModelRegistry._reranker = RememberingReranker(self.reranker)
@@ -548,7 +553,7 @@ def sparse(args) -> int:
 
 
 def late(args) -> int:
-    bench = Bench()
+    bench = Bench(**PYTORCH)
     import numpy as np
 
     from app.config import settings
@@ -654,6 +659,141 @@ def late(args) -> int:
     return save("late-interaction-dev.md", text)
 
 
+def confirm_the_reranker() -> int:
+    """Asks the test questions, which had no part in the decision, with PyTorch and with the winner."""
+    bench = Bench("test", **PYTORCH)
+    from app.config import settings
+    from app.evaluation import reranker_ways as study
+    from app.retrieval.onnx_reranker import SMALL, OnnxReranker
+
+    old = bench.ask()["evidence_recall"]
+    bench.models._reranker = OnnxReranker(settings.reranker_model, SMALL)
+    new = bench.ask()["evidence_recall"]
+    path = EVALS_DIR / "reports" / "reranker-ways.md"
+    return save(path.name, study.with_confirmation(
+        path.read_text(encoding="utf-8"), study.Way("PyTorch", 0, 0, old), study.Way("ONNX, 8 bits", 0, 0, new), bench.groups
+    ))  # fmt: skip
+
+
+def rerankers(args) -> int:
+    """Six ways to rerank. The two services must run already, see the plan of specification 003."""
+    if args.test:
+        return confirm_the_reranker()
+    bench = Bench(**PYTORCH)
+    import threading
+
+    import load_test
+    from app.config import settings
+    from app.evaluation import model_choice as mc
+    from app.evaluation import reranker_ways as study
+    from app.evaluation import study_models
+    from app.retrieval.onnx_reranker import AT_ONCE, EXACT, SMALL, OnnxReranker
+
+    old, watches = bench.models._reranker, {}
+    today_scores = bench.ask(watches=watches)
+    pairs, now = list(old._known), dict(old._known)
+    pools = [
+        [(bench.states[number]["expanded_queries"][0].strip(), chunk.content) for chunk in watch.pool] for number, watch in watches.items()
+    ]
+    best = lambda seen: {number: [name for name, _ in watch.reranked[: experiment.TOP_K]] for number, watch in seen.items()}
+    log(f"{len(pools)} questions, {len(pairs)} pairs")
+
+    def limited(places, model):
+        def predict(pool):
+            with places:
+                return model.predict(pool)
+
+        return predict
+
+    onnx, onnx_memory, places = {}, {}, threading.Semaphore(AT_ONCE)
+    for name, file in (("ONNX, 32 bits", EXACT), ("ONNX, 8 bits", SMALL)):
+        before = load_test.private_megabytes()
+        model = OnnxReranker(settings.reranker_model, file)
+        onnx[name] = (model, limited(places, model))
+        study.questions_per_second(onnx[name][1], pools, seconds=3)  # several questions need more memory than one
+        onnx_memory[name] = load_test.private_megabytes() - before
+    late_model = study_models.LateModel(mc.LATE_MODEL)
+    late = mc.LateReranker(late_model)
+    late.prepare(text for _, text in pairs)
+    late.turn = mc.same_range(late.predict(pairs), [float(now[pair]) for pair in pairs])
+
+    # PyTorch and its tokenizer take one question at a time, as in the app
+    models = {"PyTorch (today)": (bench.reranker, limited(threading.Lock(), bench.reranker), 0, 93.0)}
+    models.update({name: (*both, 0, onnx_memory[name]) for name, both in onnx.items()})
+    for name, address, parts, container in (("TEI, processor", args.cpu, 1, "rag-tei-cpu"), ("TEI, graphics card", args.gpu, 2, "rag-tei-gpu")):
+        if address:
+            service = study_models.ServiceReranker(address)
+            models[name] = (service, service.predict, parts, _memory_of(container))
+    left_out = [] if args.cpu else [
+        "**TEI on the processor was only in the first run.** It answered 1.8 questions per second with the scores of PyTorch. Docker "
+        "and the study together need too much memory for this laptop."
+    ]  # fmt: skip
+    models["ColBERT"] = (late, limited(threading.Lock(), late), 0, late_model.megabytes + late_model.stored_megabytes(bench.texts))
+    models["No reranker"] = (None, None, 0, 0.0)
+
+    timed = {name: call for name, (_, call, _, _) in models.items() if call}
+    alone = mc.milliseconds(timed, pools[:: 2 if args.pause else 1], rounds=1)
+    log(f"alone: {alone}")
+    speeds = {name: [] for name in timed}
+    for turn in range(3):  # the ways take turns, so that a hot computer affects all of them
+        for name in list(timed)[:: -1 if turn % 2 else 1]:
+            time.sleep(args.pause)
+            speeds[name].append(study.questions_per_second(timed[name], pools, seconds=args.seconds))
+            log(f"round {turn + 1}, {name}: {speeds[name][-1]:.1f} per second")
+    log(f"questions per second: { {name: [round(one, 1) for one in seen] for name, seen in speeds.items()} }")
+
+    rows = []
+    for name, (model, _, parts, megabytes) in models.items():
+        if name == "PyTorch (today)":
+            scores, seen, largest = today_scores, watches, None
+        else:
+            seen, bench.models._reranker = {}, model
+            try:
+                scores = bench.ask(watches=seen)
+            finally:
+                bench.models._reranker = old
+            same_scale = model is not None and model is not late
+            largest = max(abs(one - float(now[pair])) for one, pair in zip(model.predict(pairs), pairs)) if same_scale else None
+        same = sum(set(best(seen)[number]) == set(names) for number, names in best(watches).items()) / len(watches)
+        rows.append(study.Way(
+            name, median(speeds[name]) if name in speeds else float("inf"), parts, scores["evidence_recall"], alone.get(name, 0.0),
+            megabytes, same, largest, needs_answers=model is None,
+        ))  # fmt: skip
+        log(f"{name}: {rows[-1].speed:.1f} per second, recall {sum(rows[-1].recall.values()) / len(rows[-1].recall):.3f}, same {same:.0%}")
+    import pickle
+
+    if args.keep:
+        args.keep.write_bytes(pickle.dumps((rows, bench.groups)))
+    return save("reranker-ways.md", study.report(rows, bench.groups, [
+        f"The {len(pools)} `dev` questions that the documents answer, each with the {max(map(len, pools))} passages that the search hands to the reranker.",
+        "Speed: the reranking alone, without the rest of the search. Eight callers send the next question as soon as they have an "
+        f"answer. The median of three rounds of {args.seconds:g} seconds.",
+        "One laptop with 4 cores (8 threads) and a small graphics card (RTX 3050 with 4 GB).",
+        "PyTorch and ColBERT take one question at a time, because their tokenizer does not allow more. The app does the same.",
+        f"ONNX takes {AT_ONCE} questions at a time, and one passage after the other. The app does the same.",
+        "The memory of a service is that of its whole container. PyTorch itself is not counted, because the search model needs it too. "
+        "That of ONNX was read after eight callers had used it for 3 seconds.",
+        "**This is the second run, and the first one chose the same way.** It gave ONNX all 15 passages of a question at once. With 8 "
+        "bits it answered 6.2 questions per second, and four questions at a time let its memory grow to 1,116 MB. The first report "
+        "said 170 MB, because it had only looked at one question at a time.",
+        "ColBERT has the vectors of all passages ready. Its scores were moved to the range of the old ones.",
+        *left_out,
+        *([] if args.gpu else [
+            "**TEI on the graphics card is missing.** The computer crashed during the first run of this comparison. The likely "
+            "trigger was a mistake in the study, which used up the memory. It is repaired, but the card was left out to be "
+            "careful. The language model needs it anyway.",
+        ]),
+    ]))  # fmt: skip
+
+
+def _memory_of(container: str) -> float:
+    import subprocess
+
+    said = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", container], capture_output=True, text=True)
+    amount = said.stdout.split("/")[0].strip()
+    return float(amount[:-3]) * (1024 if amount.endswith("GiB") else 1)
+
+
 def embedders(args) -> int:
     bench = Bench()
     import numpy as np
@@ -735,11 +875,19 @@ def main() -> int:
         (sparse, "compare BM25 with learned sparse models"),
         (late, "compare the reranker with late interaction"),
         (embedders, "compare small embedding models"),
+        (rerankers, "compare six ways to run the reranker"),
     ):
         commands.add_parser(function.__name__, help=help_text).set_defaults(function=function)
     commands.choices["disagreements"].add_argument(
         "--test", action="store_true", help="also use the test pairs, once, and write the report"
     )
+    ways = commands.choices["rerankers"]
+    ways.add_argument("--test", action="store_true", help="only ask the test questions, once, and add them to the report")
+    ways.add_argument("--cpu", help="address of TEI on the processor, in the container rag-tei-cpu")
+    ways.add_argument("--gpu", help="address of TEI on the graphics card, in the container rag-tei-gpu")
+    ways.add_argument("--seconds", type=float, default=6.0, help="how long each way is measured in each of three rounds")
+    ways.add_argument("--pause", type=float, default=0.0, help="seconds of rest before each measurement, so that a laptop cools down")
+    ways.add_argument("--keep", type=Path, help="also save the raw numbers here")
     commands.choices["copies"].add_argument("--test", action="store_true", help="also ask the test questions, once")
     args = parser.parse_args()
     if os.environ.get("PYTHONHASHSEED") != REPEATABLE["PYTHONHASHSEED"]:

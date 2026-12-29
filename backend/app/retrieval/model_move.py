@@ -139,7 +139,7 @@ class ModelMove:
         for start in range(0, len(chunks), BATCH):
             part = chunks[start : start + BATCH]
             beginnings = self._engine.beginnings(part)
-            with ModelRegistry.reranker_gate.use(urgent=False):
+            with ModelRegistry.reranker_gate.use(urgent=False, alone=True):
                 vectors = vectors_for(part, beginnings, space.embedder)
             self._engine.keep_in(space, part, vectors)
 

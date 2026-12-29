@@ -12,10 +12,10 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Step 2: The reranker
 
-- [ ] **S04** Checks if TEI loads the reranker, and if its scores are the same
-- [ ] **S05** Compares the six ways: time, searches per second, memory, evidence. For the way without a reranker also answers and refusals
-- [ ] **S06** Builds in the winner, with a limit for the waiting time and the order of the first stage as a way out
-- [ ] **S07** Repeats the load test
+- [x] **S04** Checks if TEI loads the reranker, and if its scores are the same. It does, and they are (`test_reranker_ways.py`, [report](../../evals/reports/reranker-ways.md))
+- [x] **S05** Compares the six ways: time, searches per second, memory, evidence (`test_reranker_ways.py`). TEI on the graphics card is missing. The answers without a reranker were not compared, because the rule had already ruled that way out
+- [x] **S06** Builds in the winner, with a limit for the waiting time and the order of the first stage as a way out (`test_onnx_reranker.py`)
+- [x] **S07** Repeats the load test. 4 searches per second instead of 1.5, but only 35 % in time at 6 (`test_load_measurement.py`, [report](../../evals/reports/load-test.md))
 
 ## Step 3: The new Milvus
 

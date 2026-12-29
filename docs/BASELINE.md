@@ -490,7 +490,7 @@ The results stayed the same: the old and the new code found the same passages fo
 
 - **What was wrong:** one lock covered the whole search, so searches waited for each other and for every document that was added. The web server was also blocked while it embedded a document, so even the health check got no answer.
 - **What changed:** a search reads a snapshot of the index that never changes. Adding a document builds a new one and swaps it in. The embedding model takes a document in small parts and lets waiting questions go first.
-- **What is the limit now:** the reranker needs about 450 ms for each search and works on one at a time. More threads would not help on this processor.
+- **What was the limit then:** the reranker needed about 450 ms for each search and worked on one at a time. [Specification 003](#specification-003-a-faster-reranker) changed that.
 
 ### Poisoned documents
 
@@ -776,8 +776,35 @@ The search ended with a step for variety (maximal marginal relevance, MMR). It c
 
 **Leads from the same runs**
 
-- **The reranker may not be worth its time.** Without it, the search found about as much evidence for the `dev` questions and more for those in everyday words (0.387 instead of 0.352). But the model would also read nearly twice as many passages, and the answers were not measured.
+- **The reranker may not be worth its time.** Without it, the search found about as much evidence for the `dev` questions and more for those in everyday words (0.387 instead of 0.352). But the model would also read nearly twice as many passages, and the answers were not measured. It now needs less than half of that time, see [below](#specification-003-a-faster-reranker).
 - **Mixing in shared words costs evidence for everyday words:** 0.393 before that step and 0.353 after it.
 - **Everyday words are the largest loss of all.** The three searches together find 0.564 of the evidence for them, and 0.904 for the generated questions in the words of the documents.
+
+## Specification 003: A Faster Reranker
+
+Steps 1 and 2 of [specification 003](../specs/003-scale-out/spec.md) are done. The aim is more than one API process, and the slowest part of a search came first. The rule for the choice was committed before the run ([all six ways](../evals/reports/reranker-ways.md)).
+
+| | PyTorch, one question at a time | ONNX with 8-bit numbers, four at a time |
+| :-- | --: | --: |
+| Reranking alone, eight people ask | 2.3 questions per second | 10.7 |
+| One whole search alone | 0.50 s | 0.27 s |
+| Highest rate with 95 % of the answers within 2 seconds | 1.5 per second | 4 per second |
+| In time at 6 searches per second | not tested, 23 % at 2.5 | **35 %** |
+| Evidence found, 48 `dev` questions | 0.740 | 0.740 |
+| Evidence found, 34 `test` questions, asked once | 0.721 | 0.750 |
+| Memory of one API process | 1,441 MB | 1,267 MB |
+
+It is the same model from the same owner in another file. 81 % of the questions get exactly the same passages as before.
+
+If too many questions wait, a search gives up on the reranker after one second (`RERANKER_WAIT_MS`). It then keeps the order of the first searches, and the trace says so. `RERANKER=cross-encoder` brings the old way back. A processor without the VNNI instructions gets the file with 32-bit numbers, which gives exactly the old scores and answers 5.4 questions per second.
+
+**What did not work**
+
+- **The goal of 6 searches per second is missed with one process.** The specification expects it from two, so it is measured again at the end.
+- **The first report was wrong about the memory.** It said 170 MB for ONNX, because it had only looked at one question at a time. With four at a time, it grew to 1.1 GB. The reason was the batch: the texts are filled up to the longest one, and the library keeps the memory of its largest batch. Now the passages go through one by one, which is also faster on a processor.
+- **In a batch, the 8-bit model gave a passage another score, depending on its neighbours.** One by one, this cannot happen.
+- **Moving to another embedding model ran against the questions for a while.** It used to wait for the only place at the reranker. With four places it no longer waited, and a test found that before the commit. The move now waits until all places are free.
+- **TEI, the usual server for such models, was slower on this processor** (1.8 questions per second). It was not measured on the graphics card, because the computer crashed during the first run.
+- **The brake has moved.** At 6 searches per second, the questions now wait longest for their own vectors, because the search model still takes one at a time.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).

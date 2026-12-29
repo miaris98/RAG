@@ -70,7 +70,8 @@ def test_every_model_has_a_fixed_version_a_licence_and_the_hash_of_its_weights()
         assert facts["files"] and all(SHA256.match(value) for value in facts["files"].values()), name
 
 
-def test_the_app_loads_exactly_the_listed_versions(monkeypatch):
+@pytest.mark.parametrize("reranker", ["onnx", "cross-encoder"])
+def test_the_app_loads_exactly_the_listed_versions(monkeypatch, reranker):
     """Without a version, the library takes the newest files, so the owner of the model could change the app."""
     from app.guardrails import security
     from app.retrieval.embeddings import ModelRegistry
@@ -91,10 +92,15 @@ def test_the_app_loads_exactly_the_listed_versions(monkeypatch):
         "langchain_huggingface": {"HuggingFaceEmbeddings": embeddings},
         "sentence_transformers": {"CrossEncoder": Detector.from_pretrained},
         "gliner": {"GLiNER": Detector},
+        "huggingface_hub": {"hf_hub_download": lambda name, file, revision=None: Detector.from_pretrained(name, revision) and file},
+        "onnxruntime": {"InferenceSession": lambda file, providers: object()},
+        "tokenizers": {"Tokenizer": SimpleNamespace(from_file=lambda file: SimpleNamespace(enable_truncation=lambda longest: None, no_padding=lambda: None))},
     }
     for name, content in libraries.items():
         monkeypatch.setitem(sys.modules, name, SimpleNamespace(**content))
     monkeypatch.setattr(settings, "enable_gliner_pii", True)
+    monkeypatch.setattr(settings, "reranker", reranker)
+    monkeypatch.setattr(ModelRegistry, "reranker_gate", ModelRegistry.reranker_gate.__class__())
     for field in ("_embeddings", "_reranker"):
         monkeypatch.setattr(ModelRegistry, field, None)
     for field in ("_embeddings_backend", "_reranker_backend"):
@@ -104,6 +110,7 @@ def test_the_app_loads_exactly_the_listed_versions(monkeypatch):
 
     ModelRegistry.get_embeddings(), ModelRegistry.get_reranker()
     security._GlinerPIIRegistry.get_model()
+    assert ModelRegistry._reranker_backend.startswith({"onnx": "ONNX", "cross-encoder": "CrossEncoder"}[reranker])
     names = (settings.embedding_model, settings.reranker_model, settings.pii_model_name)
     assert loaded == {name: supply_chain.model(name)["revision"] for name in names}
 

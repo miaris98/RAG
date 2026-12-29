@@ -1,0 +1,94 @@
+{
+ "rates": [
+  {
+   "rate": 1,
+   "sent": 24,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 0.8,
+   "p50": 0.2606348748322702,
+   "p95": 0.46552231566306457
+  },
+  {
+   "rate": 1.5,
+   "sent": 33,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 1.1,
+   "p50": 0.30693543020416314,
+   "p95": 0.5824972656730267
+  },
+  {
+   "rate": 2,
+   "sent": 59,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 1.9666666666666666,
+   "p50": 0.30617560742437533,
+   "p95": 0.5826499273623433
+  },
+  {
+   "rate": 2.5,
+   "sent": 86,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 2.8666666666666667,
+   "p50": 0.34122699138240264,
+   "p95": 0.6032279124168589
+  },
+  {
+   "rate": 3,
+   "sent": 80,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 2.6666666666666665,
+   "p50": 0.32343655689265205,
+   "p95": 0.6840816901742688
+  },
+  {
+   "rate": 4,
+   "sent": 121,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 4.033333333333333,
+   "p50": 0.41040178223753543,
+   "p95": 0.7042611304923181
+  },
+  {
+   "rate": 6,
+   "sent": 202,
+   "failed": 0,
+   "in_time": 0.3465346534653465,
+   "good_per_second": 2.3333333333333335,
+   "p50": 2.6909396575857976,
+   "p95": 6.889887031671183
+  }
+ ],
+ "adding": {
+  "seconds": 17.771426999999676,
+  "in_time": 1.0,
+  "search_p95": 0.8302897822359654,
+  "search_max": 0.9422086821807341,
+  "health_max": 0.1731296903839521
+ },
+ "goal": 2.0,
+ "passages": 5167,
+ "cores": 8,
+ "parts": {
+  "cross_encoder_ms": 183.44645,
+  "dense_search_ms": 26.35975,
+  "bm25_search_ms": 22.91695,
+  "entity_graph_ms": 22.27465,
+  "rbac_prefilter_ms": 5.12965,
+  "other": 5.003554999766038,
+  "rrf_and_parent_promotion_ms": 2.5605
+ },
+ "alone": 20,
+ "memory": {
+  "Python and the app": 338.5078125,
+  "Search model": 686.99609375,
+  "Reranker": 50.3203125,
+  "Passages, vectors, keyword search and entity graph": 145.56640625,
+  "The first 20 searches": 45.72265625
+ }
+}

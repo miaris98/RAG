@@ -37,7 +37,7 @@ flowchart LR
 Found by a code review in December 2026 and not fixed yet. Where another section of this README says otherwise, this list is correct.
 
 - **Only the dense search runs in Milvus.** The keyword search, the entity graph and a copy of all passages are in the memory of every API process. So the memory of one process still limits the size of the corpus, and a document added by one process is found by another one only after its restart.
-- **One API process takes only about 1.5 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). The reranker is the limit, because it works on one search at a time.
+- **One API process takes about 4 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). At 6 per second only 35 % are in time. A second process is not safe yet, see [specification 003](specs/003-scale-out/spec.md).
 - **Questions in everyday words find much less.** For 572 generated questions of this kind, the first searches found 0.56 of the evidence, and 0.90 for questions in the words of the documents ([measured](evals/reports/last-step.md)).
 - **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later. Backups, logs of other programs and what was already sent to Langfuse are not covered. The audit log keeps the title.
 - **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory.

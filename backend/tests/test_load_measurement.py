@@ -60,6 +60,7 @@ def test_the_report_says_which_part_of_a_search_takes_the_time():
     text = load_report({"after": old, "now": {**old, "parts": parts, "memory": memory}})
     assert "| Reranker | 400 ms | 80% |" in text and "| Search model | 300 MB |" in text
     assert "| Together | 900 MB |" in text
+    assert "- after: " in text.split("## While")[0].split("The names")[1], "a reader must know what each version is"
     assert "Where the time goes" not in load_report({"after": old}), "the older runs did not measure it"
 
 

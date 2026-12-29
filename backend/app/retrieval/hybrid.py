@@ -698,7 +698,7 @@ class HybridRetrievalEngine:
         substage_latencies["rrf_and_parent_promotion_ms"] = round((time.perf_counter() - t_rrf) * 1000.0, 3)
 
         # 6. Stage 2: Cross-Encoder Reranking + Negation Adjustment
-        t_rerank = time.perf_counter()
+        t_rerank, reranker_given_up = time.perf_counter(), False
         pruned_chunks: List[Dict[str, Any]] = []
         if mode in ("hybrid_rerank", "hybrid_graph_rerank"):
             pool_limit = max(top_k * 3, 12)
@@ -710,7 +710,7 @@ class HybridRetrievalEngine:
                     budget, "reranker", lambda: self._reranker.rerank(primary_query, own, top_k=len(own)), share=HALF
                 )
             except OutOfTime:
-                ranked = pool
+                ranked, reranker_given_up = pool, True
             if watch is not None:
                 watch.pool, watch.pool_limit, watch.threshold = pool, pool_limit, self._reranker.relevance_threshold
                 watch.reranked = [(c.chunk_id, c.calibrated_prob) for c in ranked]
@@ -778,6 +778,7 @@ class HybridRetrievalEngine:
             "rrf_fused_pool_count": raw_candidates_count,
             "parent_promoted_count": deduped_candidates_count,
             "reranked_pool_count": len(pool),
+            "reranker_given_up": reranker_given_up,
             "crag_relevant_count": sum(1 for c in final_chunks if c.is_relevant),
             "returned_count": len(final_chunks),
             "pruned_chunks": pruned_chunks[:5],

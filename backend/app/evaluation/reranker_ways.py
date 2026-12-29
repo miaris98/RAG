@@ -24,6 +24,7 @@ from app.evaluation.model_choice import difference, verdict
 LARGEST_LOSS = 0.05
 ENOUGH = 0.8  # of the speed of the fastest way
 CALLERS = 8
+CONFIRMED = "\n## Once more with the test questions\n"
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,20 @@ def questions_per_second(
     if errors:
         raise errors[0]
     return sum(finished) / (time.perf_counter() - start)
+
+
+def with_confirmation(text: str, today: Way, new: Way, groups: Mapping[str, str]) -> str:
+    """The report with the `test` questions, which had no part in the decision. The same rule for the evidence holds."""
+    old, recall = (sum(way.recall.values()) / len(way.recall) for way in (today, new))
+    estimate = difference({"recall": today.recall}, {"recall": new.recall}, "recall", groups)
+    change = "no question changed" if estimate is None else f"{estimate.mean:+.3f}, 95 % interval {estimate.low:+.3f} to {estimate.high:+.3f}"
+    said = "They confirm the decision." if keeps_the_evidence(today, new, groups) else (
+        f"They do not confirm it: a loss of more than {LARGEST_LOSS} of the evidence is possible."
+    )  # fmt: skip
+    return text.split(CONFIRMED)[0] + CONFIRMED + (
+        f"\nThe {len(new.recall)} `test` questions that the documents answer had no part in the decision, and they were asked once. "
+        f"Evidence recall is {old:.3f} for {today.name} and {recall:.3f} for {new.name} ({change}). {said}\n"
+    )
 
 
 def _number(value: Optional[float], form: str) -> str:

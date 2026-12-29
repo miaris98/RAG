@@ -49,7 +49,8 @@ Collected on 2026-12-29. Every item names the gap in this app, the usual term, t
   - **Result:** The last step threw out useful passages, and it is gone. The evidence found rose from 0.320 to 0.352 on 572 questions in everyday words ([report](../evals/reports/last-step.md)).
 - [ ] **Check if the reranker is worth its time** (ablation study)
   - **Gap:** It needs most of the time of a search. Without it, the search found as much evidence or more, but the model would read nearly twice as many passages.
-  - **Done when:** Answers, refusals and time are compared with and without it, with a relevance limit set for each. This is part of step 2 of [specification 003](../specs/003-scale-out/plan.md).
+  - **So far:** In step 2 of [specification 003](../specs/003-scale-out/plan.md), 48 questions were too few to rule out a loss of 0.05 of the evidence, so it stays. It needs less than half of its old time now.
+  - **Done when:** Answers, refusals and time are compared with and without it, with a relevance limit set for each. This needs the language model for about an hour.
 - [ ] **Stop shared words from pushing out good passages** (score fusion)
   - **Gap:** For questions in everyday words, the 5 best passages hold 0.393 of the evidence by the raw score, and 0.353 after the shared words are mixed in.
   - **Done when:** A smaller weight passes a rule that was written down before the run, on questions that were not used here.
@@ -70,10 +71,14 @@ The first two are planned in [specification 003](../specs/003-scale-out/spec.md)
   - **Gap:** BM25, the entity graph and a copy of all passages are in the memory of every API process.
   - **Tools:** Milvus from version 2.5 on has BM25 built in. The Compose file uses 2.3.0.
   - **Done when:** A document that one API process added is found by a second one without a restart, and the search finds no less evidence.
-- [ ] **Run the reranker as its own service** (model serving, dynamic batching)
-  - **Gap:** One API process takes about 1.5 searches per second in time, because the reranker works on one search at a time.
-  - **Tools:** Text Embeddings Inference (TEI). For language models: vLLM. First check if TEI can load `ms-marco-MiniLM-L-6-v2`.
+- [x] **Run the reranker as its own service** (model serving, dynamic batching)
+  - **Gap:** One API process took about 1.5 searches per second in time, because the reranker worked on one search at a time.
+  - **Tools:** Text Embeddings Inference (TEI). For language models: vLLM.
   - **Done when:** The load test shows the requests per second before and after.
+  - **Result:** Done in another way. Of six ways, the same model in the ONNX format inside the API process was the fastest without a loss, and TEI was slower on this processor. One process now takes 4 searches per second ([comparison](../evals/reports/reranker-ways.md), [load test](../evals/reports/load-test.md)).
+- [ ] **Run the search model in the ONNX format too** (model serving, quantisation)
+  - **Gap:** At 6 searches per second, the questions wait longest for their vectors, because PyTorch makes one at a time. The search model with PyTorch also needs 687 MB of the 1,267 MB of an API process.
+  - **Done when:** The vectors are the same or the evidence is not worse, and the load test shows the rate and the memory before and after.
 - [ ] **Never lose a document while Milvus is down** (dual-write problem, transactional outbox)
   - **Gap:** A document that was added while Milvus was down is only in memory until Milvus is back. A restart loses it.
   - **Tools:** An outbox table in a database, with Debezium and Kafka in big systems. A small table and the RabbitMQ that is already there may be enough here.

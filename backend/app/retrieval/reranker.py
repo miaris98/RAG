@@ -15,6 +15,7 @@ from typing import List, Set
 
 from app.config import settings
 from app.models import RetrievedChunk
+from app.resilience.time_budget import OutOfTime
 from app.retrieval.embeddings import ModelRegistry
 
 
@@ -62,7 +63,7 @@ class CrossEncoderReranker:
 
         if cross_encoder is not None:
             try:
-                with ModelRegistry.reranker_gate.use():
+                with ModelRegistry.reranker_gate.use(at_most=settings.reranker_wait_ms / 1000 or None):
                     raw_scores = cross_encoder.predict(pairs)
                 for chunk, raw_logit in zip(candidates, raw_scores):
                     logit_val = float(raw_logit)
@@ -73,6 +74,8 @@ class CrossEncoderReranker:
                     chunk.rerank_logit = round(logit_val, 4)
                     chunk.calibrated_prob = round(calibrated, 4)
                     chunk.is_relevant = chunk.calibrated_prob >= self.relevance_threshold
+            except OutOfTime:  # the search keeps its first order, see hybrid.py
+                raise
             except Exception as exc:
                 print(f"[CrossEncoderReranker] Fallback scoring due to error: {exc}")
                 self._apply_fallback_scores(query, candidates)

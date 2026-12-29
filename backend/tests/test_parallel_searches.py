@@ -176,6 +176,30 @@ def test_only_one_thread_uses_a_model_and_questions_go_first(pool):
     assert order == ["first part of a document", "question", "second part"]
 
 
+def test_work_that_wants_the_model_alone_waits_for_all_questions_and_then_gets_its_turn(pool):
+    gate, order, go_on = ModelGate(patience=0.3, places=2), [], threading.Event()
+
+    def use(name, wait=None, **options):
+        with gate.use(**options):
+            order.append(name)
+            if wait:
+                wait.wait(5)
+
+    question = pool.submit(use, "question", go_on)
+    time.sleep(0.1)
+    move = pool.submit(use, "move", urgent=False, alone=True)
+    time.sleep(0.1)
+    pool.submit(use, "second question").result(5)  # there is a place for it, and it goes first
+    time.sleep(0.4)
+    late = pool.submit(use, "late question")  # the move has waited longer than its patience
+    time.sleep(0.1)
+    assert order == ["question", "second question"]
+    go_on.set()
+    [run.result(5) for run in (question, move, late)]
+    assert order == ["question", "second question", "move", "late question"]
+    assert gate._busy == 0
+
+
 def test_a_document_is_not_kept_waiting_forever(pool, monkeypatch):
     gate, stop = ModelGate(patience=0.3), threading.Event()
 

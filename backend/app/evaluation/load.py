@@ -147,6 +147,14 @@ def budget_report(rows: Sequence[Dict[str, Any]], passages: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+VERSIONS = {
+    "before": "one lock for the whole search",
+    "after": "every search reads a snapshot of the index",
+    "now": "the same way, measured again before specification 003",
+    "onnx": "the reranker in the ONNX format, with four questions at a time (specification 003, step 2)",
+}
+
+
 def load_report(runs: Dict[str, Dict[str, Any]]) -> str:
     first = next(iter(runs.values()))
     lines = [
@@ -169,6 +177,7 @@ def load_report(runs: Dict[str, Dict[str, Any]]) -> str:
                 f"| {name} | {row['rate']:g} | {row['sent']} | {row['failed']} | {row['in_time']:.0%} | "
                 f"{row['good_per_second']:.1f} | {times} |"
             )
+    lines += ["", "The names of the versions:", "", *(f"- {name}: {VERSIONS.get(name, 'not described')}" for name in runs)]
     lines += ["", "The highest rate at which 95 % of the answers came in time:", ""]
     for name, run in runs.items():
         point = breaking_point(run["rates"])

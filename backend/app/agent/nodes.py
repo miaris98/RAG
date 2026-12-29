@@ -168,8 +168,8 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
         tools.append("document_retriever")
     if mode == "hybrid_graph_rerank" and "entity_knowledge_graph" not in tools:
         tools.append("entity_knowledge_graph")
-    reranked = mode in ("hybrid_rerank", "hybrid_graph_rerank") and not (budget and "reranker" in budget.skipped)
-    if reranked and "cross_encoder_reranker" not in tools:
+    given_up = bool(retrieval_funnel.get("reranker_given_up"))
+    if mode in ("hybrid_rerank", "hybrid_graph_rerank") and not given_up and "cross_encoder_reranker" not in tools:
         tools.append("cross_encoder_reranker")
 
     latencies = dict(state.get("stage_latencies_ms") or {})
@@ -179,6 +179,7 @@ def retrieve_and_rerank(state: RAGGraphState) -> Dict[str, Any]:
         "retrieved_chunks": serialized_all,
         "relevant_chunks": serialized_relevant,
         "retrieval_funnel": retrieval_funnel,
+        "skipped_without_budget": ["reranker"] if given_up and not budget else [],
         "tools_used": tools,
         "stage_latencies_ms": latencies,
     }

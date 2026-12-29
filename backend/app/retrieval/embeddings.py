@@ -12,39 +12,48 @@ import math
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Iterator, List, Tuple
+from typing import Any, Iterator, List, Optional, Tuple
 
 from app.config import settings
+from app.resilience.time_budget import OutOfTime
 from app.supply_chain import pinned_revision
 
 
 class ModelGate:
-    """One thread at a time uses a model, because its tokenizer does not allow more.
+    """One thread at a time uses a model, because its tokenizer does not allow more. Some models have more `places`.
 
     A question goes before a part of a document. But no part waits more than `patience` seconds longer than a question
     that came at the same time, so that many questions cannot stop the adding of documents.
     """
 
-    def __init__(self, patience: float = 5.0):
-        self._patience = patience
+    def __init__(self, patience: float = 5.0, places: int = 1):
+        self._patience, self.places = patience, places
         self._changed = threading.Condition()
         self._waiting: List[Tuple[float, int]] = []
         self._numbers = itertools.count()
-        self._busy = False
+        self._busy = 0
 
     @contextmanager
-    def use(self, urgent: bool = True) -> Iterator[None]:
+    def use(self, urgent: bool = True, at_most: Optional[float] = None, alone: bool = False) -> Iterator[None]:
+        """Raises OutOfTime if there is no free place within `at_most` seconds. `alone` takes all places at once."""
         with self._changed:
             place = (time.monotonic() + (0.0 if urgent else self._patience), next(self._numbers))
             heapq.heappush(self._waiting, place)
-            self._changed.wait_for(lambda: not self._busy and self._waiting[0] == place)
+            my_turn = lambda: self._busy < (1 if alone else self.places) and self._waiting[0] == place
+            if not self._changed.wait_for(my_turn, at_most):
+                self._waiting.remove(place)
+                heapq.heapify(self._waiting)
+                self._changed.notify_all()  # the next one may have waited only for this place
+                raise OutOfTime("no free place at the model")
             heapq.heappop(self._waiting)
-            self._busy = True
+            taken = self.places if alone else 1
+            self._busy += taken
+            self._changed.notify_all()  # there may be another free place
         try:
             yield
         finally:
             with self._changed:
-                self._busy = False
+                self._busy -= taken
                 self._changed.notify_all()
 
 
@@ -152,16 +161,38 @@ class ModelRegistry:
         if cls._reranker is None and cls._reranker_backend == "uninitialized":
             with cls._lock:
                 if cls._reranker is None and cls._reranker_backend == "uninitialized":
-                    try:
-                        from sentence_transformers import CrossEncoder
-
-                        cls._reranker = CrossEncoder(settings.reranker_model, revision=pinned_revision(settings.reranker_model))
-                        cls._reranker_backend = f"CrossEncoder({settings.reranker_model})"
-                    except Exception as exc:
-                        print(f"[ModelRegistry] CrossEncoder fallback activated: {exc}")
-                        cls._reranker = None
-                        cls._reranker_backend = "LexicalSemanticCrossScorerFallback"
+                    if settings.reranker not in ("onnx", "cross-encoder", "none"):
+                        raise ValueError(f"RERANKER must be onnx, cross-encoder or none, not {settings.reranker!r}.")
+                    if settings.reranker == "none":
+                        cls._reranker_backend = "none"
+                    elif not (settings.reranker == "onnx" and cls._load_onnx_reranker()):
+                        cls._load_pytorch_reranker()
         return cls._reranker
+
+    @classmethod
+    def _load_onnx_reranker(cls) -> bool:
+        from app.retrieval import onnx_reranker
+
+        try:
+            cls._reranker = onnx_reranker.OnnxReranker(settings.reranker_model)
+        except Exception as exc:  # not installed, or the owner of the model offers no such file
+            print(f"[ModelRegistry] The reranker does not run with ONNX, so PyTorch is tried: {exc}")
+            return False
+        cls._reranker_backend = f"ONNX({settings.reranker_model}, {cls._reranker.file})"
+        cls.reranker_gate.places = onnx_reranker.AT_ONCE
+        return True
+
+    @classmethod
+    def _load_pytorch_reranker(cls) -> None:
+        try:
+            from sentence_transformers import CrossEncoder
+
+            cls._reranker = CrossEncoder(settings.reranker_model, revision=pinned_revision(settings.reranker_model))
+            cls._reranker_backend = f"CrossEncoder({settings.reranker_model})"
+        except Exception as exc:
+            print(f"[ModelRegistry] CrossEncoder fallback activated: {exc}")
+            cls._reranker = None
+            cls._reranker_backend = "LexicalSemanticCrossScorerFallback"
 
     @classmethod
     def get_llm(cls):

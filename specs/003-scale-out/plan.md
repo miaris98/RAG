@@ -53,6 +53,8 @@ Six ways are compared on the same questions: time, searches per second, memory, 
 
 If the service does not answer, the search keeps the order of the first stage. This way exists already for searches that run out of time.
 
+**Result:** the second way won, so there is no new service ([report](../../evals/reports/reranker-ways.md)). A search gives up on the reranker if it waited longer than `RERANKER_WAIT_MS`.
+
 ### Step 3: The new Milvus
 
 Start 3.0.8 with its own volume, only for the test. Repeat the checks that found hidden faults in 2.3: new restricted passages are found at once, a caller with few rights finds everything, and the vectors come back after a restart. Then the Compose file changes, and the app fills the new Milvus.

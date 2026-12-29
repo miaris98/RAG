@@ -288,7 +288,7 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 
 ### 3. How much traffic can it take, and what limited it?
 
-**Answer:** "One process takes about 1.5 searches per second on my laptop, if every answer must come within 2 seconds. At 2 per second only 41 percent are in time. Before my change it was worse: 30 percent at 1.5. One lock covered the whole search, so all searches waited for each other. The worst case was a new document. While it was embedded, only 7 percent of the searches came in time, and the health check took 14 seconds, so a cluster could have restarted the server. Now each search reads a snapshot that never changes, and a new document is swapped in when it is ready. With that, 93 percent are in time and the health check takes 0.1 seconds. The next limit is the reranker with about 450 milliseconds per search. More threads do not help there. I would need a graphics card, a smaller model or more processes."
+**Answer:** "After this change, one process took about 1.5 searches per second on my laptop, if every answer must come within 2 seconds. At 2 per second only 41 percent were in time. Before my change it was worse: 30 percent at 1.5. One lock covered the whole search, so all searches waited for each other. The worst case was a new document. While it was embedded, only 7 percent of the searches came in time, and the health check took 14 seconds, so a cluster could have restarted the server. Now each search reads a snapshot that never changes, and a new document is swapped in when it is ready. With that, 93 percent are in time and the health check takes 0.1 seconds. The next limit was the reranker with about 450 milliseconds per search. I made it faster later, see [specification 003](#specification-003-more-traffic)."
 
 **Evidence:** [load-test.md](../evals/reports/load-test.md), [hybrid.py](../backend/app/retrieval/hybrid.py), [test_parallel_searches.py](../backend/tests/test_parallel_searches.py)
 
@@ -501,3 +501,35 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 **Evidence:** commits `2affa7f` and `00cdb03`, [last-step.md](../evals/reports/last-step.md)
 
 **Likely follow-up:** *Were the new questions really independent?* Not fully. They are the first questions in other words, so the passages with the evidence are the same. That is written in the report.
+
+## Specification 003: More Traffic
+
+Steps 1 and 2 of 6 are done, so these questions are about one process.
+
+### 1. Your search was too slow. What did you do?
+
+**Answer:** "First I measured where the time goes. The reranker took 83 percent of a search and worked on one question at a time. Then I wrote down a rule and committed it: the fastest way wins, if a loss of more than 0.05 of the evidence can be ruled out. I compared six ways, from another file format to a separate model server and no reranker at all. The winner was the simplest one: the same model as an ONNX file with 8-bit numbers, inside the same process. It answers 10.7 questions per second instead of 2.3. The whole API went from 1.5 to 4 searches per second, with the same evidence found."
+
+**Evidence:** [reranker-ways.md](../evals/reports/reranker-ways.md), [load-test.md](../evals/reports/load-test.md), [onnx_reranker.py](../backend/app/retrieval/onnx_reranker.py)
+
+**Likely follow-up:** *Two other ways were faster. Why not those?* ColBERT was almost four times as fast, and having no reranker costs nothing. But with 48 questions I could not rule out that they lose too much evidence. That does not prove that they are worse, and I say so.
+
+### 2. What does it mean to store a model with 8-bit numbers, and what can go wrong?
+
+**Answer:** "Each weight takes one byte instead of four, so the model is smaller, and the processor has special instructions for it. The scores change a little: 81 percent of my questions got exactly the same passages. I found two traps. On a processor without these instructions, the small numbers can overflow and the scores become wrong without an error. So the app looks at the processor and takes the exact file if needed. And in a batch, the score of a passage changed with its neighbours, because the range of the numbers is taken from the whole batch. I send the passages one by one, and that is also faster on a processor."
+
+**Evidence:** `test_every_passage_goes_through_the_model_alone` in [test_reranker_ways.py](../backend/tests/test_reranker_ways.py), [test_onnx_reranker.py](../backend/tests/test_onnx_reranker.py)
+
+### 3. Tell me about a measurement that was wrong.
+
+**Answer:** "My first report said that the new reranker needs 170 megabytes. I had measured it with one question at a time. With four at a time and real passages it grew to 1.1 gigabytes. All texts of a batch are filled up to the longest one, and the library keeps the memory of its largest batch. So I changed the code to one passage at a time, repeated the whole comparison, and wrote in the report that the first one was wrong. Now I always measure memory under load."
+
+**Evidence:** [reranker-ways.md](../evals/reports/reranker-ways.md), section "What was measured"
+
+### 4. What happens when more questions come than the reranker can take?
+
+**Answer:** "A question waits for at most one second for its turn. Then it goes on with the order of the first searches, and the trace names the step that was left out. Such an answer is not saved for other users. A slightly worse order is better than an answer after ten seconds. But this is no cure: at 6 searches per second only 35 percent of the answers came within 2 seconds, so I missed my own goal with one process. The specification planned that goal for two processes."
+
+**Evidence:** `RERANKER_WAIT_MS` in [config.py](../backend/app/config.py), [test_onnx_reranker.py](../backend/tests/test_onnx_reranker.py), [load-test.md](../evals/reports/load-test.md)
+
+**Likely follow-up:** *What is the next limit?* The vector of the question. The search model still runs in PyTorch and makes one at a time.

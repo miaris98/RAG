@@ -22,7 +22,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q8. Which LLM is the default and why?** `llama3.1` served by Ollama at `OLLAMA_BASE_URL`, with temperature `0.0` for repeatable output. `LLM_API_BASE` can point it at any OpenAI-compatible endpoint.
 
-- **Q9. Which embedding and reranker models are used?** `all-MiniLM-L6-v2` (384-dim bi-encoder) and `cross-encoder/ms-marco-MiniLM-L-6-v2` (reranker). If the Hugging Face weights fail to load, a deterministic hashed n-gram embedder takes over.
+- **Q9. Which embedding and reranker models are used?** `all-MiniLM-L6-v2` (384-dim bi-encoder) and `cross-encoder/ms-marco-MiniLM-L-6-v2` (reranker, in the ONNX format with 8-bit numbers). If the weights of the bi-encoder fail to load, a deterministic hashed n-gram embedder takes over.
 
 - **Q10. What is the difference between dense, sparse, and hybrid retrieval here?** Dense is embedding cosine similarity, sparse is BM25 (a custom `PurePythonBM25Okapi` with k1=1.5, b=0.75), and hybrid fuses them with Reciprocal Rank Fusion (RRF).
 
@@ -146,7 +146,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q64. How does the relevance threshold work?** `RELEVANCE_THRESHOLD` (0.25) marks a chunk `is_relevant` when its calibrated probability is at least that value. Only relevant chunks reach `relevant_chunks` and the prompt.
 
-- **Q65. What if the cross-encoder fails to load?** `_apply_fallback_scores` uses a fixed mix: 0.55 lexical overlap, 0.25 dense score, and 0.20 RRF score. Ranking still works, with lower quality.
+- **Q65. What if the cross-encoder fails to load?** If the ONNX file does not load, PyTorch is tried with the same model. If that fails too, `_apply_fallback_scores` uses a fixed mix: 0.55 lexical overlap, 0.25 dense score, and 0.20 RRF score. Ranking still works, with lower quality.
 
 - **Q66. How does the negation adjustment work?** If the query contains a negation word (not, never, without, and so on), chunks without one have their probability multiplied by 0.85 and are re-sorted. It is a word-presence heuristic, not a semantic check.
 
@@ -418,7 +418,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q188. What does RRF give up compared with score fusion?** It is scale-free and avoids normalizing BM25 against cosine, but it discards score magnitude. A very confident dense match counts the same as a marginal one at the same rank.
 
-- **Q189. What does the cross-encoder cost buy?** Better rank-1 accuracy, for roughly 400 to 790 ms of extra latency per query in the docs' measurements. That is reasonable for high-stakes answers but too slow for autocomplete-style use.
+- **Q189. What does the cross-encoder cost buy?** Less than one may think. On 48 `dev` questions it finds no more evidence than the order of the first searches (0.740 against 0.760, no clear difference). It stays because a loss without it cannot be ruled out, and its scores decide which passages count as relevant. It costs about 180 ms per search since it runs in ONNX, and 412 ms before. See [the comparison](../evals/reports/reranker-ways.md).
 
 - **Q190. What does parent-child chunking cost?** It stores text twice and costs about 2.8× the ingestion time of the `fixed` strategy in the docs' measurements, in exchange for precise matching with full context.
 

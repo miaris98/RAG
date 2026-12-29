@@ -175,7 +175,7 @@ def _package_output(query_input: QueryInput, final_state: RAGGraphState, total_m
         stage_latencies_ms=final_state.get("stage_latencies_ms") or {},
         total_latency_ms=total_ms,
         time_budget_ms=budget.milliseconds if budget else None,
-        skipped_steps=list(budget.skipped) if budget else [],
+        skipped_steps=[*(budget.skipped if budget else []), *final_state.get("skipped_without_budget", [])],
         model_wait_ms=final_state.get("model_wait_ms"),
         first_token_ms=first_token_ms,
         tokens_per_second=final_state.get("tokens_per_second"),

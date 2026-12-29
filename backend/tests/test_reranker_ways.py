@@ -77,7 +77,74 @@ def test_an_error_during_the_measurement_is_not_a_fast_answer():
         ways.questions_per_second(broken, [1], callers=2, seconds=0.1)
 
 
+def test_the_test_questions_are_added_to_the_report_and_the_decision_stays():
+    """They were not used for the decision, so they can only confirm it or cast doubt on it."""
+    text = ways.report([TODAY, way("onnx", 9.0)], GROUPS, ["Something."])
+    good = ways.with_confirmation(text, TODAY, way("onnx", 9.0), GROUPS)
+    bad = ways.with_confirmation(good, TODAY, way("onnx", 9.0, recall=LOSES), GROUPS)
+    assert good.startswith(text) and "They confirm the decision." in good
+    assert bad.startswith(text) and "They do not confirm it" in bad and "They confirm" not in bad
+    assert f"{len(GROUPS)} `test` questions" in good
+
+
 def test_the_report_shows_every_way_and_the_decision():
     rows = [TODAY, way("onnx", 9.0, ms=70.0, megabytes=60.0, same_passages=0.98, largest_difference=0.4)]
     text = ways.report(rows, GROUPS, ["The conditions."])
     assert "**onnx**" in text and "| today | 2.0 |" in text and "98%" in text and "The conditions." in text
+
+
+def test_the_app_can_run_without_a_reranker(monkeypatch):
+    """`RERANKER=none` loads no model, and it is not reported as a model that failed to load."""
+    from app.config import settings
+    from app.models import RetrievedChunk
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.reranker import CrossEncoderReranker
+
+    monkeypatch.setattr(ModelRegistry, "_reranker", None)
+    monkeypatch.setattr(ModelRegistry, "_reranker_backend", "uninitialized")
+    monkeypatch.setattr(settings, "reranker", "none")
+    assert ModelRegistry.get_reranker() is None
+    assert ModelRegistry._reranker_backend == "none"
+    passages = [
+        RetrievedChunk(chunk_id=name, doc_id=name, parent_id=name, title=name, source="s", section="", content=text, parent_content=text, rrf_score=0.01)
+        for name, text in (("a", "The canteen is closed."), ("b", "The parcel station opens at nine."))
+    ]  # fmt: skip
+    assert CrossEncoderReranker().rerank("When does the parcel station open?", passages)[0].chunk_id == "b"
+
+
+def test_an_unknown_reranker_is_a_clear_error(monkeypatch):
+    from app.config import settings
+    from app.retrieval.embeddings import ModelRegistry
+
+    monkeypatch.setattr(ModelRegistry, "_reranker", None)
+    monkeypatch.setattr(ModelRegistry, "_reranker_backend", "uninitialized")
+    monkeypatch.setattr(settings, "reranker", "nome")
+    with pytest.raises(ValueError, match="RERANKER"):
+        ModelRegistry.get_reranker()
+
+
+def test_every_passage_goes_through_the_model_alone():
+    """957 pairs in one batch used up the memory of the computer once. In a batch, short texts are also filled up to the
+    longest one, and with 8 bits per number the score of a passage depends on the others next to it."""
+    import numpy as np
+
+    from app.retrieval.onnx_reranker import OnnxReranker
+
+    class Tokenizer:
+        def encode(self, _, text):
+            width = len(text)
+            return type("Read", (), {"ids": [int(text)] * width, "attention_mask": [1] * width, "type_ids": [0] * width})()
+
+    class Model:
+        sizes = []
+
+        def run(self, _, given):
+            self.sizes.append(given["input_ids"].shape)
+            return [given["input_ids"][:, :1].astype(np.float32)]
+
+    reranker = OnnxReranker.__new__(OnnxReranker)
+    reranker._tokenizer, reranker._model = Tokenizer(), Model()
+    numbers = [(7 * number) % 957 for number in range(957)]
+    assert reranker.predict([("question", str(number)) for number in numbers]) == [float(number) for number in numbers]
+    assert Model.sizes == [(1, len(str(number))) for number in numbers]
+    assert reranker.predict([]) == []

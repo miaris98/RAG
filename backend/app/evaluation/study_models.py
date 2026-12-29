@@ -171,3 +171,28 @@ CARD_PASSAGES = [
     "Saturn, famous for its rings, is sometimes mistaken for the Red Planet.",
 ]
 CARD_SCORES = [30.5692, 31.4895, 31.3029, 31.3072]
+
+
+# --- other ways to run the reranker of the app (reranker_ways.py) ---
+
+
+class ServiceReranker:
+    """Asks Text Embeddings Inference (TEI). Each request holds the passages of one question."""
+
+    def __init__(self, address: str):
+        import requests
+
+        self._address, self._requests = address.rstrip("/"), requests
+        self.version = requests.get(f"{self._address}/info", timeout=10).json()["version"]
+
+    def predict(self, pairs: Sequence[Any]) -> List[float]:
+        scores: Dict[int, float] = {}
+        for question in dict.fromkeys(question for question, _ in pairs):
+            places = [place for place, (asked, _) in enumerate(pairs) if asked == question]
+            for start in range(0, len(places), 32):  # TEI takes 32 texts at once
+                part = places[start : start + 32]
+                body = {"query": question, "texts": [pairs[place][1] for place in part], "raw_scores": True}
+                reply = self._requests.post(f"{self._address}/rerank", json=body, timeout=60)
+                reply.raise_for_status()
+                scores.update({part[one["index"]]: one["score"] for one in reply.json()})
+        return [scores[place] for place in range(len(pairs))]
