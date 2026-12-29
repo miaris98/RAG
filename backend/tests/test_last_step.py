@@ -125,11 +125,20 @@ def simulated_cases(kind, count):
     return cases
 
 
-def test_the_report_names_the_choice_and_what_it_cannot_say():
-    cases = {"dev": simulated_cases("d", 10), "generated": simulated_cases("g", 40)}
+@pytest.mark.parametrize(
+    "new, allowed",
+    [(measured(0.80), True), (measured(0.705), False), (measured(0.80, mrr=0.4), False), (measured(0.80, read=0.4), False)],
+)
+def test_the_rule_of_the_second_round_only_looks_at_new_questions(new, allowed):
+    results = {"everyday": new, "generated": measured(0.0), "dev": measured(0.0)}
+    assert study.decide_second_round({**TODAY, "everyday": measured(0.70)}, results, GROUPS).replace is allowed
+
+
+def test_the_report_names_the_decision_and_what_it_cannot_say():
+    cases = {"dev": simulated_cases("d", 10), "generated": simulated_cases("g", 40), "everyday": simulated_cases("e", 40)}
     text = study.last_step_report(cases, 5, test=simulated_cases("t", 5))
-    assert f"**Chosen: {study.COPIES_LAST}.**" in text and "They confirm the choice." in text
-    assert "generated questions" in text and "easier than a real question" in text
+    assert "**The step goes**" in text and "They confirm it." in text
+    assert "easier than a real question" in text and "What this round got wrong" in text
     worse = [study.Case(c.id, c.group, 1, c.offered, [frozenset({1}) if n == 5 else frozenset() for n in range(6)], c.steps) for c in simulated_cases("t", 5)]
     assert "do not confirm" in study.last_step_report(cases, 5, test=worse)
 

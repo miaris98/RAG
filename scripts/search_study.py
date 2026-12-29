@@ -4,7 +4,7 @@
   python scripts/search_study.py weights    learned weights of the three searches (some minutes)
   python scripts/search_study.py stability  typos, capitals and other forms of the same question (about half an hour)
   python scripts/search_study.py disagreements  hints about documents that state different values (some minutes)
-  python scripts/search_study.py copies     where evidence is lost, and the last step against others (about 15 minutes)
+  python scripts/search_study.py copies     where evidence is lost, and the last step against others (about 25 minutes)
   python scripts/search_study.py fetch      downloads the other models for the next three commands (about 1 GB)
   python scripts/search_study.py sparse     BM25 against two learned sparse models
   python scripts/search_study.py late       the reranker against a late-interaction model (ColBERT)
@@ -294,13 +294,14 @@ def last_step_cases(version: dict, questions: list) -> list:
     from app.retrieval.hybrid import retrieval_engine
     from app.retrieval.postprocessor import context_postprocessor
 
-    cases, handed, original = [], [], context_postprocessor.select_mmr
+    cases, handed, original = [], [], context_postprocessor.apply_negation_adjustment
 
-    def last_step(candidates, top_k):
-        handed.append([passage.model_copy() for passage in candidates])
-        return original(candidates, top_k=top_k)
+    def step_before(query, passages):
+        result = original(query, passages)
+        handed.append([passage.model_copy() for passage in result])
+        return result
 
-    context_postprocessor.select_mmr = last_step
+    context_postprocessor.apply_negation_adjustment = step_before
     try:
         for number, question in enumerate(questions, start=1):
             state = _build_initial_state(experiment._query_input(version, question))
@@ -326,26 +327,33 @@ def last_step_cases(version: dict, questions: list) -> list:
                 [study.evidence_in(quotes, passage.parent_content) for passage in offered],
                 dict(zip(study.STEPS, map(left, steps))),
             )
-            if [p.chunk_id for p in study.mmr(offered, top)] != [p.chunk_id for p in found]:
+            if [p.chunk_id for p in study.WAYS[study.IN_THE_APP](offered, top)] != [p.chunk_id for p in found]:
                 raise SystemExit(f"The copy of the last step differs from the real search for {question.id}.")
             cases.append(case)
             if number % 50 == 0:
                 log(f"{number} of {len(questions)} questions")
     finally:
-        context_postprocessor.select_mmr = original
+        context_postprocessor.apply_negation_adjustment = original
     return cases
 
 
-def generated_questions(path: Path) -> list:
-    """The questions that `scripts/finetune.py questions` wrote. They are not in the repository."""
+def generated_questions(folder: Path, everyday: bool = False) -> list:
+    """The questions that `scripts/finetune.py questions` wrote, or those that `rewrite` said in everyday words. They
+    are not in the repository."""
     import json
 
     from app.evaluation.dataset import Question
 
-    rows = [row for row in map(json.loads, path.read_text("utf-8").splitlines()) if not row["rejected"]]
+    def accepted(name: str) -> list:
+        return [row for row in map(json.loads, (folder / name).read_text("utf-8").splitlines()) if not row["rejected"]]
+
+    rows = accepted("questions.jsonl")
+    if everyday:
+        known = {row["id"]: row for row in rows}
+        rows = [{**known[row["id"]], "question": row["question"]} for row in accepted("rewritten.jsonl") if row["id"] in known]
     return [
         Question(
-            id=f"gq-{number:03d}", type="single_fact" if len(row["quotes"]) == 1 else "multi_document",
+            id=f"{'eq' if everyday else 'gq'}-{number:03d}", type="single_fact" if len(row["quotes"]) == 1 else "multi_document",
             group=json.dumps(row["quotes"], sort_keys=True), question=row["question"], user_roles=["public", "compliance"],
             expected="answer", reference_answer="Not needed for the search.", drafted_by="a local model (generated)",
             evidence=[{"doc": doc, "quote": quote, "part": int(part)}
@@ -363,7 +371,10 @@ def copies(args) -> int:
     from app.evaluation import last_step as study
     from finetuning.telemetry import home_dir
 
-    questions = {"dev": answerable("dev"), "generated": generated_questions(home_dir() / "data" / "questions.jsonl")}
+    data = home_dir() / "data"
+    questions = {
+        "dev": answerable("dev"), "generated": generated_questions(data), "everyday": generated_questions(data, everyday=True)
+    }  # fmt: skip
     version = prepare()
     cases = {name: last_step_cases(version, some) for name, some in questions.items()}
     test = last_step_cases(version, answerable("test")) if args.test else None
