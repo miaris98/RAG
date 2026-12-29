@@ -176,6 +176,13 @@ Claude Opus 5.6 graded the 50 answers that are waiting for a person, without see
 - For support it is the opposite: in 6 of 7 differences, the judge was stricter.
 - This fits the finding in Phase 2 that the judge is too kind when a key fact is missing.
 
+On 2026-12-29, three more graders read the same 50 answers. All are Claude Opus 5.6, each got another order, and none saw another grade. At least two of them agreed on every grade.
+
+- **The majority is the same as the grades of the first Claude,** for all 50 answers. So the table above also holds for the majority.
+- **All three agreed** on 48 of 50 answers, and for support on 43 of 44.
+- **This shows that the grades can be repeated, not that they are right.** Three runs of one model tend to make the same mistakes. Three different models would say more, and a person still more.
+- For 5 answers without any passage, the rules leave only the grade "unsupported". Without these, judge and majority agree on support for 32 of 39 (kappa 0.64).
+
 ### What did not work
 
 - **Loading everything before the first answer.** The [MCP Inspector](https://github.com/modelcontextprotocol/inspector), a client that is not part of this project, gave up after 15 seconds. The tests had not shown it, because they use small stand-in models that load at once. The server now answers at once and loads its documents in the background.

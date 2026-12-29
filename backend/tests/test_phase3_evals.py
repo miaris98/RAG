@@ -1,7 +1,9 @@
-"""Phase 3: the comparison of direct tool calls with calls over MCP, and grades from a second AI."""
+"""Phase 3: the comparison of direct tool calls with calls over MCP, and grades from other AIs."""
 
 import json
 import threading
+
+import pytest
 
 from test_phase1_experiment import DOCUMENTS, clean_pipeline, fresh_circuit_breaker, judged_run, question  # noqa: F401
 from test_phase2_agent_evals import COUNT, LIVE, reply, use_model
@@ -9,7 +11,8 @@ from test_phase2_agent_evals import COUNT, LIVE, reply, use_model
 from app.agent import mcp_client
 from app.config import settings
 from app.evaluation import experiment
-from app.evaluation.labelling import answer_hash, measure_agreement
+from app.evaluation.dataset import EVALS_DIR
+from app.evaluation.labelling import answer_hash, majority_labels, measure_agreement, read_labels
 from app.evaluation.report import mcp_report
 from app.retrieval.embeddings import DeterministicFallbackEmbeddings
 
@@ -47,6 +50,39 @@ def test_the_report_shows_every_difference():
     assert "same text from the tools in 1 of 1 tasks" in text
     assert "asked twice without MCP, it gave the same answer in 0 of 1 tasks" in text
     assert "Different searches: sf-003. Different tool calls or texts: none. Different answers: ld-001." in text
+
+
+def votes(*grades):
+    return {"run": "dev/a", "id": "q", "answer_hash": "h", "reference": "r", "votes": [{"content": c, "support": s} for c, s in grades]}
+
+
+@pytest.mark.parametrize(
+    "grades, content, support",
+    [
+        ((("correct", "supported"), ("correct", "supported"), ("wrong", "unsupported")), "correct", "supported"),
+        ((("wrong", "supported"), ("correct", "unsupported"), ("wrong", "unsupported")), "wrong", "unsupported"),
+        ((("refused", None), ("refused", None), ("wrong", "supported")), "refused", None),
+        # Only two of three judged the support, and they do not agree. Nobody wins, so there is no grade.
+        ((("refused", None), ("correct", "supported"), ("correct", "unsupported")), "correct", None),
+    ],
+)
+def test_the_majority_of_three_graders_counts(grades, content, support):
+    [label], undecided = majority_labels([votes(*grades)])
+    assert (label["content"], label["support"], undecided) == (content, support, 0)
+
+
+def test_three_different_grades_give_no_result():
+    assert majority_labels([votes(("correct", "supported"), ("wrong", "supported"), ("refused", None))]) == ([], 1)
+
+
+def test_the_saved_votes_come_from_three_ais_for_the_answers_that_a_person_would_get():
+    rows = read_labels(EVALS_DIR / "ai_grades" / "votes.jsonl")
+    single = read_labels(EVALS_DIR / "ai_grades" / "answers.jsonl")
+    assert {(r["run"], r["id"], r["answer_hash"]) for r in rows} == {(r["run"], r["id"], r["answer_hash"]) for r in single}
+    assert len(rows) == 50 and all(len(r["votes"]) == 3 and r["graded_by"].startswith("AI: three") for r in rows)
+    for vote in (v for r in rows for v in r["votes"]):
+        assert vote["content"] in ("correct", "wrong", "refused")
+        assert (vote["support"] is None) == (vote["content"] == "refused")
 
 
 def test_grades_of_an_ai_are_never_called_a_person():

@@ -242,7 +242,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q108. How does the older judge check citations?** `RAGJudgeEvaluator` extracts `[Doc N]` references and backticked artifacts, then flags references beyond the context, and filenames that do not appear in the retrieved chunks, as likely hallucinations.
 
-- **Q109. How is the judge calibrated?** Not by a person yet. The tool for it exists: a person grades 50 answers without seeing the judge's grades, and Cohen's kappa measures the agreement. A second AI agreed with a kappa of 0.60 on correctness and 0.69 on support, but that is no human check. The four cases in `HUMAN_CALIBRATION_SET` were written in code. **[Gap]**
+- **Q109. How is the judge calibrated?** Not by a person yet. The tool for it exists: a person grades 50 answers without seeing the judge's grades, and Cohen's kappa measures the agreement. The majority of three AI graders agreed with a kappa of 0.60 on correctness and 0.69 on support, but that is no human check. All three were the same model and agreed with each other on 48 of 50 answers, so they are hardly three opinions. The four cases in `HUMAN_CALIBRATION_SET` were written in code. **[Gap]**
 
 - **Q110. How does the older faithfulness heuristic work?** It splits the answer into sentences, drops glue words, and counts the share of content tokens found in the context, with a 5-character stem match. It measures word overlap, not semantic entailment, which is why the evaluation now uses an LLM judge.
 

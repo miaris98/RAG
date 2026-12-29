@@ -131,10 +131,30 @@ def label_answers(
     return len(read_labels(path))
 
 
+def _majority(votes: List[Optional[str]]) -> Optional[str]:
+    """The grade that more than half of the votes give, or None."""
+    top = Counter(votes).most_common(1)
+    return top[0][0] if top and top[0][1] * 2 > len(votes) else None
+
+
+def majority_labels(rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """One label for each answer that several AIs graded, and the number of answers without a majority.
+
+    Who calls an answer a refusal gives no grade for its support, so that grade may stay open.
+    """
+    labels = []
+    for row in rows:
+        content = _majority([vote["content"] for vote in row["votes"]])
+        if content:
+            support = _majority([vote["support"] for vote in row["votes"] if vote["support"]]) if content != "refused" else None
+            labels.append({**{key: value for key, value in row.items() if key != "votes"}, "content": content, "support": support})
+    return labels, len(rows) - len(labels)
+
+
 def measure_agreement(
     labels: List[Dict[str, Any]], runs: Dict[str, Dict[str, Any]], grader: str = "person"
 ) -> Optional[Dict[str, Any]]:
-    """Compares the labels of a person, or of a second AI, with the judge's labels for the same answers."""
+    """Compares the labels of a person, or of other AIs, with the judge's labels for the same answers."""
     content, support = [], []
     for label in labels:
         record = next((r for r in runs.get(label["run"], {}).get("records", []) if r["id"] == label["id"]), None)

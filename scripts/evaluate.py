@@ -40,7 +40,7 @@ from app.evaluation.experiment import (  # noqa: E402
 from app.evaluation.report import GATE_METRICS, compare_runs, gate_failures, mcp_report, speed_report  # noqa: E402
 
 LABELS_FILE = EVALS_DIR / "labels" / "answers.jsonl"
-AI_GRADES_FILE = EVALS_DIR / "ai_grades" / "answers.jsonl"  # never mixed with the labels of a person
+AI_VOTES_FILE = EVALS_DIR / "ai_grades" / "votes.jsonl"  # never mixed with the labels of a person
 SPLITS = ("dev", "test", "tools")
 GATE_FILE = EVALS_DIR / "ci_baseline.json"
 # The search code loops over sets, and their order changes from process to process without a fixed seed.
@@ -627,10 +627,17 @@ def label(args) -> int:
 
 
 def agreement(args) -> int:
-    from app.evaluation.labelling import measure_agreement, read_labels
+    from app.evaluation.labelling import majority_labels, measure_agreement, read_labels
 
-    grader = "second AI" if args.ai else "person"
-    result = measure_agreement(read_labels(AI_GRADES_FILE if args.ai else LABELS_FILE), full_runs(), grader)
+    grader = "majority of three AIs" if args.ai else "person"
+    if args.ai:
+        rows = read_labels(AI_VOTES_FILE)
+        labels, undecided = majority_labels(rows)
+        united = sum(len({vote["content"] for vote in row["votes"]}) == 1 for row in rows)
+        log(f"The three AIs gave the same grade for {united} of {len(rows)} answers. {undecided} have no majority.")
+    else:
+        labels = read_labels(LABELS_FILE)
+    result = measure_agreement(labels, full_runs(), grader)
     if result is None:
         log("No human labels yet. Start with: python scripts/evaluate.py label")
         return 1
@@ -718,7 +725,7 @@ def main() -> int:
     command = add(label, "label answers to check the LLM judge (for a person)")
     command.add_argument("--count", type=int, default=50)
     command = add(agreement, "how well the LLM judge agrees with the human labels")
-    command.add_argument("--ai", action="store_true", help="use the grades of a second AI, not of a person")
+    command.add_argument("--ai", action="store_true", help="use the majority of three AIs, not a person")
     command = add(mcp, "compare the agent's tools over MCP with direct calls")
     command.add_argument("--count", type=int, default=26, help="number of agent tasks")
     command = add(gate, "fast regression check for CI")

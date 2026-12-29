@@ -79,7 +79,9 @@ The pipeline chooses its tools with fixed rules, and the report counts them in t
 
 ## A second opinion on the judge
 
-`ai_grades/answers.jsonl` holds grades for 50 answers by a second AI, Claude Opus 5.6. It did not see the judge's grades and was not told which system wrote an answer. **These are not human labels.** They can show where the judge is probably wrong, but Claude also wrote the questions, so they cannot prove that the judge is right. `python scripts/evaluate.py agreement --ai` compares the two. The labels of a person belong in `labels/`, and only the `label` command writes there.
+`ai_grades/answers.jsonl` holds grades for 50 answers by a second AI, Claude Opus 5.6. It did not see the judge's grades and was not told which system wrote an answer. **These are not human labels.** They can show where the judge is probably wrong, but Claude also wrote the questions, so they cannot prove that the judge is right. The labels of a person belong in `labels/`, and only the `label` command writes there.
+
+`ai_grades/votes.jsonl` holds the grades of three more AI graders for the same 50 answers, with a reason for each. All three are Claude Opus 5.6. Each got the answers in another order and saw no other grade. The result of an answer is what at least two of them say, and `python scripts/evaluate.py agreement --ai` compares it with the judge. **These are not human labels either.** If you are going to label answers, do that before you open the file.
 
 `ai_grades/sentences.jsonl` holds what Claude Opus 5.6 said about single sentences of the baseline answers: does a cited passage prove the sentence? It is **not from a person** either. `python scripts/analyse.py sentences` compares the check of the app with it. If you are going to label answers, do that before you open the file.
 
@@ -110,5 +112,5 @@ With Docker, the app writes `backend/feedback_candidates.sqlite`. Set `FEEDBACK_
 - `runs/`: every answer, passage and grade of a full run. Retrieval-only runs are not committed, because they can be repeated in about two minutes.
 - `reports/`: comparisons of two versions, the speed test and the MCP test. `ab-test-check.md`, `causal-simulation.md` and `drift-simulation.md` use simulated traffic, and `paired-vs-unpaired.md` uses the saved runs. `python scripts/experiment.py` writes these four.
 - `finetuning/results.json`: settings, costs and every single grade of the [fine-tuning experiments](../docs/BASELINE.md#phase-4-fine-tuning-with-lora-and-qlora). `python scripts/finetune.py results --save` writes it.
-- `ai_grades/`: grades by a second AI, see above.
+- `ai_grades/`: grades by other AIs, see above.
 - `ci_baseline.json`: what the CI gate expects.

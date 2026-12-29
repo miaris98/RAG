@@ -404,7 +404,7 @@ If an expected passage is missing, `POST /retrieve/explain` says at which stage 
 |---|---|
 | `evaluate.py review --split dev` | You approve or reject the drafted questions, one by one |
 | `evaluate.py label --count 50` | You grade 50 answers without seeing the judge's grades |
-| `evaluate.py agreement` | Shows how often the judge agrees with you, as Cohen's kappa. With `--ai`, it uses the grades of a second AI instead |
+| `evaluate.py agreement` | Shows how often the judge agrees with you, as Cohen's kappa. With `--ai`, it uses the majority of three AI graders instead |
 | `evaluate.py speed` | Compares the speed of the agent and the pipeline on the same questions, taking turns |
 | `evaluate.py mcp` | Compares the agent's tools over MCP with direct calls |
 | `evaluate.py gate` | The fast check that CI runs. It takes about a minute and needs no models |
