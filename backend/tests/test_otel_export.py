@@ -4,6 +4,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -105,6 +106,37 @@ def test_the_agent_sends_every_model_call_and_every_tool(received, model, docume
     assert len(calls) == 2 and {span.parent_span_id for span in [*calls, tool]} == {root.span_id}
     assert values(root)["rag.status"] == "done" and values(root)["gen_ai.conversation.id"]
     assert len({span.trace_id for span in spans}) == 1
+
+
+NEWER = {"gen_ai.agent.invocation.root"}  # in the draft after the release. Whoever does not know it ignores it
+
+
+def test_every_name_is_in_the_first_release_of_the_conventions(received, model, documents):  # noqa: F811
+    """A name that nobody else knows is worth nothing. New names of the draft must be added to NEWER on purpose."""
+    model(
+        reply("They are kept for 35 days [Doc 1]."),
+        reply("", call("search_documents", query="wiki backups Miller")),
+        reply("They are kept for 35 days [Doc 1]."),
+    )
+    execute_rag_pipeline(ask())
+    run_agent(QUESTION, READER)
+    sent = {name for span in received() for name in values(span) if name.startswith("gen_ai.")}
+    lines = (Path(__file__).parent / "genai_names_0_1_0.txt").read_text(encoding="utf-8").splitlines()
+    released = {line for line in lines if not line.startswith("#")}
+    assert len(sent) > 12 and sent - released == NEWER
+
+
+def test_the_steps_of_an_agent_name_their_agent_and_their_conversation(received, model, documents):  # noqa: F811
+    """The conventions ask for both if they are known. Then one search finds every step of a conversation."""
+    model(reply("", call("search_documents", query="wiki backups Miller")), reply("They are kept for 35 days [Doc 1]."))
+    run_agent(QUESTION, READER)
+    spans = received()
+    conversation = values(by_name(spans)["invoke_agent tool_agent"])["gen_ai.conversation.id"]
+    tool = values(by_name(spans)["execute_tool search_documents"])
+    assert tool["gen_ai.agent.name"] == "tool_agent" and tool["gen_ai.conversation.id"] == conversation
+    assert "gen_ai.tool.call.id" not in tool, "only for a number from the model, and ours comes from the app"
+    calls = [values(span) for span in spans if span.name.startswith("chat ")]
+    assert len(calls) == 2 and {asked["gen_ai.conversation.id"] for asked in calls} == {conversation}
 
 
 def test_no_text_of_a_person_leaves_the_app(received, model, documents):  # noqa: F811

@@ -52,6 +52,7 @@ from app.resilience import bulkhead_registry, chaos_controller, retry_with_backo
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
 
+AGENT_NAME = "tool_agent"  # in the traces
 MAX_REPLY_TOKENS = 700
 MAX_CALLS_PER_REPLY = 4
 EARLIER_MESSAGES = 6
@@ -171,7 +172,7 @@ def _tools(state: AgentState, context: RunContext, gone: Set[int]) -> Dict[str, 
     }
 
 
-def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds: float) -> AIMessage:
+def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds: float, conversation: str) -> AIMessage:
     started = now()
 
     def attempt() -> AIMessage:
@@ -189,7 +190,7 @@ def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds:
                 options["tools"] = tools
             return ModelRegistry.get_llm().bind(**options).invoke(messages)
 
-    with otel.chat(prompt("agent_rules")):
+    with otel.chat(prompt("agent_rules"), conversation):
         reply = retry_with_backoff(
             attempt, max_attempts=2, base_delay_sec=0.01, jitter_ratio=0.1, circuit_breaker=llm_circuit_breaker
         )
@@ -216,7 +217,7 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
     try:
         passages, caller = shown(state["passages"]), runtime.context.caller
         marked = spotlight.mark_messages(canary.mark_messages(messages, passages))
-        reply = spotlight.clean_message(_ask_model(marked, tools, remaining))
+        reply = spotlight.clean_message(_ask_model(marked, tools, remaining, runtime.context.thread_id))
         reply = canary.check_reply(reply, passages, caller.tenant_id, caller.roles)
     except Exception as error:  # any problem with the server ends in the same way for the user
         print(f"[tool_agent] the language model failed: {error}")
@@ -361,7 +362,14 @@ def use_tools(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]
                 if approved != action:
                     raise ToolError("Nobody approved exactly this action. Ask for it again, alone.")
             begun = [partial(agent_sessions.note_change, call["id"], context.thread_id, tool.name)] if tool.writes else []
-            with otel.span("execute_tool", tool.name, gen_ai__tool__name=tool.name, gen_ai__tool__type="function"):
+            with otel.span(
+                "execute_tool",
+                tool.name,
+                gen_ai__tool__name=tool.name,
+                gen_ai__tool__type="function",
+                gen_ai__agent__name=AGENT_NAME,
+                gen_ai__conversation__id=context.thread_id,
+            ):
                 result = tool.run(arguments, context.caller, passages, *begun)
             if tool.writes:
                 agent_sessions.change_is_done(call["id"])
@@ -534,8 +542,8 @@ def _open_session(caller: Caller, session_id: str):
 def _run(graph_input: Any, context: RunContext, session_id: str) -> Dict[str, Any]:
     with otel.span(
         "invoke_agent",
-        "tool_agent",
-        gen_ai__agent__name="tool_agent",
+        AGENT_NAME,
+        gen_ai__agent__name=AGENT_NAME,
         gen_ai__agent__invocation__root=True,
         gen_ai__conversation__id=context.thread_id,
     ):

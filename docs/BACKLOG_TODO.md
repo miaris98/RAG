@@ -124,4 +124,5 @@ The first two are planned in [specification 003](../specs/003-scale-out/spec.md)
   - **Waits for:** Real users.
 - [ ] **Look again at the names in the traces** (OpenTelemetry conventions for generative AI)
   - **Gap:** The app uses these names, but the standard is not final and can still change.
+  - **So far:** On 2026-12-29 all names were compared with the first release (v0.1.0 of 2026-11-21), and a test keeps it that way. One name is newer than that release. Three missing values were added. The release itself is still marked "Development".
   - **Done when:** The names are compared with the first stable version.

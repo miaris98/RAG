@@ -1,7 +1,8 @@
 """Exports traces with the names that OpenTelemetry defines for generative AI, so that any tool for traces can read them.
 
-The standard variable OTEL_EXPORTER_OTLP_ENDPOINT turns it on. Without it nothing is sent. The names come from
-github.com/open-telemetry/semantic-conventions-genai (December 2026, status "Development", so they can still change).
+The standard variable OTEL_EXPORTER_OTLP_ENDPOINT turns it on. Without it nothing is sent. The names come from the first
+release of github.com/open-telemetry/semantic-conventions-genai (v0.1.0, November 2026). Its status is "Development", so
+they can still change. Only `gen_ai.agent.invocation.root` is newer: it is in the draft after that release.
 
 Questions, answers, search texts and tool arguments are never sent. Error messages stay out too, because they can quote
 them. Names that start with `rag.` are our own.
@@ -97,7 +98,7 @@ def _dotted(attributes: Dict[str, Any]) -> Dict[str, Any]:
 # --- the steps that the conventions know ---
 
 
-def chat(prompt: Prompt):
+def chat(prompt: Prompt, conversation: Optional[str] = None):
     """One question to the language model, with all its retries."""
     server = urlsplit(settings.llm_api_base)
     return span(
@@ -109,6 +110,7 @@ def chat(prompt: Prompt):
         gen_ai__prompt__name=prompt.name,
         gen_ai__prompt__version=prompt.id,
         gen_ai__request__temperature=settings.llm_temperature,
+        gen_ai__conversation__id=conversation,
         server__address=server.hostname,
         server__port=server.port or (443 if server.scheme == "https" else 80),
     )

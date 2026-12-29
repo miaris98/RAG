@@ -127,6 +127,7 @@ def test_the_trace_says_where_the_waiting_comes_from(pipeline, writer, monkeypat
     assert trace["model_wait_ms"] <= trace["first_token_ms"] < trace["total_latency_ms"] - 100, "six more words follow"
     assert 30 < trace["tokens_per_second"] < 100
     assert noted["gen_ai__response__time_to_first_chunk"] == pytest.approx(trace["model_wait_ms"] / 1000, abs=0.001)
+    assert noted["gen_ai__request__stream"] is True
 
 
 def test_no_numbers_from_a_model_that_cannot_stream(pipeline):  # noqa: F811

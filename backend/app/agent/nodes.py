@@ -475,7 +475,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                     tokens_in += usage.get("input_tokens", 0)
                     tokens_out += usage.get("output_tokens", 0)
                     if writing.wait is not None:
-                        otel.note(gen_ai__response__time_to_first_chunk=round(writing.wait, 4))
+                        otel.note(gen_ai__request__stream=True, gen_ai__response__time_to_first_chunk=round(writing.wait, 4))
                         times.update(
                             model_wait_ms=round(1000 * writing.wait, 2),
                             first_token_at=writing.first,
