@@ -272,17 +272,17 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q121. Which resilience patterns are implemented?** Bulkheads (`BulkheadPool`, a bounded semaphore), retry with exponential backoff and jitter, circuit breakers, graceful degradation levels L0 to L3, chaos injection, canary flags, a gateway rate limiter, saga compensation (only for `POST /saga/ingest`), and service discovery.
 
-- **Q122. What are the bulkhead sizes?** `milvus_vector` 8, `ollama_llm` 4, `sql_opsbot` 8, `web_search` 4, and 4 for any other pool. The dense path waits up to 0.2 s for a slot, and the default wait is 0.05 s. The `sql_opsbot` pool is defined, but no code uses it. **[Gap]**
+- **Q122. What are the bulkhead sizes?** `milvus_vector` 8, `ollama_llm` 4, `sql_opsbot` 8, `web_search` 4, and 4 for any other pool. The dense path waits up to 0.2 s for a slot, a question for the language model up to 20 s (`LLM_WAIT_SECONDS`, at most eight of them), and the default wait is 0.05 s. The `sql_opsbot` pool is defined, but no code uses it. **[Gap]**
 
-- **Q123. What happens when a bulkhead is full?** `slot()` raises `BulkheadRejectedError`, the caller falls back or degrades, and L3 is triggered when two or more bulkheads are saturated at once.
+- **Q123. What happens when a bulkhead is full?** `slot()` raises `BulkheadRejectedError`. The pipeline then shows the passages and says that the model is busy, and the agent returns `503` with `Retry-After`. The breaker does not count it, because a full waiting line does not mean that the model is broken. L3 is triggered when two or more bulkheads are saturated at once.
 
-- **Q124. How do the circuit breakers behave?** The LLM breaker opens after 2 failures and the web breaker after 3, and both stay open for 30 seconds. After that they move to HALF_OPEN, and a success closes them while a failure reopens them.
+- **Q124. How do the circuit breakers behave?** The LLM breaker opens after 2 failures and the web breaker after 3, and both stay open for 30 seconds. After that they move to HALF_OPEN and let exactly one call through. A success closes them, and a failure reopens them.
 
 - **Q125. Does HALF_OPEN limit probe traffic?** No. `allow_request` returns True for every caller in HALF_OPEN, so a burst of requests can all probe the dependency at once. A single-probe guard is the standard fix. **[Gap]**
 
 - **Q126. How does retry with backoff work?** It retries up to `max_attempts`, waiting `min(2 s, 0.05 s × 2^attempt)` plus up to 30% jitter, and records each failure in the breaker and in retry telemetry.
 
-- **Q127. What is wrong with the retry policy?** It retries on any `Exception`, including `BulkheadRejectedError` and injected chaos faults, which can amplify load on a dependency that is already struggling. Retrying only transient errors is safer. **[Gap]**
+- **Q127. What is wrong with the retry policy?** It retries on almost any `Exception`, also on errors that will come again, such as a wrong request. That adds load to a dependency that is already struggling. A full bulkhead is not retried any more. Retrying only transient errors is safer. **[Gap]**
 
 - **Q128. How is the degradation level chosen?** L3 if two or more bulkheads are saturated, L1 if the LLM or web breaker is open, L2 if Milvus is not connected, and L0 otherwise.
 
@@ -430,7 +430,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q194. Why is the retrieval funnel valuable?** Each stage count shows where evidence was lost (RBAC, scoring, pruning), which is the most useful debugging view for a RAG system. It also needs the concurrency fix described in Q55.
 
-- **Q195. Where is concurrency risk highest?** In the state that every API process keeps for itself: the BM25 index that is built again for every new document, the rate limits, and the circuit breaker's unlimited probes. The first throughput bottleneck is the reranker, because it runs one batch at a time. **[Gap]**
+- **Q195. Where is concurrency risk highest?** In the state that every API process keeps for itself: the BM25 index that is built again for every new document, and the rate limits. The first throughput bottleneck of the search is the vector of the question, because PyTorch makes one at a time. The reranker was it before. **[Gap]**
 
 - **Q196. How would you prioritize fixes?** Security and integrity came first (rights from a signed token, erasure in Milvus, the CRAG gate, the cache key), then the dense search in Milvus. Next are a login, then the keyword search and other state outside the process, and a shared rate limiter.
 

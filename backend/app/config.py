@@ -35,6 +35,8 @@ class RAGSettings:
     # "onnx" is the fast one. "cross-encoder" runs the same model with PyTorch. "none" sorts the passages by shared words
     # and by their places in the first searches, and loads no model
     reranker: str = field(default_factory=lambda: os.getenv("RERANKER") or "onnx")
+    # At most four questions use the language model at once, and eight more wait at most this long for a place
+    llm_wait_seconds: float = field(default_factory=lambda: float(os.getenv("LLM_WAIT_SECONDS") or 20))
     # A saved answer is thrown away after this time, even if nothing seems to have changed. 0: never
     cache_max_age_hours: float = field(default_factory=lambda: float(os.getenv("CACHE_MAX_AGE_HOURS") or 24))
     # A question that waited this long for its turn keeps the order of the first searches. 0: it waits

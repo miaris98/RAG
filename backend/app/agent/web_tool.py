@@ -8,7 +8,7 @@ from app.resilience import bulkhead_registry, chaos_controller, retry_with_backo
 
 def search_web(query: str) -> str:
     """Returns result snippets, or a sentence that says why there are none."""
-    if not web_circuit_breaker.allow_request():
+    if web_circuit_breaker.is_blocked():
         return "External web search skipped (Circuit Breaker OPEN)."
 
     def ask_duckduckgo() -> str:

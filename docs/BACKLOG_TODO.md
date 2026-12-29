@@ -387,7 +387,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
   - **Done when:** Both tests pass, and after a simulated outage no saved answer comes from it.
   - **Result:** The trace names the broken part in `degraded`, and such an answer is not kept. Documents that come back from Milvus clear the answers that they could change. Three older tests had only passed because copied passages were kept (`test_answers_of_an_outage.py`).
   - **Effort:** small. **Risk:** low, fewer hits during an outage. **Depends on:** the first item of this file (new documents and the cache).
-- [ ] **R2. A busy model is not a broken model** (bulkhead, circuit breaker, back-pressure)
+- [x] **R2. A busy model is not a broken model** (bulkhead, circuit breaker, back-pressure)
   - **Gap:** Four questions may use the model at once. A fifth waits 0.2 s, is refused, and `retry_with_backoff` in [patterns.py](../backend/app/resilience/patterns.py) counts that as a failure of the model. After two failures the breaker switches the model off for 30 s, for everybody. One surplus question has two tries, so it can be enough. After the 30 s, all waiting questions go through at once instead of one.
   - **Why:** Five people at the same time get copied passages instead of a short wait. For interviews: three ideas that many people mix up.
   - **Plan:**
@@ -398,6 +398,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     5. If the line is full, say "busy" and not "broken". The agent gets 503 with `Retry-After`.
     6. Show waiting calls and refusals as metrics. Measure with a simulated model, and mark the numbers as simulated.
   - **Done when:** With 8 questions at once and a healthy simulated model, the breaker never opens, and nobody waits longer than the limit.
+  - **Result:** With a simulated model that needs 1 second, all 8 questions get a real answer, the last one after 2.1 seconds. Before, 4 of 8 got copied passages. After a pause, one question tries the model, and the others wait for its result. A new fault was found on the way: if the model was down or busy right after an approved change, the person did not learn that the change was made (`test_busy_model.py`).
   - **Effort:** small to medium. **Risk:** medium, the line holds threads of the server. **Depends on:** nothing.
 - [ ] **R3. A health check that can say "no"** (liveness, readiness and startup probes)
   - **Gap:** `/health` always says "healthy", and `core_rag_available` is always `True`. Compose starts the API when Milvus was started, not when it is ready. The app then says "serving full Dense + BM25" although no document is loaded, and answers "I do not have this". The Kubernetes file uses the same address.

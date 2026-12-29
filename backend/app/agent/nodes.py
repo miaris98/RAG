@@ -15,7 +15,7 @@ from app.observability import otel, service_goals
 from app.observability import writing as writing_times
 from app.observability.metrics import llm_circuit_breaker
 from app.prompts import prompt
-from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
+from app.resilience import BulkheadRejectedError, bulkhead_registry, chaos_controller, retry_with_backoff
 from app.resilience.time_budget import HALF, OutOfTime, within
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
@@ -30,6 +30,7 @@ SEARCH_TOO_SLOW = (
     "The search in the internal documents did not finish in time, so I cannot say what they contain. "
     "Please ask again, or allow more time."
 )
+BUSY = "The language model is busy right now, so these are only the passages that were found. Please ask again in a moment."
 CONCEPTUAL_PREFIX = re.compile(r"^(explain|how does|why does|describe|what is the architecture)\b", re.IGNORECASE)
 
 
@@ -453,7 +454,7 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     times: Dict[str, Optional[float]] = {"model_wait_ms": None, "first_token_at": None, "tokens_per_second": None}
 
     trouble: List[str] = []
-    if not llm_circuit_breaker.allow_request():
+    if llm_circuit_breaker.is_blocked():
         trouble = ["model_off"]
         draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
     else:
@@ -463,7 +464,8 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
                 limit = {"timeout": budget.left()} if budget else {}  # else it goes on writing for nobody
                 if budget and budget.left() <= 0:
                     raise OutOfTime("model_answer")
-                with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
+                patience = settings.llm_wait_seconds
+                with bulkhead_registry.get("ollama_llm").slot(min(patience, budget.left()) if budget else patience):
                     chaos_controller.maybe_inject("ollama")
                     llm = ModelRegistry.get_llm()
                     uncounted_calls += 1  # until the numbers are here: a call that breaks off may cost money too
@@ -501,6 +503,9 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
             if not draft:
                 trouble = ["model_failed"]
                 draft = _build_extractive_fallback_answer(query, relevant_chunks, web_results)
+        except BulkheadRejectedError:
+            trouble = ["model_busy"]
+            draft = f"{BUSY}\n\n{_build_extractive_fallback_answer(query, relevant_chunks, web_results)}"
         except Exception as exc:
             if not isinstance(exc, OutOfTime):  # the trace names that among the skipped steps
                 trouble = ["model_failed"]

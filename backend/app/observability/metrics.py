@@ -20,17 +20,32 @@ class CircuitBreaker:
         self.state: str = "CLOSED"
         self.failure_count: int = 0
         self.opened_at: float = 0.0
+        self._trying_since: float = 0.0
+
+    def _may_try(self) -> bool:
+        """After the pause, one call at a time finds out if the dependency is back. All others would fail with it.
+        A try that never said how it ended does not block the next one for ever."""
+        since = {"CLOSED": 0.0, "OPEN": self.opened_at}.get(self.state, self._trying_since)
+        return time.time() - since >= self.recovery_timeout_sec
+
+    def is_blocked(self) -> bool:
+        """Only looks. Whoever asks the dependency afterwards still needs allow_request()."""
+        with self._lock:
+            return not self._may_try()
 
     def allow_request(self) -> bool:
+        """After a True, the caller must say how it ended, with one of the three methods below."""
         with self._lock:
-            if self.state == "CLOSED":
-                return True
-            if self.state == "OPEN":
-                if (time.time() - self.opened_at) >= self.recovery_timeout_sec:
-                    self.state = "HALF_OPEN"
-                    return True
+            if not self._may_try():
                 return False
-            return True  # HALF_OPEN allows probe
+            if self.state != "CLOSED":
+                self.state, self._trying_since = "HALF_OPEN", time.time()
+            return True
+
+    def record_nothing(self) -> None:
+        """The call ended without saying anything about the dependency, so the next one may try at once."""
+        with self._lock:
+            self._trying_since = 0.0
 
     def record_success(self) -> None:
         with self._lock:
@@ -239,6 +254,9 @@ class MetricsCollector:
             lines.append(f'rag_bulkhead_saturation_ratio{{pool="{bh_name}"}} {bh_stat["saturation_ratio"]}')
         lines.extend(
             [
+                "# HELP rag_bulkhead_waiting Calls that wait for a free place, per pool.",
+                "# TYPE rag_bulkhead_waiting gauge",
+                *(f'rag_bulkhead_waiting{{pool="{name}"}} {pool["waiting"]}' for name, pool in bh.items()),
                 "# HELP rag_bulkhead_rejected_total Total requests shed by bulkhead saturation per pool.",
                 "# TYPE rag_bulkhead_rejected_total counter",
             ]

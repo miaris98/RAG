@@ -119,6 +119,7 @@ async def lifespan(app: FastAPI):
 
 
 mcp_endpoint = McpEndpoint()
+RETRY_AFTER_S = 10  # about the time that the local model needs for one answer
 app = FastAPI(
     title="Staff RAG Engineering Platform",
     description=(
@@ -651,11 +652,14 @@ def orchestrate_specialist_subagents(req: OrchestrateRequest, who: Caller = Depe
 def ask_tool_agent(req: AgentQueryRequest, who: Caller = Depends(caller)):
     """The agent chooses its tools itself. It returns `needs_approval` before it adds or deletes a document."""
     try:
-        return run_agent(req.text, who, req.session_id, allow_web=req.enable_web_search)
+        output = run_agent(req.text, who, req.session_id, allow_web=req.enable_web_search)
     except SessionNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except DocumentErased as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if output.get("agent", {}).get("stop_reason") == "model_busy":
+        raise HTTPException(status_code=503, detail=output["answer"], headers={"Retry-After": str(RETRY_AFTER_S)})
+    return output
 
 
 @app.post("/agent/approve")

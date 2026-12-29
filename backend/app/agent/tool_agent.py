@@ -38,7 +38,7 @@ from app.agent.nodes import (
     verify_faithfulness_self_rag,
 )
 from app.agent.sessions import Change, agent_sessions, person_key
-from app.agent.tools import Caller, Tool, ToolError, any_restricted, available_tools, shown
+from app.agent.tools import WRITING_TOOLS, Caller, Tool, ToolError, any_restricted, available_tools, shown
 from app.config import settings
 from app.data.erasure import erase_document
 from app.guardrails import canary, spotlight
@@ -49,7 +49,7 @@ from app.observability import otel
 from app.observability.cost import cost_for_trace
 from app.observability.metrics import llm_circuit_breaker
 from app.prompts import in_use, prompt
-from app.resilience import bulkhead_registry, chaos_controller, retry_with_backoff
+from app.resilience import BulkheadRejectedError, bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
 
@@ -59,11 +59,13 @@ MAX_CALLS_PER_REPLY = 4
 EARLIER_MESSAGES = 6
 # In the saved runs, one step without anything new was often followed by a useful one, but two in a row never were.
 MAX_IDLE_STEPS = 2
+WRITES = {tool.name for tool in WRITING_TOOLS}
 now = time.perf_counter
 
 NO_EVIDENCE = "The documents do not contain verified information that answers this question."
 STOPPED = {
     "step_limit": "I stopped at the step limit before I had an answer.",
+    "model_busy": "The language model is busy right now. Please ask again in a moment.",
     "going_in_circles": "I stopped because my last steps brought nothing new.",
     "time_limit": "I stopped at the time limit before I had an answer.",
     "token_limit": "I stopped at the token limit before I had an answer.",
@@ -180,7 +182,8 @@ def _ask_model(messages: List[AnyMessage], tools: List[Dict[str, Any]], seconds:
         left = seconds - (now() - started)
         if left <= 0:
             raise TimeoutError("no time left for another attempt")
-        with bulkhead_registry.get("ollama_llm").slot(timeout_sec=0.2):
+        with bulkhead_registry.get("ollama_llm").slot(min(settings.llm_wait_seconds, left)):
+            left = seconds - (now() - started)
             chaos_controller.maybe_inject("ollama")
             options: Dict[str, Any] = {
                 "timeout": left,
@@ -220,12 +223,13 @@ def call_model(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any
         marked = spotlight.mark_messages(canary.mark_messages(messages, passages))
         reply = spotlight.clean_message(_ask_model(marked, tools, remaining, runtime.context.thread_id))
         reply = canary.check_reply(reply, passages, caller.tenant_id, caller.roles)
-    except Exception as error:  # any problem with the server ends in the same way for the user
-        print(f"[tool_agent] the language model failed: {error}")
+    except Exception as error:  # any other problem with the server ends in the same way for the user
+        busy = isinstance(error, BulkheadRejectedError)
+        print(f"[tool_agent] the language model {'is busy' if busy else f'failed: {error}'}")
         return {
-            "stop_reason": "model_failed",
+            "stop_reason": "model_busy" if busy else "model_failed",
             "model_seconds": state["model_seconds"] + now() - started,
-            "uncounted_calls": state.get("uncounted_calls", 0) + 1,
+            "uncounted_calls": state.get("uncounted_calls", 0) + (not busy),
         }
 
     characters = sum(len(str(m.content)) + len(str(getattr(m, "tool_calls", ""))) for m in messages) + len(json.dumps(tools))
@@ -426,7 +430,10 @@ def finish(state: AgentState, runtime: Runtime[RunContext]) -> Dict[str, Any]:
     passages, last = state["passages"], state["messages"][-1]
     passages, flags = canary.after_reply(last, passages, flags)
     text = own_words(str(last.content)).strip() if isinstance(last, AIMessage) and not last.tool_calls else ""
-    if stop_reason == "model_failed":
+    changed = [e["result"] for e in state["tool_calls"] if e["tool"] in WRITES and e["status"] == "ok"]
+    if changed and not text:  # the person must know it, or they would approve the same change again
+        text = " ".join(changed)
+    elif stop_reason == "model_failed":
         if not passages:
             search = runtime.context.tools["search_documents"]
             passages = search.run(search.arguments(query=state["question"][:300]), runtime.context.caller, []).passages

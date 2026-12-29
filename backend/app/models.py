@@ -315,7 +315,7 @@ class PipelineTrace(BaseModel):
     skipped_steps: List[str] = Field(default_factory=list, description="Given up, because the time ran out.")
     degraded: List[str] = Field(
         default_factory=list,
-        description="What did not work, so the answer is worse than usual and is not kept: model_failed, model_off, documents_missing.",
+        description="What did not work, so the answer is worse than usual and is not kept: model_failed, model_off, model_busy, documents_missing.",
     )
     model_wait_ms: Optional[float] = Field(default=None, description="From asking the language model to its first word.")
     first_token_ms: Optional[float] = Field(

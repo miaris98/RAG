@@ -21,18 +21,31 @@ class BulkheadRejectedError(RuntimeError):
 class BulkheadPool:
     """Thread-safe concurrency compartment isolating one downstream dependency from others."""
 
-    def __init__(self, name: str, max_concurrent: int = 8):
-        self.name = name
+    def __init__(self, name: str, max_concurrent: int = 8, max_waiting: Optional[int] = None):
+        """With `max_waiting`, whoever finds so many others waiting is rejected at once."""
+        self.name, self.max_waiting = name, max_waiting
         self.max_concurrent = max(1, int(max_concurrent))
         self._sem = threading.BoundedSemaphore(self.max_concurrent)
         self._lock = threading.Lock()
         self._in_flight = 0
+        self._waiting = 0
         self._total_acquired = 0
         self._total_rejected = 0
 
+    def _wait(self, seconds: float) -> bool:
+        with self._lock:
+            if self.max_waiting is not None and self._waiting >= self.max_waiting:
+                return False
+            self._waiting += 1
+        try:
+            return self._sem.acquire(timeout=max(0.0, float(seconds)))
+        finally:
+            with self._lock:
+                self._waiting -= 1
+
     @contextmanager
     def slot(self, timeout_sec: float = 0.05) -> Iterator[None]:
-        acquired = self._sem.acquire(timeout=max(0.0, float(timeout_sec)))
+        acquired = self._sem.acquire(blocking=False) or self._wait(timeout_sec)
         if not acquired:
             with self._lock:
                 self._total_rejected += 1
@@ -56,6 +69,7 @@ class BulkheadPool:
                 "name": self.name,
                 "max_concurrent": self.max_concurrent,
                 "in_flight": self._in_flight,
+                "waiting": self._waiting,
                 "saturation_ratio": sat,
                 "total_acquired": self._total_acquired,
                 "total_rejected": self._total_rejected,
@@ -68,7 +82,7 @@ class BulkheadRegistry:
     def __init__(self):
         self._pools: Dict[str, BulkheadPool] = {
             "milvus_vector": BulkheadPool("milvus_vector", max_concurrent=8),
-            "ollama_llm": BulkheadPool("ollama_llm", max_concurrent=4),
+            "ollama_llm": BulkheadPool("ollama_llm", max_concurrent=4, max_waiting=8),
             "sql_opsbot": BulkheadPool("sql_opsbot", max_concurrent=8),
             "web_search": BulkheadPool("web_search", max_concurrent=4),
         }
@@ -125,7 +139,8 @@ def retry_with_backoff(
 ) -> T:
     """Executes fn with exponential backoff and randomized jitter, cooperating with an optional CircuitBreaker.
 
-    An exception in `give_up_on` ends it at once and says nothing about the health of the dependency.
+    An exception in `give_up_on` ends it at once and says nothing about the health of the dependency. The same holds if
+    there was no free place: the dependency is busy then, and not broken.
     """
     attempts = max(1, int(max_attempts))
     last_exc: Optional[BaseException] = None
@@ -139,7 +154,9 @@ def retry_with_backoff(
                 circuit_breaker.record_success()
             retry_telemetry.record(retries_used=attempt, succeeded=True)
             return res
-        except give_up_on:
+        except (BulkheadRejectedError, *give_up_on):
+            if circuit_breaker is not None:
+                circuit_breaker.record_nothing()
             raise
         except retryable_exceptions as exc:
             last_exc = exc

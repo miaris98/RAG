@@ -383,6 +383,8 @@ Two options are chosen for each document when it is added, and both start switch
 
 Answers are saved for the next person with the same question and rights. `CACHE_MAX_AGE_HOURS` (24) limits how long. An answer that was made while the language model or Milvus was down is not saved.
 
+Four questions can use the language model at the same time, and eight more wait for up to 20 seconds (`LLM_WAIT_SECONDS`). After that, the app says that the model is busy and shows the passages it found.
+
 `TIME_BUDGET_MS` limits the time for one question. With 15000, the app gives up slow steps, so that each answer came [within 15 seconds](evals/reports/time-budget-dev.md) in the test.
 
 ### Change the embedding model while the app runs

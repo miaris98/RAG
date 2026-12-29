@@ -39,7 +39,7 @@
 4. `DELETE /people/{subject}` MUST remove what the app keeps under the name of a person: remembered facts, agent sessions, conversations, jobs, tasks of peer agents and the texts of ratings.
 
 ## Article VI — Resilient Microservices & Graceful Degradation
-1. External/downstream calls (`ollama_llm`, `web_search`, `milvus_vector`, `sql_opsbot`) MUST be isolated behind per-dependency `BulkheadPool` compartments, bounded `retry_with_backoff` with jitter, and `CircuitBreaker` state machines.
+1. External/downstream calls (`ollama_llm`, `web_search`, `milvus_vector`, `sql_opsbot`) MUST be isolated behind per-dependency `BulkheadPool` compartments, bounded `retry_with_backoff` with jitter, and `CircuitBreaker` state machines. A call that found no free place says nothing about the health of the dependency, so it MUST NOT be counted as a failure or repeated at once.
 2. When Ollama or external search fails (including under gated Chaos Engineering faults), the platform MUST degrade cleanly across `L0_FULL_OPERATIONAL -> L1_EXTRACTIVE_DEGRADED -> L2_LOCAL_HYBRID_FALLBACK -> L3_CACHE_ONLY_SURVIVAL` while preserving core citation-grounded RAG availability.
 
 ## Article VII — Decentralized Data Ownership, Sagas & CQRS
