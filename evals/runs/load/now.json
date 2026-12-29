@@ -1,0 +1,67 @@
+{
+ "memory": {
+  "Python and the app": 339.23046875,
+  "Search model": 688.25390625,
+  "Reranker": 92.62890625,
+  "Passages, vectors, keyword search and entity graph": 148.58203125,
+  "The first 20 searches": 171.98046875
+ },
+ "rates": [
+  {
+   "rate": 1,
+   "sent": 24,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 0.8,
+   "p50": 0.515376762969538,
+   "p95": 0.7425040748767273
+  },
+  {
+   "rate": 1.5,
+   "sent": 33,
+   "failed": 0,
+   "in_time": 1.0,
+   "good_per_second": 1.1,
+   "p50": 0.7611073657091936,
+   "p95": 1.511655603327707
+  },
+  {
+   "rate": 2,
+   "sent": 59,
+   "failed": 0,
+   "in_time": 0.5084745762711864,
+   "good_per_second": 1.0,
+   "p50": 1.9721224023196307,
+   "p95": 5.1937566443975385
+  },
+  {
+   "rate": 2.5,
+   "sent": 86,
+   "failed": 0,
+   "in_time": 0.23255813953488372,
+   "good_per_second": 0.6666666666666666,
+   "p50": 6.942163316962894,
+   "p95": 11.510326142885472
+  }
+ ],
+ "adding": {
+  "seconds": 17.916309399995953,
+  "in_time": 0.9285714285714286,
+  "search_p95": 2.065823482304083,
+  "search_max": 2.1297993930381693,
+  "health_max": 0.13687509049342594
+ },
+ "goal": 2.0,
+ "passages": 5167,
+ "cores": 8,
+ "parts": {
+  "cross_encoder_ms": 411.94350000000003,
+  "entity_graph_ms": 19.77975,
+  "dense_search_ms": 19.6391,
+  "bm25_search_ms": 19.243299999999998,
+  "other": 17.319504990876794,
+  "rbac_prefilter_ms": 4.93865,
+  "rrf_and_parent_promotion_ms": 2.3894
+ },
+ "alone": 20
+}

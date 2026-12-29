@@ -9,11 +9,16 @@ Measured with `scripts/load_test.py` on a laptop with 8 processor threads and 5,
 | after | 1 | 24 | 0 | 100% | 0.8 | 0.53 s | 0.88 s |
 | after | 1.5 | 33 | 0 | 100% | 1.1 | 0.84 s | 1.66 s |
 | after | 2 | 59 | 0 | 41% | 0.8 | 3.80 s | 7.82 s |
+| now | 1 | 24 | 0 | 100% | 0.8 | 0.52 s | 0.74 s |
+| now | 1.5 | 33 | 0 | 100% | 1.1 | 0.76 s | 1.51 s |
+| now | 2 | 59 | 0 | 51% | 1.0 | 1.97 s | 5.19 s |
+| now | 2.5 | 86 | 0 | 23% | 0.7 | 6.94 s | 11.51 s |
 
 The highest rate at which 95 % of the answers came in time:
 
 - before: none of the tested rates
 - after: 1.5 per second
+- now: 1.5 per second
 
 ## While a long document is added
 
@@ -23,3 +28,31 @@ One search per second, and one new document with several hundred passages.
 | :-- | --: | --: | --: | --: | --: |
 | before | 15.0 s | 7% | 12.63 s | 14.77 s | 14.30 s |
 | after | 19.8 s | 93% | 2.40 s | 2.50 s | 0.09 s |
+| now | 17.9 s | 93% | 2.07 s | 2.13 s | 0.14 s |
+
+## Where the time goes (now)
+
+The mean of 20 searches, one after the other.
+
+| Part of a search | Time | Share |
+| :-- | --: | --: |
+| Reranker | 412 ms | 83% |
+| Search for names (entity graph) | 20 ms | 4% |
+| Search by meaning, with the vector of the question | 20 ms | 4% |
+| Search for words | 19 ms | 4% |
+| Everything else, also the network | 17 ms | 3% |
+| Checking the rights | 5 ms | 1% |
+| Joining the three searches | 2 ms | 0% |
+
+## The memory of one API process (now)
+
+What each step of the start adds to the memory that only this process uses. The privacy filter is off.
+
+| Step | Adds |
+| :-- | --: |
+| Python and the app | 339 MB |
+| Search model | 688 MB |
+| Reranker | 93 MB |
+| Passages, vectors, keyword search and entity graph | 149 MB |
+| The first 20 searches | 172 MB |
+| Together | 1,441 MB |

@@ -6,8 +6,8 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Step 1: Measure and make the faults visible
 
-- [ ] **S01** Repeats the load test with today's code, and says how much of a search each part takes
-- [ ] **S02** Measures the memory of one API process, split into models, passages and the rest
+- [x] **S01** Repeats the load test with today's code, and says how much of a search each part takes (`test_load_measurement.py`)
+- [x] **S02** Measures the memory of one API process, split into models, passages and the rest (`test_load_measurement.py`)
 - [x] **S03** Starts two API processes in one test, and shows every fault of the table in the specification (`test_two_processes.py`)
 
 ## Step 2: The reranker

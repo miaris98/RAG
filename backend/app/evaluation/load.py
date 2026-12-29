@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,49 @@ def breaking_point(table: Sequence[Dict[str, Any]], share: float = 0.95) -> Opti
             break
         held = row["rate"]
     return held
+
+
+PARTS = {
+    "cross_encoder_ms": "Reranker", "dense_search_ms": "Search by meaning, with the vector of the question",
+    "bm25_search_ms": "Search for words", "entity_graph_ms": "Search for names (entity graph)",
+    "rrf_and_parent_promotion_ms": "Joining the three searches", "rbac_prefilter_ms": "Checking the rights",
+    "spelling_ms": "Typo correction", "other": "Everything else, also the network",
+}  # fmt: skip
+
+
+def parts_of_a_search(searches: Sequence[Mapping[str, float]]) -> Dict[str, float]:
+    """The mean milliseconds of each part, the largest one first. `total_ms` is measured by the client."""
+    names = {name for search in searches for name in search if name != "total_ms"}
+    parts = {name: sum(search.get(name, 0.0) for search in searches) / len(searches) for name in names}
+    parts["other"] = sum(search["total_ms"] for search in searches) / len(searches) - sum(parts.values())
+    return dict(sorted(parts.items(), key=lambda part: -part[1]))
+
+
+def memory_steps(seen: Sequence[Tuple[str, float]]) -> Dict[str, float]:
+    """`seen` holds the memory of the process after each step. The result says what each step added."""
+    before = [0.0, *(megabytes for _, megabytes in seen)]
+    return {name: megabytes - earlier for (name, megabytes), earlier in zip(seen, before)}
+
+
+def _parts_report(runs: Mapping[str, Mapping[str, Any]]) -> List[str]:
+    lines: List[str] = []
+    for name, run in runs.items():
+        if "parts" in run:
+            total = sum(run["parts"].values())
+            lines += [
+                "", f"## Where the time goes ({name})", "", f"The mean of {run.get('alone', 'some')} searches, one after the other.",
+                "", "| Part of a search | Time | Share |", "| :-- | --: | --: |",
+            ]  # fmt: skip
+            lines += [f"| {PARTS.get(part, part)} | {ms:.0f} ms | {ms / total:.0%} |" for part, ms in run["parts"].items()]
+        if "memory" in run:
+            lines += [
+                "", f"## The memory of one API process ({name})", "",
+                "What each step of the start adds to the memory that only this process uses. The privacy filter is off.",
+                "", "| Step | Adds |", "| :-- | --: |",
+            ]  # fmt: skip
+            lines += [f"| {step} | {megabytes:,.0f} MB |" for step, megabytes in run["memory"].items()]
+            lines.append(f"| Together | {sum(run['memory'].values()):,.0f} MB |")
+    return lines
 
 
 def budget_row(budget: Optional[float], answers: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -145,4 +188,4 @@ def load_report(runs: Dict[str, Dict[str, Any]]) -> str:
             f"| {name} | {adding['seconds']:.1f} s | {adding['in_time']:.0%} | {adding['search_p95']:.2f} s | "
             f"{adding['search_max']:.2f} s | {adding['health_max']:.2f} s |"
         )
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + _parts_report(runs)) + "\n"

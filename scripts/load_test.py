@@ -1,11 +1,13 @@
 """Finds out how much traffic the search can take. It starts its own API with the evaluation corpus.
 
   python scripts/load_test.py measure after
+  python scripts/load_test.py memory now
   python scripts/load_test.py report
   python scripts/load_test.py budget
   python scripts/load_test.py move --milvus-port 19531
 
 `measure` saves the numbers under a name, `report` compares everything that was saved. No language model is used.
+`memory` adds to the saved numbers of that name how much memory each step of the start needs.
 `budget` asks the dev questions with different time budgets. It simulates the language model.
 `move` changes the embedding model and goes back while questions arrive. It needs a Milvus only for this test, writes
 the corpus into collections of its own there and deletes them at the end.
@@ -26,12 +28,12 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from app.evaluation.dataset import EVALS_DIR, load_corpus, load_questions  # noqa: E402
 from app.evaluation.load import (  # noqa: E402
-    Reply, arrivals, budget_report, budget_row, load_report, percentile, summarize,
+    Reply, arrivals, budget_report, budget_row, load_report, memory_steps, parts_of_a_search, percentile, summarize,
 )  # fmt: skip
 from app.evaluation.move_study import Answer  # noqa: E402
 
 PORT = 8765
-RATES, SECONDS, GOAL = (1, 1.5, 2, 2.5, 3), 30, 2.0
+RATES, SECONDS, GOAL = (1, 1.5, 2, 2.5, 3, 4, 6, 8, 12, 16), 30, 2.0
 QUESTIONS = 20
 SAVED = EVALS_DIR / "runs" / "load"
 REPORT = EVALS_DIR / "reports" / "load-test.md"
@@ -58,13 +60,13 @@ def index_the_corpus(documents: int = 10_000, **environment: str) -> dict:
 
 
 def measure_budgets() -> None:
+    version = index_the_corpus()
     from app.agent.graph import execute_rag_pipeline
     from app.agent.nodes import own_words
     from app.evaluation.experiment import _query_input as query_input_for
     from app.retrieval.embeddings import ModelRegistry
     from app.retrieval.hybrid import retrieval_engine
 
-    version = index_the_corpus()
     ModelRegistry._embeddings = ModelRegistry._embeddings._model  # a real question has no saved vector
     records = json.loads((EVALS_DIR / "runs" / "dev" / "baseline.json").read_text(encoding="utf-8"))["records"]
     questions = {question.id: question for question in load_questions("dev")}
@@ -96,11 +98,11 @@ def measure_budgets() -> None:
 
 
 def serve() -> None:
+    index_the_corpus()
     import uvicorn
 
     from app.retrieval.embeddings import ModelRegistry
 
-    index_the_corpus()
     # Without the saved vectors from here on, because a new document has to be embedded
     ModelRegistry._embeddings = ModelRegistry._embeddings._model
     import main
@@ -340,7 +342,12 @@ async def measure() -> dict:
             except httpx.TransportError:
                 await asyncio.sleep(1)
         passages = (await find(0))["retrieval_funnel"]["total_corpus_chunks"]
-        alone = [[chunk["chunk_id"] for chunk in (await find(number))["results"]] for number in range(QUESTIONS)]
+        alone, searches_alone = [], []
+        for number in range(QUESTIONS):
+            began = time.perf_counter()
+            found = await find(number)
+            searches_alone.append({**found["retrieval_funnel"]["substage_latencies_ms"], "total_ms": (time.perf_counter() - began) * 1000})
+            alone.append([chunk["chunk_id"] for chunk in found["results"]])
         rates = []
         for rate in RATES:
             replies = await send_all(arrivals(rate, SECONDS, seed=int(rate * 10)), search)
@@ -373,13 +380,89 @@ async def measure() -> dict:
         "health_max": max(reply.seconds for reply in checks),
     }
     print(adding, flush=True)
-    return {"rates": rates, "adding": adding, "goal": GOAL, "passages": passages, "cores": os.cpu_count()}
+    return {
+        "rates": rates, "adding": adding, "goal": GOAL, "passages": passages, "cores": os.cpu_count(),
+        "parts": parts_of_a_search(searches_alone), "alone": len(searches_alone),
+    }  # fmt: skip
+
+
+def private_megabytes() -> float:
+    """The memory that only this process uses. Files that several processes can share do not count."""
+    import gc
+
+    gc.collect()
+    if sys.platform != "win32":
+        with open("/proc/self/smaps_rollup") as lines:
+            return sum(int(line.split()[1]) for line in lines if line.startswith("Private_")) / 1024
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t)
+            for name in (
+                "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage", "PrivateUsage",
+            )
+        ]  # fmt: skip
+
+    counters = Counters(cb=ctypes.sizeof(Counters))
+    process = ctypes.windll.kernel32.GetCurrentProcess
+    process.restype = wintypes.HANDLE
+    read = ctypes.windll.psapi.GetProcessMemoryInfo
+    read.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    if not read(process(), ctypes.byref(counters), counters.cb):
+        raise SystemExit("Windows does not say how much memory this process uses.")
+    return counters.PrivateUsage / 1024 / 1024
+
+
+def measure_memory() -> dict:
+    """The same start as an API process, one step after the other."""
+    import evaluate as ev
+
+    seen = []
+
+    def step(name: str) -> None:
+        seen.append((name, private_megabytes()))
+        print(name, round(seen[-1][1]), "MB", flush=True)
+
+    version = ev.load_version("baseline")
+    ev.apply_environment(version)
+    import main  # noqa: F401
+    from app.config import settings
+    from app.evaluation.experiment import CachedEmbeddings, index_corpus
+    from app.retrieval.embeddings import ModelRegistry
+    from app.retrieval.hybrid import retrieval_engine
+
+    step("Python and the app")
+    model = ModelRegistry.get_embeddings()
+    model.embed_query("warm up")
+    step("Search model")
+    ModelRegistry.get_reranker().predict([("warm up", "warm up")])
+    step("Reranker")
+    ModelRegistry._embeddings = CachedEmbeddings(model, settings.embedding_model, EVALS_DIR / ".cache" / "embeddings.sqlite")
+    index_corpus(version, load_corpus())
+    ModelRegistry._embeddings = model
+    step("Passages, vectors, keyword search and entity graph")
+    for question in load_questions("dev")[:QUESTIONS]:
+        retrieval_engine.retrieve(queries=[question.question], top_k=5, user_roles=["public"])
+    step(f"The first {QUESTIONS} searches")
+    return memory_steps(seen)
+
+
+def save(name: str, result: dict) -> None:
+    """Adds to what was saved under this name, so that time and memory can be measured one after the other."""
+    SAVED.mkdir(parents=True, exist_ok=True)
+    path = SAVED / f"{name}.json"
+    known = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.write_text(json.dumps({**known, **result}, indent=1) + "\n", encoding="utf-8")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("measure", help="start an API and measure it").add_argument("name")
+    commands.add_parser("memory", help="measure the memory of one API process").add_argument("name")
     commands.add_parser("report", help="write the report")
     commands.add_parser("serve", help="used by measure")
     commands.add_parser("budget", help="ask the dev questions with different time budgets")
@@ -399,6 +482,10 @@ def main() -> int:
         os.environ.update(AGENT_SESSIONS_DB=":memory:", ERASURES_DB=":memory:", ENABLE_GLINER_PII="false", MILVUS_PORT="1")
         measure_budgets()
         return 0
+    if args.command == "memory":
+        os.environ.setdefault("ZERO_TRUST_JWT_SECRET", os.urandom(32).hex())
+        os.environ.update(AGENT_SESSIONS_DB=":memory:", ERASURES_DB=":memory:", ENABLE_GLINER_PII="false", MILVUS_PORT="1")
+        save(args.name, {"memory": measure_memory()})
     if args.command == "measure":
         # Both processes need the same signing key, and nobody else needs it
         os.environ.setdefault("ZERO_TRUST_JWT_SECRET", os.urandom(32).hex())
@@ -408,9 +495,9 @@ def main() -> int:
             result = asyncio.run(measure())
         finally:
             server.terminate()
-        SAVED.mkdir(parents=True, exist_ok=True)
-        (SAVED / f"{args.name}.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+        save(args.name, result)
     runs = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in SAVED.glob("*.json")}
+    runs = {name: run for name, run in runs.items() if "rates" in run}  # the memory can be measured before the speed
     order = sorted(runs, key=lambda name: (name != "before", name))
     REPORT.write_text(load_report({name: runs[name] for name in order}), encoding="utf-8", newline="\n")
     print(f"wrote {REPORT.relative_to(ROOT)}")

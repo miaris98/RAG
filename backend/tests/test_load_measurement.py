@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.evaluation.load import Reply, arrivals, breaking_point, load_report, summarize
+from app.evaluation.load import Reply, arrivals, breaking_point, load_report, memory_steps, parts_of_a_search, summarize
 
 
 def test_requests_arrive_independently_and_the_plan_is_repeatable():
@@ -45,3 +45,41 @@ def test_the_report_names_both_runs():
     run = {"rates": [row], "adding": adding, "goal": 2.0, "passages": 5160, "cores": 8}
     text = load_report({"before": run, "after": run})
     assert "before" in text and "after" in text and "5,160" in text and "without a language model" in text
+
+
+def test_the_report_says_which_part_of_a_search_takes_the_time():
+    """Spec 003, S01. Steps that run at the same time or inside others would count twice, so the rest is its own line."""
+    searches = [{"cross_encoder_ms": 300.0, "dense_search_ms": 20.0, "total_ms": 400.0}, {"cross_encoder_ms": 500.0, "total_ms": 600.0}]
+    parts = parts_of_a_search(searches)
+    assert parts == {"cross_encoder_ms": 400.0, "dense_search_ms": 10.0, "other": 90.0}
+    assert list(parts)[0] == "cross_encoder_ms", "the largest part comes first"
+    row = {"rate": 1, "sent": 9, "failed": 0, "in_time": 1.0, "good_per_second": 0.9, "p50": 0.5, "p95": 0.9}
+    adding = {"search_p95": 1.2, "search_max": 2.0, "health_max": 0.1, "seconds": 12.0, "in_time": 1.0}
+    old = {"rates": [row], "adding": adding, "goal": 2.0, "passages": 5160, "cores": 8}
+    memory = memory_steps([("Python and the app", 200.0), ("Search model", 500.0), ("Passages", 900.0)])
+    text = load_report({"after": old, "now": {**old, "parts": parts, "memory": memory}})
+    assert "| Reranker | 400 ms | 80% |" in text and "| Search model | 300 MB |" in text
+    assert "| Together | 900 MB |" in text
+    assert "Where the time goes" not in load_report({"after": old}), "the older runs did not measure it"
+
+
+def test_each_step_of_the_memory_counts_only_what_it_adds():
+    assert memory_steps([("a", 100.0), ("b", 350.0), ("c", 340.0)]) == {"a": 100.0, "b": 250.0, "c": -10.0}
+
+
+@pytest.mark.parametrize("command", ["serve", "measure_budgets", "measure_move", "measure_memory"])
+def test_the_app_is_imported_after_the_settings_of_the_evaluation(command):
+    """The fault: a check that came later stops the script if the app was imported first, and nobody had run it since."""
+    import ast
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "load_test.py"
+    found = next(one for one in ast.parse(script.read_text(encoding="utf-8")).body if getattr(one, "name", "") == command)
+    settings = min(
+        node.lineno for node in ast.walk(found)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in ("index_the_corpus", "ev.apply_environment")
+    )  # fmt: skip
+    imports = [node for node in ast.walk(found) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    names = {node.lineno: node.module if isinstance(node, ast.ImportFrom) else node.names[0].name for node in imports}
+    early = [name for line, name in names.items() if line < settings and name.startswith(("app.", "main"))]
+    assert not early, f"{command} imports {early} too early"
