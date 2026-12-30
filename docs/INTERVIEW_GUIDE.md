@@ -149,7 +149,7 @@ Phase 2 compared the pipeline with an agent that chooses its own tools:
 
 - **Better at two question types:** For questions that need several documents, 7 of 15 agent answers held every key fact, and none of the pipeline's did. For live data, 8 of 8 were right instead of 1 of 8. The judge, a second AI and a strict text match agree on both.
 - **A weak judge can invent a winner:** Over all document questions, the judge saw a clear lead of the agent (+17 points). With the grades of a stronger AI for the same answers, it is +11 and not clear any more ([results](BASELINE.md#a-second-opinion-on-the-judge)).
-- **Not clearly different elsewhere:** Both systems refuse equally often when they should, but they fail in different ways. The pipeline answered 3 unanswerable questions from the model's memory. The agent refused those, but answered 3 others.
+- **Not clearly different elsewhere:** Both systems refuse equally often when they should, but they fail in different ways. The pipeline answered 3 unanswerable questions from the model's memory. The agent refused those, but answered 3 others. Since then, the pipeline no longer asks the model if there is no evidence at all ([results](BASELINE.md#no-evidence-no-answer)).
 - **Cost:** About six times as many tokens on document questions, and three model calls instead of one. The pipeline stays the default.
 - **The lesson to tell:** My first measurement was unfair in both directions. The judge did not see the queries of the agent's database results, and the pipeline got credit for a table that the model had not written. I found both by reading single answers, not by looking at averages.
 

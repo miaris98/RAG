@@ -58,7 +58,7 @@ class RAGGraphState(TypedDict, total=False):
     final_answer: str
 
     # Stage 6: Self-RAG Faithfulness & Citation Verification
-    self_rag_verdict: str  # "grounded" | "revised" | "no_internal_context" | "skipped"
+    self_rag_verdict: str  # "grounded" | "revised" | "no_internal_context" | "no_evidence" | "skipped"
     faithfulness_score: float
     citation_count: int
     citations: List[Dict[str, Any]]

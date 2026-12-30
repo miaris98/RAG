@@ -125,8 +125,8 @@ def pipeline(monkeypatch):
 
         def ask(self, budget=BUDGET_MS, **options):
             begin = time.perf_counter()
-            options = {"enable_semantic_cache": False, **options}
-            output = graph.execute_rag_pipeline(QueryInput(text=QUESTION, time_budget_ms=budget, **options))
+            options = {"text": QUESTION, "enable_semantic_cache": False, **options}
+            output = graph.execute_rag_pipeline(QueryInput(time_budget_ms=budget, **options))
             self.seconds = time.perf_counter() - begin
             return output
 

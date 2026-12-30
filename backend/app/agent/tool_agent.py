@@ -32,6 +32,7 @@ from app.agent import user_memory
 from app.agent.context import read_again_tool, shorten
 from app.agent.graph import _record_observability_and_audit, remove_unknown_links
 from app.agent.nodes import (
+    NO_EVIDENCE,
     _build_extractive_fallback_answer,
     _format_citations_bibliography,
     own_words,
@@ -62,7 +63,6 @@ MAX_IDLE_STEPS = 2
 WRITES = {tool.name for tool in WRITING_TOOLS}
 now = time.perf_counter
 
-NO_EVIDENCE = "The documents do not contain verified information that answers this question."
 STOPPED = {
     "step_limit": "I stopped at the step limit before I had an answer.",
     "model_busy": "The language model is busy right now. Please ask again in a moment.",

@@ -31,6 +31,9 @@ SEARCH_TOO_SLOW = (
     "Please ask again, or allow more time."
 )
 BUSY = "The language model is busy right now, so these are only the passages that were found. Please ask again in a moment."
+NO_EVIDENCE = "The documents do not contain verified information that answers this question."
+QUOTED_TEXT = re.compile(r"[\"\u201c][^\"\u201d]{40,}[\"\u201d]")
+LISTED_OPTIONS = re.compile(r"[\w-]+(?:, [\w-]+){2,}|(?:[\w-]+, )+[\w-]+,? or [\w-]+")
 CONCEPTUAL_PREFIX = re.compile(r"^(explain|how does|why does|describe|what is the architecture)\b", re.IGNORECASE)
 
 
@@ -414,6 +417,22 @@ def answer_prompt(blocks: List[str], question: str, web_results: str = "External
     return before + documents + after.format(web_results=web_results, question=question)
 
 
+def brings_its_own_text(question: str) -> bool:
+    """Which of these labels fits this text? For such a question, the documents are not needed. If it asks a second
+    thing, they may be."""
+    text = QUOTED_TEXT.search(question)
+    if not text:
+        return False
+    rest = question[: text.start()] + question[text.end() :]
+    return bool(LISTED_OPTIONS.search(rest)) and rest.count("?") <= 1
+
+
+def _has_web_pages(state: RAGGraphState) -> bool:
+    """`search_web` returns a sentence that says why, if there are no pages."""
+    text = (state.get("web_results") or "").strip()
+    return bool(state.get("web_search_triggered") and text and not text.startswith("External web search"))
+
+
 def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
     """Node 5: Synthesizes a grounded response with mandatory [Doc i] inline citations."""
     t0 = time.perf_counter()
@@ -445,6 +464,13 @@ def synthesize_cited_answer(state: RAGGraphState) -> Dict[str, Any]:
         formatted_context_blocks.append(f"[Live SQL OpsBot DB]\n{sql_result['markdown']}")
         if "sql_live_inventory_tool" not in tools:
             tools.append("sql_live_inventory_tool")
+    if (
+        settings.refuse_without_evidence
+        and not formatted_context_blocks
+        and not _has_web_pages(state)
+        and not brings_its_own_text(query)
+    ):
+        return {"draft_answer": NO_EVIDENCE, "final_answer": NO_EVIDENCE, "tools_used": tools}
 
     full_prompt = canary.mark_prompt(answer_prompt(formatted_context_blocks, query, web_results), relevant_chunks)
     foreign = [chunk.get("parent_content") or chunk.get("content", "") for chunk in relevant_chunks]
@@ -549,7 +575,7 @@ def verify_faithfulness_self_rag(state: RAGGraphState) -> Dict[str, Any]:
         faithfulness = 1.0
         final_answer = draft
     elif not relevant_chunks:
-        verdict = "no_internal_context"
+        verdict = "no_evidence" if draft == NO_EVIDENCE else "no_internal_context"
         faithfulness = 1.0 if "do not contain" in draft.lower() or "0 chunks" in draft.lower() else 0.7
         final_answer = draft
     else:

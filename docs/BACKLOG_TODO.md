@@ -227,7 +227,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
 
 ### Answers and Evaluation
 
-- [ ] **Q1. Refuse in the code if there is no evidence** (evidence gate, deterministic abstention)
+- [x] **Q1. Refuse in the code if there is no evidence** (evidence gate, deterministic abstention)
   - **Gap:** If no passage passes the relevance limit, the model is still asked, and it often answers from memory. In the saved `dev` answers, 19 of 65 had no passage. 11 are refusals, 7 are invented, and 1 is right. An example is `un-002`: the web search was off, and the app still wrote a rule about hospitals under "According to the internet", "confirmed by external sources".
   - **Why:** For a user, an invented rule is the worst answer. For interviews: "I do not ask a model to be honest where a rule can guarantee it."
   - **Plan:**
@@ -237,6 +237,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     4. Name the reason in the trace and in the metrics, and check that `is_refusal` knows the sentence.
     5. Ask `dev` and `tools` again, then renew the README and BASELINE.md.
   - **Done when:** No `dev` answer without evidence comes from the model. Rule before the run: no question that is right today becomes wrong because of it.
+  - **Result:** 7 invented answers to the `dev` questions are gone, 34 of 65 answers are right instead of 32, and none was lost. `tools` stays the same. The model was not asked again, because its prompt and the search results for these questions are the same as in the saved run ([results](BASELINE.md#no-evidence-no-answer), `test_no_evidence.py`).
   - **Effort:** small. It also saves a call of the model for about 3 in 10 questions. **Risk:** low, except for step 3. **Depends on:** nothing.
 - [ ] **Q2. Call a source "verified" only if it was checked** (citation precision, attribution)
   - **Gap:** If the model names no source, the app adds all passages as "Verified Sources" and gives itself a better score for them. This happened in 10 saved `dev` answers. Under "Verified Inline Citations", 113 of 163 listed passages are never mentioned in the answer. The UI calls the score "Faithfulness", but it only counts shared words. The agent does this right already.

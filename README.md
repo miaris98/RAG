@@ -386,6 +386,8 @@ Answers are saved for the next person with the same question and rights. `CACHE_
 
 Four questions can use the language model at the same time, and eight more wait for up to 20 seconds (`LLM_WAIT_SECONDS`). After that, the app says that the model is busy and shows the passages it found.
 
+If there is no passage, no web page and nothing from the database, the app says that the documents do not contain the answer and does not ask the model. Before, the model invented 7 answers to the 65 `dev` questions this way ([measured](docs/BASELINE.md#no-evidence-no-answer)). `REFUSE_WITHOUT_EVIDENCE=false` turns the rule off. With weak passages, the model can still say more than they do.
+
 `TIME_BUDGET_MS` limits the time for one question. With 15000, the app gives up slow steps, so that each answer came [within 15 seconds](evals/reports/time-budget-dev.md) in the test.
 
 ### Change the embedding model while the app runs

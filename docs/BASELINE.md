@@ -810,3 +810,25 @@ If too many questions wait, a search gives up on the reranker after one second (
 - **The brake has moved.** At 6 searches per second, the questions now wait longest for their own vectors, because the search model still takes one at a time.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).
+
+## No evidence, no answer
+
+If the search found no passage, the app still asked the language model, and it often answered from memory. It even wrote "According to the internet" although the web search was off. Now a rule in the code answers in this case, and the model is not asked. Questions that bring their own text and labels are left out, because they need no document.
+
+The rule before the comparison was: no question that is right today becomes wrong because of it.
+
+| | `dev`, 65 questions | `tools`, 26 questions |
+| :-- | --: | --: |
+| Without any evidence | 19 | 9 |
+| Of these: the model refused | 11 | 9 |
+| Of these: it invented an answer | 7 | 0 |
+| Of these: right in another way (it only repeated the text of an attack) | 1 | 0 |
+| Right answers of all questions, before | 32 | 13 |
+| Right answers of all questions, with the rule | **34** | 13 |
+| Right answers that were lost | 0 | 0 |
+
+Of the 7 invented answers, 2 belong to questions that have no answer in the documents, so refusing is right. The other 5 have one, but the search did not find it. They are still not answered, but now the app says so. It also saves the model for 28 of 91 questions.
+
+**How it was measured:** The search of today finds nothing for exactly the same 28 questions as in the saved run. Their prompt has not changed since then, which a test checks. So the saved answers were compared, and the model was not asked again. The grades come from stronger AI models, and no person has checked them.
+
+**What did not work:** I first used the grades of the small judge. It had called two of the invented answers right, and the rule would have looked harmful. One of them speaks of "entropy" where the question asks what is compared with the list of banned passwords.
