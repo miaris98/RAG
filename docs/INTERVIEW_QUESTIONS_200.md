@@ -80,7 +80,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q35. How is document version used at retrieval?** The `version` metadata gives a boost of `1 + 0.04 × min(version − 1, 10)`. A newer version wins ties against an otherwise equal older one.
 
-- **Q36. How is freshness used?** `freshness_boost = 0.85 + 0.15 × exp(−0.004 × age_days)`, with age capped at 365 days. A new document scores 1.0, a year-old one about 0.88, and the half-life is about 173 days.
+- **Q36. How is freshness used?** The ranking does not use it any more. The score of each passage used to be multiplied by up to 1.4 for a high version number, and by 0.885 to 1.0 for the age. I had never measured these two rules alone. When I did, the version bonus found exactly the same evidence for the 48 `dev` questions as no bonus, and the age bonus had no clear effect even in its best case. The version bonus also let an advert with version 1,000 into the result. So I removed both, although 1 of 20 questions about the newest edition now loses its evidence ([results](BASELINE.md#two-bonuses-that-nobody-had-measured)). What remains: `/ingest/cdc` replaces the old version of a document, and an older version that arrives late is left out.
 
 - **Q37. What does the sample corpus contain?** Three built-in enterprise documents: AegisPay RFC-402, a RAG playbook, and a governance directory. They are used by `ingest-sample` and by the golden benchmark.
 

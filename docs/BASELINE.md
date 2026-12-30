@@ -832,3 +832,22 @@ Of the 7 invented answers, 2 belong to questions that have no answer in the docu
 **How it was measured:** The search of today finds nothing for exactly the same 28 questions as in the saved run. Their prompt has not changed since then, which a test checks. So the saved answers were compared, and the model was not asked again. The grades come from stronger AI models, and no person has checked them.
 
 **What did not work:** I first used the grades of the small judge. It had called two of the invented answers right, and the rule would have looked harmful. One of them speaks of "entropy" where the question asks what is compared with the list of banned passwords.
+
+## Two bonuses that nobody had measured
+
+The search multiplied the score of each passage by up to 1.40 for the version number of its document, and by 0.885 to 1.0 for its age. Version numbers of different documents cannot be compared, and whoever adds a document chooses the number. An advert with version 1,000 came into the result of a question about backups.
+
+The rules were committed before the first run: each bonus goes unless it is clearly better than no bonus. For the version, the 48 `dev` questions decide. For the age, 20 new questions with words such as "current" or "latest" decide. An AI wrote and checked them, and no person did.
+
+| Evidence in the 15 passages for the reranker | `dev`, 48 questions | Newest edition, 20 questions |
+| :-- | --: | --: |
+| No bonus | 0.812 | 0.700 |
+| Only the version | 0.812, the same for every question | 0.800 (+0.10, 0.00 to +0.25) |
+| Only the age, today | 0.812, the same for every question | 0.700, the same for every question |
+| Only the age, in its best case | 0.812, the same for every question | 0.750 (+0.05, 0.00 to +0.15) |
+
+The age bonus no longer changes after a year, and all these documents are older. So its best case is a question from August 2025, two weeks after the newest document. The [report](../evals/reports/bonuses-dev.md) has all numbers, and `python scripts/search_study.py bonuses` repeats them in a minute.
+
+**Both are removed.** At the end of the whole search, the evidence for `dev` stays at 0.740. The number of a version now only counts between versions of the same document: if an older one arrives late, it no longer replaces the newer one.
+
+**What speaks against it:** The version bonus did find evidence for 2 more of the 20 questions about the newest edition. At the end of the search, 1 of them is lost (0.65 to 0.60). With 20 questions, this is not a clear difference, and the rule was fixed before. In this corpus, version 2 always is the newer edition of the same rules, which is the best case for the bonus. A better way would be to know which documents belong together.

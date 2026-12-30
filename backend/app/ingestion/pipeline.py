@@ -239,6 +239,8 @@ class IngestionPipeline:
         if event.action == "upsert" and not (event.content or "").strip():
             raise ValueError("CDC upsert requires non-empty content.")  # before the current version is removed
         document = None
+        # A source without version numbers sends none. Then the last event wins
+        numbered = {"source_version": event.version} if "version" in event.model_fields_set else {}
         if event.action == "upsert":
             document = DocumentInput(
                 content=event.content,
@@ -249,12 +251,33 @@ class IngestionPipeline:
                 access_roles=event.access_roles,
                 version=event.version,
                 enable_contextual_enrichment=event.enable_contextual_enrichment,
-                metadata={**(event.metadata or {}), "external_id": event.external_id},
+                metadata={**(event.metadata or {}), "external_id": event.external_id, **numbered},
             )
             entry_check.check(document)  # a refused version must not remove the good one
         superseded_doc_ids = retrieval_engine.find_doc_ids_by_external_id(
             external_id=event.external_id, tenant_id=event.tenant_id
         )
+        newest = retrieval_engine.newest_version(superseded_doc_ids)
+        if document and numbered and event.version < newest:
+            audit_logger.log_event(
+                event_type="cdc_outdated",
+                actor_tenant=event.tenant_id,
+                actor_roles=event.access_roles,
+                doc_ids=superseded_doc_ids,
+                summary=f"CDC upsert external_id='{event.external_id}' v{event.version} came after v{newest} and was left out",
+                metadata={"external_id": event.external_id, "version": event.version, "newest_version": newest},
+            )
+            return {
+                "status": "outdated",
+                "action": "upsert",
+                "external_id": event.external_id,
+                "doc_id": superseded_doc_ids[0],
+                "newest_version": newest,
+                "superseded_doc_ids": [],
+                "deleted_chunks": 0,
+                "invalidated_cache_entries": 0,
+                "corpus_stats": retrieval_engine.stats(),
+            }
         deleted_chunks = 0
         invalidated_cache = 0
         changed_at = event.updated_at if event.updated_at is not None else time.time()

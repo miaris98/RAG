@@ -37,7 +37,7 @@ A missing or bad token returns `401`, too few rights `403`. If a request names `
 | `POST` | `/ingest` | Chunks, sanitizes (PII/injection), deduplicates (SHA-256), and indexes a document across Dense, BM25, and Entity Graph. |
 | `POST` | `/ingest-async` | Enqueues an asynchronous document ingestion job into RabbitMQ (with thread fallback) and returns `job_id`. |
 | `POST` | `/ingest/pdf` | NVIDIA layout- & table-aware PDF parser + hybrid ingestion (`multipart/form-data`). |
-| `POST` | `/ingest/cdc` | Shopify/Notion-style CDC incremental `upsert` / `delete` keyed by `external_id` with version precedence. |
+| `POST` | `/ingest/cdc` | Shopify/Notion-style CDC incremental `upsert` / `delete` keyed by `external_id`. The last event wins. If the event and the current document both have a `version` from the source, a lower one is left out, and the answer has the status `outdated`. |
 | `POST` | `/ingest-sample` | Seeds the 3 built-in Enterprise Architecture & Governance sample documents. |
 | `GET` | `/corpus` | Returns active document, parent-window, and child-chunk statistics. |
 | `DELETE` | `/corpus` | Erases all documents of all tenants, also the copy in Milvus and all texts that quote them. The audit log keeps an event `corpus_erased`. |

@@ -27,7 +27,7 @@ Implemented in [`backend/app/retrieval/hybrid.py`](../backend/app/retrieval/hybr
      - **Dense:** Cosine similarity (`[-1.0, 1.0]`) on `384`-d embeddings, top `10`. It runs in Milvus with tenant and roles in the query, or in memory if Milvus is down.
      - **Sparse:** `PurePythonBM25Okapi` (`k1=1.5`, `b=0.75`, smoothed Robertson-Sparck Jones IDF) over `tokenize_content_words` (preserves technical tokens such as `err_ledger_9042`), top `10`.
      - **Entity Knowledge Graph:** 1-hop bipartite `Chunk <-> Entity` + `Entity <-> Entity` co-occurrence (`1.0` direct match + `0.35` neighbor propagation).
-  3. **Fusion & Ranking Boosts:** Rank-based **RRF (`k=60`)** (`dense_weight=1.0`, `sparse_weight=1.0`, `graph_weight=0.85`) multiplied by **freshness decay** (`0.85 + 0.15 * exp(-0.004 * min(age_days, 365))`) and **version precedence** (`1.0 + 0.04 * min(version - 1, 10)`), followed by parent deduplication (`existing + 0.15 * sibling`).
+  3. **Fusion:** Rank-based **RRF (`k=60`)** (`dense_weight=1.0`, `sparse_weight=1.0`, `graph_weight=0.85`), followed by parent deduplication (`existing + 0.15 * sibling`).
 - **Why:** Pre-filtering eliminates cross-tenant data leaks and **recall starvation**; rank-based RRF fuses bounded cosine scores with unbounded BM25 scores without manual alpha tuning; BM25 + Graph catch exact error codes (`ERR_LEDGER_9042`) and 1-hop linked concepts that dense embeddings miss.
 - **Tradeoffs:** Pure rank-based RRF discards raw score margins (a tight #1 vs #2 looks identical to a wide margin), which is why Stage 2 Cross-Encoder reranking is required; in-memory `BM25Okapi` and `EntityKnowledgeGraph` must move to OpenSearch / Milvus Sparse / a graph store at multi-million chunk scale.
 

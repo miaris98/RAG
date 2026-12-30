@@ -100,7 +100,7 @@ Each event logged via `audit_logger.log_event(...)` passes `summary` through:
 | Category | Models | Key Fields |
 | :--- | :--- | :--- |
 | **Ingestion & CDC** | `DocumentInput`, `CDCEventRequest`, `ChunkRecord` | `content`, `chunking_strategy`, `tenant_id`, `access_roles`, `version`, `updated_at`, `enable_contextual_enrichment`, `use_llm_contextualizer`, `enable_late_chunking`, `semantic_id`, `shard_id` |
-| **Query & Retrieval** | `QueryInput`, `RetrieveDebugRequest`, `RetrievedChunk`, `CitationItem` | `retrieval_mode`, `top_k`, `as_of`, `session_id`, `max_retries`, `rrf_score`, `rrf_breakdown` (`dense`/`sparse`/`graph`), `calibrated_prob`, `freshness_boost`, `version_boost`, `prompt_position`, `supporting_quote` |
+| **Query & Retrieval** | `QueryInput`, `RetrieveDebugRequest`, `RetrievedChunk`, `CitationItem` | `retrieval_mode`, `top_k`, `as_of`, `session_id`, `max_retries`, `rrf_score`, `rrf_breakdown` (`dense`/`sparse`/`graph`), `calibrated_prob`, `freshness_boost`, `version_boost` (both always 1, see `evals/reports/bonuses-dev.md`), `prompt_position`, `supporting_quote` |
 | **Structured & SQL** | `StructuredQueryRequest`, `StructuredQueryResponse`, `SQLQueryRequest` | `allowed_labels`, `classification_label`, `confidence`, `verifiable_rules_matched`, `citations`, `sql` |
 | **Tool-calling agent** | `AgentQueryRequest`, `AgentApprovalRequest` | `text`, `session_id`, `enable_web_search`, `approval_id`, `approved` |
 | **Multi-Agent** | `OrchestrateRequest`, `SubagentResult`, `OrchestrateResponse` | `force_all_subagents`, `agent_id`, `tools_used`, `compliance_audit`, `trace_id`, `waterfall_markdown` |

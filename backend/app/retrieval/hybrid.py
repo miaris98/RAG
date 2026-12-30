@@ -617,7 +617,6 @@ class HybridRetrievalEngine:
 
         candidates: List[RetrievedChunk] = []
         rrf_k = settings.rrf_k
-        now_ts = self._moment or time.time()
         for cid in candidate_ids:
             record = authorized[cid]
             d_rank = dense_ranks_per_chunk.get(cid)
@@ -631,14 +630,8 @@ class HybridRetrievalEngine:
             s_rrf = (sparse_weight / (rrf_k + s_rank)) if (s_rank is not None and mode != "dense") else 0.0
             g_rrf = (graph_weight / (rrf_k + g_rank)) if (g_rank is not None and mode == "hybrid_graph_rerank") else 0.0
 
-            # Reddit/Yelp freshness time-decay + Figma version precedence boost
-            raw_updated_at = record.metadata.get("updated_at")
-            updated_ts = float(raw_updated_at) if isinstance(raw_updated_at, (int, float)) else now_ts
-            age_days = max(0.0, (now_ts - updated_ts) / 86400.0)
-            freshness_boost = round(0.85 + 0.15 * math.exp(-0.004 * min(age_days, 365.0)), 4)
-            version_num = max(1, int(record.metadata.get("version") or 1))
-            version_boost = round(1.0 + 0.04 * min(version_num - 1, 10), 4)
-            rrf_val = (d_rrf + s_rrf + g_rrf) * freshness_boost * version_boost
+            # Without a bonus for new documents or high version numbers: evals/reports/bonuses-dev.md
+            rrf_val = d_rrf + s_rrf + g_rrf
 
             initial_prob = 0.0
             if d_score is not None and s_score is not None:
@@ -681,8 +674,6 @@ class HybridRetrievalEngine:
                         "sparse": round(s_rrf, 6),
                         "graph": round(g_rrf, 6),
                     },
-                    freshness_boost=freshness_boost,
-                    version_boost=version_boost,
                     semantic_id=record.semantic_id,
                     shard_id=record.shard_id,
                 )
@@ -911,6 +902,12 @@ class HybridRetrievalEngine:
                 if chk.tenant_id == tenant_id and chk.metadata.get("external_id") == external_id
             }
             return sorted(active or {old.doc_id for old in self._history.related("", [(tenant_id, external_id)])})
+
+    def newest_version(self, doc_ids: Collection[str]) -> int:
+        """The highest version number that a source gave to one of these documents. 0 without any."""
+        with self._lock:
+            numbers = [chk.metadata.get("source_version") for chk in self._chunks_by_id.values() if chk.doc_id in doc_ids]
+        return max((number for number in numbers if isinstance(number, int)), default=0)
 
     def delete_by_doc_id(self, doc_id: str) -> int:
         """GDPR Article 17 Surgical Erasure: removes all chunks of doc_id across Dense, BM25, Entity Graph, and Milvus."""

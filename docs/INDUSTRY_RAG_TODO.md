@@ -23,12 +23,12 @@
 ### B. Social, Search & Media Platforms (8 Companies)
 | # | Company | Key Production RAG Pattern from Tech Blog | Status in Our Repo |
 | :- | :--- | :--- | :--- |
-| 11 | **Reddit** | Append-only mini-indices + periodic merges for high-frequency freshness; Hybrid BM25+HNSW | Implemented (`freshness_boost` time-decay + CDC upserts) |
+| 11 | **Reddit** | Append-only mini-indices + periodic merges for high-frequency freshness; Hybrid BM25+HNSW | Partly: CDC upserts. The bonus for new documents was removed, because it had [no clear effect](../evals/reports/bonuses-dev.md) |
 | 12 | **LinkedIn** | Retrieval-as-Ranking (RAR), shared-prefix prompt caching/amortization, pruned SLMs | Partly: the prompt has the right order for it (`answer_prompt()` in `nodes.py`). The counters of saved tokens were removed, because nobody had measured them |
 | 13 | **Pinterest** | *Manas* distributed hybrid semantic + lexical search platform | Implemented |
 | 14 | **Spotify** | Semantic IDs & multi-task search + recommendation retrieval | Implemented (`semantic_ids.py` 4-level `sem.*` IDs + prefix filter) |
 | 15 | **Slack** | Scoped context retrieval strictly inheriting workspace/channel ACLs | Implemented |
-| 16 | **Yelp** | FAISS PQ sub-20ms @ p99 + reranking folding in business-logic & freshness scores | Implemented (`freshness_boost` & `version_boost` in RRF) |
+| 16 | **Yelp** | FAISS PQ sub-20ms @ p99 + reranking folding in business-logic & freshness scores | Removed: the bonuses for new documents and high version numbers had [no clear effect](../evals/reports/bonuses-dev.md) |
 | 17 | **Cursor** | AST-aware code chunking, symbol resolution, minimizing prompt pollution | Implemented (Atomic fenced code + Python AST) |
 | 18 | **GitHub** | Hybrid code + documentation indexing with symbol-aware retrieval | Implemented (`extract_code_symbols` AST/polyglot metadata) |
 
@@ -52,7 +52,7 @@
 | 29 | **Stripe** | *Kai* hybrid RAG + tool-calling with sub-200ms incremental index updates | Implemented (Hybrid RAG + SQL/MCP tools + CDC upserts) |
 | 30 | **Shopify** | Change Data Capture (CDC) ingestion for semi-structured catalog schemas | Implemented (`POST /ingest/cdc` incremental upsert/delete) |
 | 31 | **Dropbox** | *Dropbox Dash*: human-calibrated LLM-as-a-judge to catch hallucinated filenames | Implemented (`judge.py` filename/citation audit + human calibration) |
-| 32 | **Figma** | Hierarchical metadata filtering (permissions, team spaces, version control status) | Implemented (Pre-filtered RBAC + `version_boost` + CDC superseding) |
+| 32 | **Figma** | Hierarchical metadata filtering (permissions, team spaces, version control status) | Implemented (Pre-filtered RBAC + CDC superseding, also if an older version arrives late) |
 | 33 | **Canva** | Multi-modal asset/design token retrieval with permission-aware metadata | Implemented (RBAC metadata + PDF/table/code extraction) |
 | 34 | **Cloudflare** | Edge Queues async ingestion + FTS5 + Vectorize + deterministic fallback/error boundaries | Implemented (`CircuitBreaker` for Ollama/DDG + RabbitMQ fallback) |
 | 35 | **Datadog** | Embedding latency tracking, dimensionality vs. cost, token & leakage telemetry | Implemented (`/metrics`, `/metrics/prometheus`, p50/p95/p99, prefix tokens) |
@@ -99,9 +99,9 @@
 - [x] **P1.1 Circuit Breakers + `GET /metrics` & `/metrics/prometheus` (p50/p95/p99, Cache Hit Rate, Error Rate)** (`backend/app/observability/`)
   - *Inspired by:* **Cloudflare**, **Datadog**, **AWS**
   - Wrapped Ollama & DuckDuckGo calls with `CLOSED -> OPEN -> HALF_OPEN` circuit breakers and exposed JSON + Prometheus latency, guardrail, feedback, and corpus metrics.
-- [x] **P1.2 GDPR Surgical Deletion (`DELETE /documents/{doc_id}`), Freshness Decay & CDC Upserts (`POST /ingest/cdc`)** (`backend/main.py`, `hybrid.py`, `pipeline.py`)
+- [x] **P1.2 GDPR Surgical Deletion (`DELETE /documents/{doc_id}`), CDC Upserts (`POST /ingest/cdc`)** (`backend/main.py`, `hybrid.py`, `pipeline.py`)
   - *Inspired by:* **Figma**, **Notion**, **Shopify**, **Reddit**, **Yelp**, **JPMorgan Chase**
-  - Deletes a single `doc_id` across Dense, BM25, Entity Graph, and Semantic Cache, supports atomic `external_id` CDC upserts/deletes, and applies exponential freshness time-decay + version precedence boosts in RRF scoring.
+  - Deletes a single `doc_id` across Dense, BM25, Entity Graph, and Semantic Cache and supports `external_id` CDC upserts/deletes. The bonuses for new documents and high version numbers were removed on 2026-12-30, because they had [no clear effect](../evals/reports/bonuses-dev.md).
 - [x] **P1.3 Async Ingestion Queue (`rag_ingestion_jobs`)** (`backend/app/worker/consumer.py`)
   - *Inspired by:* **Cloudflare**, **Notion**, **AWS**
   - Offloads heavy ingestion to RabbitMQ (`POST /ingest-async`) with local thread fallback.

@@ -74,7 +74,7 @@ class DocumentInput(BaseModel):
     version: int = Field(default=1, ge=1, description="Document version for precedence ranking.")
     updated_at: Optional[float] = Field(
         default=None,
-        description="Optional UNIX epoch timestamp for freshness time-decay ranking (defaults to now).",
+        description="Optional UNIX epoch timestamp of the document (defaults to now). Questions with `as_of` use it.",
     )
     enable_contextual_enrichment: bool = Field(
         default=False,
@@ -167,6 +167,7 @@ class RetrievedChunk(BaseModel):
     matched_terms: List[str] = Field(default_factory=list)
     matched_entities: List[str] = Field(default_factory=list)
     rrf_breakdown: Dict[str, float] = Field(default_factory=dict)
+    # Both are always 1: the app has no bonus for new documents or high version numbers, see evals/reports/bonuses-dev.md
     freshness_boost: float = 1.0
     version_boost: float = 1.0
     semantic_id: str = ""

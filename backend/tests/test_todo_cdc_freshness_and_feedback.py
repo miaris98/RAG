@@ -1,4 +1,4 @@
-"""TDD tests for Branch 3: Shopify/Notion CDC upsert, Reddit/Yelp freshness decay, and Zendesk user feedback loop."""
+"""TDD tests for Branch 3: Shopify/Notion CDC upsert and Zendesk user feedback loop."""
 
 import time
 from api_client import signed_client
@@ -83,50 +83,6 @@ def test_cdc_webhook_incremental_upsert_and_delete():
     )
     assert ret_after.status_code == 200
     assert ret_after.json()["count"] == 0
-
-
-def test_freshness_time_decay_boosts_recent_document_over_stale_equivalent():
-    """Reddit/Yelp pattern: among equally matching documents, fresher updated_at outranks stale content."""
-    retrieval_engine.clear()
-    now = time.time()
-    stale_epoch = now - (365 * 86400)  # 1 year old
-
-    client.post(
-        "/ingest",
-        json={
-            "title": "Latency Runbook (Old Archive)",
-            "source": "internal://old-latency.md",
-            "content": "Primary payment gateway timeout threshold is configured for canary cluster alpha.",
-            "updated_at": stale_epoch,
-            "version": 1,
-            "access_roles": ["public"],
-        },
-    )
-    client.post(
-        "/ingest",
-        json={
-            "title": "Latency Runbook (Current 2026)",
-            "source": "internal://fresh-latency.md",
-            "content": "Primary payment gateway timeout threshold is configured for canary cluster beta.",
-            "updated_at": now,
-            "version": 1,
-            "access_roles": ["public"],
-        },
-    )
-
-    ret = client.post(
-        "/retrieve",
-        json={
-            "query": "Primary payment gateway timeout threshold configured for canary cluster",
-            "retrieval_mode": "hybrid_rrf",
-            "top_k": 2,
-        },
-    )
-    assert ret.status_code == 200
-    results = ret.json()["results"]
-    assert len(results) == 2
-    assert results[0]["title"] == "Latency Runbook (Current 2026)"
-    assert results[0]["freshness_boost"] > results[1]["freshness_boost"]
 
 
 def test_user_feedback_loop_api_and_prometheus_metrics():

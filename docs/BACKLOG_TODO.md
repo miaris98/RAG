@@ -149,7 +149,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
 
 ### Search and Documents
 
-- [ ] **D1. Remove or prove the bonus for high version numbers** (business-rule boosting, ablation study)
+- [x] **D1. Remove or prove the bonus for high version numbers** (business-rule boosting, ablation study)
   - **Gap:** The joined score is multiplied by up to 1.40 for the version number and by 0.885 to 1.0 for the age ([hybrid.py](../backend/app/retrieval/hybrid.py), step 4). Version 5 (1.16) weighs more than rank 1 against rank 10 in one search (1.15). Version numbers of different documents cannot be compared. The person who adds a document sets the number, and only the bonus has a limit, so anybody who may add documents can lift their own text. No study has ever tested these two rules alone.
   - **Why:** An often edited page can push out the right one. For interviews: removing a rule that sounds good but was never measured.
   - **Plan:**
@@ -159,6 +159,7 @@ Three plans need a decision of the owner first: U4 (delete or label the switches
     4. Compare four ways with the saved candidates of `fusion_weights.py`: both rules, only age, only version, none.
     5. If the version rule goes, use the number only between documents with the same `external_id`. Keep the fields, because the constitution names them.
   - **Done when:** A report shows the evidence in the 15 passages for the four ways, and the attack fails. Rule before the run: the version rule goes unless it is clearly better on `dev`. The age rule goes unless it is clearly better on the "latest" questions.
+  - **Result:** Both are removed. On `dev`, the version bonus finds the same evidence as no bonus for every question. The age bonus is not clearly better even in its best case. The attack with version 1,000 fails. One of the 20 "latest" questions loses its evidence, which is not a clear difference ([results](BASELINE.md#two-bonuses-that-nobody-had-measured), `test_version_numbers.py`).
   - **Effort:** small. **Risk:** low, the expected values in CI may move. **Depends on:** nothing.
 - [ ] **D2. Measure how often the answer cache gives a wrong answer** (false hits of a semantic cache)
   - **Gap:** A question with a similarity of 0.92 or more gets the saved answer of another question. This limit was never measured, and every evaluation run switches the cache off. Nothing compares numbers, versions or "not", such as in "SP 800-63B-3" and "SP 800-63B-4". How similar such pairs really are is not known yet.

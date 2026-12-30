@@ -34,7 +34,7 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 ### Journey B — Pre-Filtered RBAC Tri-Modal Query & Cyclic Self-Correction
 1. Caller submits a query via `POST /query-stream` (SSE), `POST /submit-job` (RabbitMQ async), or `POST /agent/orchestrate` (multi-agent supervisor).
 2. Adaptive Query Router classifies the query (`lexical_lookup`, `conceptual_hyde`, `multi_hop`, `standard`) and resolves multi-turn pronoun coreferences.
-3. Hybrid Retrieval pre-filters by `(tenant_id, user_roles, shard_id)` before running Milvus/Dense (guarded by `milvus_vector` bulkhead), BM25, and 1-hop Entity Knowledge Graph -> Reciprocal Rank Fusion (`k=60`) with freshness decay & version boost -> Parent window promotion -> Cross-Encoder probability calibration -> Lost-in-the-Middle U-shaped reordering.
+3. Hybrid Retrieval pre-filters by `(tenant_id, user_roles, shard_id)` before running Milvus/Dense (guarded by `milvus_vector` bulkhead), BM25, and 1-hop Entity Knowledge Graph -> Reciprocal Rank Fusion (`k=60`) -> Parent window promotion -> Cross-Encoder probability calibration -> Lost-in-the-Middle U-shaped reordering.
 4. CRAG gates relevance; Self-RAG audits grounding and `[Doc i]` inline citations with supporting evidence quotes; if Ollama fails or chaos triggers, synthesis degrades cleanly to deterministic grounded extractive output.
 
 ### Journey C — Structured Taxonomy Classification & Live SQL OpsBot
@@ -58,9 +58,9 @@ This platform provides a **100% local-capable, modular Production RAG Microservi
 | `FR-001` | Ingestion | Table-, fenced-code-, and AST/polyglot-aware Parent-Child chunking with SHA-256 dedup | `test_rag_pipeline.py`, `test_todo_code_and_contextual_chunking.py` |
 | `FR-002` | Ingestion | Anthropic contextual prefix enrichment (deterministic + optional Ollama LLM contextualizer) | `test_todo_code_and_contextual_chunking.py`, `test_todo_p3_1_ci_and_llm_contextualizer.py` |
 | `FR-003` | Ingestion | NVIDIA layout/table PDF parser, and optional blending of a document vector into each passage (off by default) | `test_todo_late_chunking_and_pdf_parser.py`, `test_ingestion_defaults.py` |
-| `FR-004` | Ingestion | Shopify/Notion CDC incremental upsert/delete & RabbitMQ async ingestion queue | `test_todo_cdc_freshness_and_feedback.py`, `test_principal_rag_and_compliance.py` |
+| `FR-004` | Ingestion | Shopify/Notion CDC incremental upsert/delete & RabbitMQ async ingestion queue. An older version that arrives late does not replace a newer one | `test_version_numbers.py`, `test_todo_cdc_freshness_and_feedback.py`, `test_principal_rag_and_compliance.py` |
 | `FR-005` | Retrieval | Pre-Filtered Multi-Tenant RBAC + Airbnb tenant shard routing + Spotify 4-level Semantic IDs | `test_staff_plus_features.py`, `test_todo_semantic_ids_and_sharding.py` |
-| `FR-006` | Retrieval | Tri-Modal Hybrid Retrieval (Dense + BM25 + Entity Graph) via RRF (`k=60`) + freshness/version boosts | `test_staff_plus_features.py`, `test_todo_cdc_freshness_and_feedback.py` |
+| `FR-006` | Retrieval | Tri-Modal Hybrid Retrieval (Dense + BM25 + Entity Graph) via RRF (`k=60`). Age and version number of a document give no bonus | `test_version_numbers.py`, `test_staff_plus_features.py` |
 | `FR-007` | Retrieval | Cross-Encoder probability calibration, negation awareness & Lost-in-the-Middle ordering | `test_principal_rag_and_compliance.py`, `test_tracing_visibility_and_citations.py` |
 | `FR-008` | Caching | Role-scoped Semantic Cache, Labeled Query Sidecar & Instacart Pre-Warm. No number without a measurement, and no answer from an outage is kept | `test_answers_of_an_outage.py`, `test_staff_plus_features.py`, `test_todo_prefix_cache_and_prewarm.py`, `test_no_unmeasured_numbers.py` |
 | `FR-009` | Agent | Cyclic LangGraph StateGraph (Adaptive Router -> CRAG -> Web -> Synthesis -> Self-RAG Retry Loop). Without any evidence, the code refuses and the model is not asked | `test_no_evidence.py`, `test_principal_rag_and_compliance.py`, `test_staff_plus_features.py` |
