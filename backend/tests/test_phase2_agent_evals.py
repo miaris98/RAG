@@ -70,12 +70,13 @@ def test_the_agent_runs_like_any_other_version(clean_pipeline, monkeypatch):  # 
 
 def test_the_pipeline_is_scored_with_the_same_ruler(clean_pipeline, monkeypatch):  # noqa: F811
     """It always searches the documents, so it cannot use only the tool that a question needs."""
-    use_model(clean_pipeline, monkeypatch, reply("I do not know."))
-    [record] = run(VERSION, [LIVE])["records"]
+    use_model(clean_pipeline, monkeypatch, reply("Within 20 minutes [Doc 1]."))
+    record, with_evidence = run(VERSION, [LIVE, question(901)])["records"]
     assert "search_documents" in record["tools"]
     assert record["scores"]["only_needed_tools"] == 0.0
-    assert (record["model_calls"], record["tokens_in"]) == (1, 1000)
     assert "evidence_in_prompt" not in record["scores"], "no document holds the answer"
+    assert (with_evidence["model_calls"], with_evidence["tokens_in"]) == (1, 1000)
+    assert (record["model_calls"], record["tokens_in"]) == (0, 0), "without any evidence, the app does not ask the model"
 
 
 def test_the_judge_sees_what_the_other_tools_returned(clean_pipeline, monkeypatch):  # noqa: F811

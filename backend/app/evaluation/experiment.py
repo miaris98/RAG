@@ -174,7 +174,10 @@ def _ask_pipeline(query_input, question: Question) -> Dict[str, Any]:
         results.append(sql_inventory_tool.maybe_answer_from_live_sql(question.question)["markdown"])
     if "web_search" in tools and question.web_results:
         results.append(question.web_results)
-    return {**output, "tools": tools, "tool_results": results, "model_calls": 1 + output["trace"].get("retry_count", 0)}
+    trace = output["trace"]
+    asked = trace["tokens_in"] or trace["cost"] != 0  # not without any evidence, see `cost_for_trace`
+    calls = 1 + trace.get("retry_count", 0) if asked else 0
+    return {**output, "tools": tools, "tool_results": results, "model_calls": calls}
 
 
 def results_with_queries(tool_calls: List[Dict[str, Any]]) -> List[str]:
@@ -301,19 +304,23 @@ def answer_from(question: str, passages: List[Dict[str, Any]]) -> Dict[str, Any]
     """The step of the app that writes the answer, with passages that a study chose.
 
     A model that gets stuck in a loop gives no answer here. The app would show copied passages, which may hold the key
-    facts although the model did not find them. Any other failure ends the study.
+    facts although the model did not find them. Any other failure ends the study. Without passages, the app would not ask
+    the model. A study does, because it wants to know what the model says.
     """
     from app.agent import nodes
+    from app.config import settings
 
     failures: List[Any] = []
     original_fallback = nodes._build_extractive_fallback_answer
     nodes._build_extractive_fallback_answer = lambda *_: failures.append(sys.exc_info()[1]) or ""
     nodes.llm_circuit_breaker.record_success()  # or a failure on one question would block the next ones
+    rule, settings.refuse_without_evidence = settings.refuse_without_evidence, False
     started = time.perf_counter()
     try:
         state = nodes.synthesize_cited_answer({"query": question, "relevant_chunks": passages})
     finally:
         nodes._build_extractive_fallback_answer = original_fallback
+        settings.refuse_without_evidence = rule
     stuck = any(map(_is_stuck, failures))
     if not stuck and not state["tokens_out"]:
         raise SystemExit("The language model failed. Is Ollama running?")

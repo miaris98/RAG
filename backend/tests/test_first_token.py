@@ -12,6 +12,7 @@ from langchain_core.outputs import ChatGenerationChunk
 from test_time_budget import QUESTION, passage, pipeline  # noqa: F401
 
 from app.agent import graph
+from app.config import settings
 from app.evaluation.experiment import answer_from, reply_to
 from app.evaluation.waiting import waiting_report
 from app.models import QueryInput
@@ -231,3 +232,10 @@ def test_a_study_gets_the_answer_of_the_model(pipeline, writer):  # noqa: F811
     pipeline.model = writer
     found = answer_from(QUESTION, [passage("c1", "The backup runs at night.", 0.9).model_dump()])
     assert found["answer"] == ANSWER and found["tokens_in"] == 90 and found["stuck"] is False and found["seconds"] > 0.2
+
+
+def test_a_study_asks_the_model_without_passages_too(pipeline, writer):  # noqa: F811
+    """The app would not ask it, but a study wants to know what the model does."""
+    pipeline.model = writer
+    assert answer_from(QUESTION, [])["answer"] == ANSWER
+    assert settings.refuse_without_evidence is True, "the app keeps its rule"
