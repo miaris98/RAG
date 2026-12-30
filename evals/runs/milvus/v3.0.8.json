@@ -1,0 +1,64 @@
+{
+ "passages": 5160,
+ "questions": 65,
+ "looks": {
+  "new": {
+   "all": 1.0,
+   "few": 1.0,
+   "worst": 1.0,
+   "forbidden": 0,
+   "ms": 6.866700001410209
+  },
+  "settled": {
+   "all": 1.0,
+   "few": 1.0,
+   "worst": 1.0,
+   "forbidden": 0,
+   "ms": 4.994000002625398
+  },
+  "restarted": {
+   "all": 1.0,
+   "few": 1.0,
+   "worst": 1.0,
+   "forbidden": 0,
+   "ms": 4.603949997544987
+  }
+ },
+ "memory_mb": {
+  "new": {
+   "milvus": 512.1,
+   "minio": 90.3,
+   "etcd": 13.4
+  },
+  "settled": {
+   "milvus": 335.2,
+   "minio": 178.7,
+   "etcd": 14.7
+  },
+  "restarted": {
+   "milvus": 278.0,
+   "minio": 214.4,
+   "etcd": 15.7
+  }
+ },
+ "stored_s": 2.5710906999956933,
+ "old_faults": {
+  "the usual index": 0.8846666666666667,
+  "vectors with COSINE": true,
+  "delete by filter": true
+ },
+ "as_good": 65,
+ "same": 65,
+ "loaded_s": 1.923361399996793,
+ "came_back": 5160,
+ "vectors_right": true,
+ "new_found": true,
+ "erased_gone": true,
+ "without_our_setting": {
+  "all": 0.8376666666666667,
+  "few": 0.7191176470588235,
+  "worst": 0.2,
+  "forbidden": 0,
+  "ms": 4.2575999977998435
+ }
+}
