@@ -24,8 +24,9 @@ DocumentType = Literal["single_fact", "multi_document", "unanswerable", "access_
 ToolType = Literal["live_data", "classification", "web", "mixed"]
 QuestionType = Union[DocumentType, ToolType]
 ToolName = Literal["search_documents", "query_inventory", "classify_text", "web_search"]
-# "tools" holds the questions that need more than document search. Like dev, it may be used to make decisions.
-Split = Literal["dev", "test", "tools"]
+# "tools" holds the questions that need more than document search, and "latest" those that need the newest edition of a
+# document. Like dev, both may be used to make decisions.
+Split = Literal["dev", "test", "tools", "latest"]
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 
   python scripts/search_study.py vectors    smaller vectors: memory against passages found (some minutes)
   python scripts/search_study.py weights    learned weights of the three searches (some minutes)
+  python scripts/search_study.py bonuses    the bonus for new documents and high version numbers (about a minute)
   python scripts/search_study.py stability  typos, capitals and other forms of the same question (about half an hour)
   python scripts/search_study.py disagreements  hints about documents that state different values (some minutes)
   python scripts/search_study.py copies     where evidence is lost, and the last step against others (about 25 minutes)
@@ -177,6 +178,45 @@ def weights(args) -> int:
     settings.rrf_k = usual_k
     text = fusion_weights.fusion_report(results, cases, len(questions), np.array(app), final)
     return save("fusion-weights-dev.md", text)
+
+
+def bonuses(args) -> int:
+    version = prepare()
+    from datetime import datetime, timezone
+
+    from app.agent.graph import _build_initial_state
+    from app.agent.nodes import analyze_and_expand_query
+    from app.evaluation import bonus_study as study
+    from app.evaluation import fusion_weights
+    from app.retrieval.explain import SearchWatch
+    from app.retrieval.hybrid import retrieval_engine
+
+    documents = {document.source: study.About(document.updated_at, document.version) for document in load_corpus()}
+    cases, about = {}, {}
+    for split in ("dev", "latest"):
+        cases[split] = []
+        for question in (q for q in load_questions(split) if q.expected == "answer" and q.evidence):
+            state = _build_initial_state(experiment._query_input(version, question))
+            state.update(analyze_and_expand_query(state))
+            weights, watch = (state["dense_weight"], state["sparse_weight"], fusion_weights.USUAL[2]), SearchWatch()
+            retrieval_engine.retrieve(
+                state["expanded_queries"], top_k=experiment.TOP_K, mode="hybrid_graph_rerank", user_roles=question.user_roles,
+                watch=watch, dense_weight=weights[0], sparse_weight=weights[1], graph_weight=weights[2],
+            )
+            about.update({chunk.chunk_id: documents[chunk.source] for chunk in watch.fused})
+            parts = sorted({evidence.part for evidence in question.evidence})
+            quotes = [[e.quote for e in question.evidence if e.part == part] for part in parts]
+            cases[split].append(fusion_weights.case_from_watch(question.id, question.group, watch, quotes, weights))
+    today = datetime.now(timezone.utc)
+    sets = [
+        (name, cases[split], f"{date:%Y-%m-%d}", study.compare(cases[split], about, date.timestamp()))
+        for name, split in (("The `dev` questions", "dev"), ("The questions about the newest edition", "latest"))
+        for date in (today, study.BEST_CASE)
+    ]
+    for name, asked, date, result in sets:
+        for way in list(study.WAYS)[:3]:
+            log(f"{name}, {date}, {way}: other evidence for {study.changed_questions(asked, result, way)}")
+    return save("bonuses-dev.md", study.bonus_report(sets))
 
 
 def stability(args) -> int:
@@ -868,6 +908,7 @@ def main() -> int:
     for function, help_text in (
         (vectors, "compare smaller vectors with the exact ones"),
         (weights, "learn the weights of the three searches with cross-validation"),
+        (bonuses, "compare the bonus for new documents and for high version numbers with none"),
         (stability, "ask the same questions with typos, in capitals and in other forms"),
         (disagreements, "check the hints about documents that state different values"),
         (copies, "show where evidence is lost, and compare the last step with others"),

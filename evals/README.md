@@ -108,6 +108,7 @@ With Docker, the app writes `backend/feedback_candidates.sqlite`. Set `FEEDBACK_
 
 - `corpus/`: the documents. [`corpus/NOTICE.md`](corpus/NOTICE.md) lists the sources and says what is simulated.
 - `questions/dev.jsonl`, `questions/test.jsonl` and `questions/tools.jsonl`: one question per line.
+- `questions/latest.jsonl`: 20 questions with words such as "current" or "latest". Each needs the newest edition of a document of which the corpus also holds the old one. An AI wrote and checked them, and no person did.
 - `versions/`: one small settings file for each version of the system.
 - `runs/`: every answer, passage and grade of a full run. Retrieval-only runs are not committed, because they can be repeated in about two minutes.
 - `reports/`: comparisons of two versions, the speed test and the MCP test. `ab-test-check.md`, `causal-simulation.md` and `drift-simulation.md` use simulated traffic, and `paired-vs-unpaired.md` uses the saved runs. `python scripts/experiment.py` writes these four.
