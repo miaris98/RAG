@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from app.config import RAGSettings
 
@@ -44,14 +45,39 @@ def test_every_declared_volume_is_used():
     """Milvus had none, although one was declared. Recreating its container then lost the newest documents."""
     services, volumes = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8").split("\nvolumes:\n")
     names = [line.strip().rstrip(":") for line in volumes.splitlines() if line.startswith("  ") and line.endswith(":")]
-    assert "milvus-data" in names and [name for name in names if f"- {name}:/" not in services] == []
+    assert "milvus3-data" in names and [name for name in names if f"- {name}:/" not in services] == []
 
 
 def test_new_passages_are_searched_exactly():
-    """By default, Milvus 2.3 gives new passages an index that always looks at 16 of 128 groups. It then found only a
-    quarter of the best passages for a role that may read few."""
-    milvus = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8").split("container_name: milvus-standalone")[1]
-    assert 'QUERYNODE_SEGCORE_GROWING_ENABLEINDEX: "false"' in milvus.split("depends_on")[0]
+    """By default, Milvus gives new passages an index that always looks at 16 of 128 groups. Milvus 2.3 then found only a
+    quarter of the best passages for a role that may read few. Milvus 3 has a new name for the setting, and it says
+    nothing if it gets the old one."""
+    for file, setting in (("docker-compose.yml", "INTERIMINDEX"), ("docker-compose.old-milvus.yml", "GROWING")):
+        milvus = (REPO_ROOT / file).read_text(encoding="utf-8").split('"milvus", "run", "standalone"')[1]
+        assert f'QUERYNODE_SEGCORE_{setting}_ENABLEINDEX: "false"' in milvus.split("depends_on")[0], file
+
+
+def test_the_new_milvus_never_opens_the_files_of_the_old_one():
+    """There is no way to upgrade 2.3 in place. The old volumes stay as they are, until their owner deletes them."""
+    new, old = (
+        yaml.safe_load((REPO_ROOT / file).read_text(encoding="utf-8"))
+        for file in ("docker-compose.yml", "docker-compose.old-milvus.yml")
+    )
+    volumes = [{v.split(":")[0] for name in names for v in stack["services"][name]["volumes"]} for stack, names in (
+        (new, ("etcd", "minio", "milvus")), (old, ("old-etcd", "old-minio", "old-milvus")),
+    )]  # fmt: skip
+    assert volumes == [{"etcd3-data", "minio3-data", "milvus3-data"}, {"etcd-data", "minio-data", "milvus-data"}]
+    images = [new["services"][name]["image"] for name in ("etcd", "minio", "milvus", "attu")]
+    assert images[2] == "milvusdb/milvus:v3.0.8" and not any(image.endswith(":latest") for image in images)
+    ports = [port for stack in (new, old) for service in stack["services"].values() for port in service.get("ports", [])]
+    assert len(ports) == len(set(ports)) and all(port.startswith("127.0.0.1:") for port in ports)
+
+
+def test_the_admin_page_of_milvus_finds_its_server_and_has_a_login():
+    """Attu 3 ignores the setting that Attu 2 used for the address, and says nothing. Its accounts are in /data."""
+    attu = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["attu"]
+    assert attu["image"].startswith("zilliz/attu:v3.") and attu["environment"] == {"MILVUS_ADDRESS": "milvus-standalone:19530"}
+    assert attu["volumes"] == ["attu-data:/data"]
 
 
 def test_ci_workflow_validates_frontend_app_compilation():

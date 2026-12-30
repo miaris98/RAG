@@ -69,7 +69,7 @@ The first two are planned in [specification 003](../specs/003-scale-out/spec.md)
 
 - [ ] **Move the keyword search out of the API process** (stateless service)
   - **Gap:** BM25, the entity graph and a copy of all passages are in the memory of every API process.
-  - **Tools:** Milvus from version 2.5 on has BM25 built in. The Compose file uses 2.3.0.
+  - **Tools:** Milvus from version 2.5 on has BM25 built in. The Compose file uses 3.0.8 since December 2026.
   - **Done when:** A document that one API process added is found by a second one without a restart, and the search finds no less evidence.
 - [x] **Run the reranker as its own service** (model serving, dynamic batching)
   - **Gap:** One API process took about 1.5 searches per second in time, because the reranker worked on one search at a time.

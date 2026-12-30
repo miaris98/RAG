@@ -4,7 +4,7 @@
  "specVersion": "1.7",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-29T18:28:21Z",
+  "timestamp": "2026-12-30T09:13:54Z",
   "component": {
    "type": "application",
    "bom-ref": "app",
@@ -5386,21 +5386,21 @@
   },
   {
    "type": "container",
-   "bom-ref": "container:quay.io/coreos/etcd:v3.5.0",
+   "bom-ref": "container:quay.io/coreos/etcd:v3.5.25",
    "name": "quay.io/coreos/etcd",
-   "version": "v3.5.0"
+   "version": "v3.5.25"
   },
   {
    "type": "container",
-   "bom-ref": "container:cgr.dev/chainguard/minio:latest",
-   "name": "cgr.dev/chainguard/minio",
-   "version": "latest"
+   "bom-ref": "container:milvusdb/minio:RELEASE.2024-12-18T13-15-44Z",
+   "name": "milvusdb/minio",
+   "version": "RELEASE.2024-12-18T13-15-44Z"
   },
   {
    "type": "container",
-   "bom-ref": "container:milvusdb/milvus:v2.3.0",
+   "bom-ref": "container:milvusdb/milvus:v3.0.8",
    "name": "milvusdb/milvus",
-   "version": "v2.3.0"
+   "version": "v3.0.8"
   },
   {
    "type": "container",
@@ -5410,9 +5410,9 @@
   },
   {
    "type": "container",
-   "bom-ref": "container:zilliz/attu:v2.3.0",
+   "bom-ref": "container:zilliz/attu:v3.0.2",
    "name": "zilliz/attu",
-   "version": "v2.3.0"
+   "version": "v3.0.2"
   },
   {
    "type": "container",

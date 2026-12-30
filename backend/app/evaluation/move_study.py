@@ -92,7 +92,7 @@ def move_report(run: Dict[str, Any]) -> str:
         "# Moving to Another Embedding Model Without a Pause",
         "",
         f"Measured with `scripts/load_test.py move` on a laptop with {run['cores']} processor threads, "
-        f"{run['passages']:,} passages, a real Milvus 2.3.0 in Docker and the real HTTP API. All the time, "
+        f"{run['passages']:,} passages, a real Milvus {run['milvus']} in Docker and the real HTTP API. All the time, "
         f"{run['rate']:g} search per second arrives on average, taken from {run['questions']} dev questions. The search "
         "and the reranker are real, no language model runs. The move goes "
         f"from `{run['old']}` to `{run['new']}`.",

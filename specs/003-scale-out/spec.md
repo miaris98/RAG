@@ -2,7 +2,7 @@
 
 > **Spec-Kit Artifact:** `specs/003-scale-out/spec.md`. **How:** [plan.md](plan.md). **Progress:** [tasks.md](tasks.md).
 >
-> **Status: planned on 2026-12-29. Steps 1 and 2 are done, steps 3 to 6 are not started.** The problem below describes the app before step 2. One process now takes about 4 searches per second ([results](../../docs/BASELINE.md#specification-003-a-faster-reranker)).
+> **Status: planned on 2026-12-29. Steps 1 to 3 are done, steps 4 to 6 are not started.** The problem below describes the app before step 2. One process now takes about 4 searches per second ([results](../../docs/BASELINE.md#specification-003-a-faster-reranker)).
 
 ## Problem
 

@@ -224,6 +224,7 @@ def measure_move(port: str, documents: int) -> None:
     old = ModelRegistry.embedding_model()
     if not retrieval_engine.stats()["total_chunks"] or not retrieval_engine._stored.loaded:
         raise SystemExit(f"There is no Milvus at port {port}.")
+    version = retrieval_engine._stored._client().get_server_version()
     server = uvicorn.Server(uvicorn.Config(main.app, host="127.0.0.1", port=PORT, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     try:
@@ -255,7 +256,7 @@ def measure_move(port: str, documents: int) -> None:
     )  # fmt: skip
     times = {0: 0.0, **marks}
     result = {
-        "old": old, "new": MOVE_TO, "passages": engine.stats()["total_chunks"], "cores": os.cpu_count(), "rate": 1,
+        "old": old, "new": MOVE_TO, "milvus": version, "passages": engine.stats()["total_chunks"], "cores": os.cpu_count(), "rate": 1,
         "goal": GOAL, "questions": len(run["questions"]), "error": run["error"],
         "rows": [
             row(name, run["answers"], times[begin], times[end], similar, alone, switches, old, GOAL) for name, begin, end in phases

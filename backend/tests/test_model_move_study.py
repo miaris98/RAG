@@ -49,11 +49,11 @@ def test_the_report_counts_mixes_wrong_models_and_missing_answers():
     assert then["slowest"] == 3 and then["in_time"] == 1 / 3
 
     run = {
-        "old": "old", "new": "new", "passages": 5167, "cores": 8, "rate": 1, "goal": 2, "questions": 20,
+        "old": "old", "new": "new", "milvus": "9.8.7", "passages": 5167, "cores": 8, "rate": 1, "goal": 2, "questions": 20,
         "rows": [first, then], "making_s": 600.0, "begin_s": 2.0, "switches_s": [0.05, 0.2], "during_a_switch": 1,
         "same_passages": 3, "control": {"noticed": 20, "by_similarity": 14, "of": 20}, "error": "",
     }  # fmt: skip
     text = move_report(run)
     assert "| Before | 3 | 0 | 1 | 0 | 1 |" in text and "| After | 3 | 1 | 0 | 1 | 1 |" in text
-    assert "20 of 20" in text and "5,167" in text
+    assert "20 of 20" in text and "5,167" in text and "a real Milvus 9.8.7" in text
     assert "**Not passed:** 1 without an answer, 1 mixed, 1 from the wrong model, 2 with other passages" in text

@@ -22,7 +22,7 @@ Read on 2026-12-29.
 
 | Question | Answer | Meaning for us |
 | :-- | :-- | :-- |
-| Which Milvus? | 3.0.8 of December 2026 is the newest ([release notes](https://milvus.io/docs/release_notes.md)). We run 2.3.0 | |
+| Which Milvus? | 3.0.8 of December 2026 is the newest ([release notes](https://milvus.io/docs/release_notes.md)). We ran 2.3.0 | |
 | Can it be upgraded in place? | The [guide](https://milvus.io/docs/upgrade_milvus_standalone-docker.md) starts at 2.6. A way from 2.3 is not described there | A new empty Milvus next to the old one, and the app fills it. The old volume stays untouched |
 | Can Milvus search keywords? | Yes, with a [BM25 function](https://milvus.io/docs/full-text-search.md) on a text field | Replaces our own BM25 |
 | Does BM25 respect the rights? | The page does not show a filter with BM25. It is only described for [hybrid search](https://milvus.io/docs/multi-vector-search.md) | **Test first.** Without the filter, this step stops |
@@ -60,6 +60,8 @@ If the service does not answer, the search keeps the order of the first stage. T
 Start 3.0.8 with its own volume, only for the test. Repeat the checks that found hidden faults in 2.3: new restricted passages are found at once, a caller with few rights finds everything, and the vectors come back after a restart. Then the Compose file changes, and the app fills the new Milvus.
 
 **Stop here if** Milvus and the rest do not fit into the memory of the laptop.
+
+**Result:** It fits, with 616 MB for all three containers after storing the corpus, and it finds the same as before ([report](../../evals/reports/milvus-versions.md)). The app did not have to change, but one setting has a new name. The app does not fill the new Milvus itself. A script copies the documents, because Milvus is the only place that keeps them.
 
 ### Step 4: Keyword search in Milvus
 

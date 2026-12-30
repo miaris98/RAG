@@ -19,9 +19,9 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Step 3: The new Milvus
 
-- [ ] **S08** Starts Milvus 3.0.8 next to the old one, and measures its memory
-- [ ] **S09** Repeats the checks for the known faults of 2.3, and compares the results of the vector search
-- [ ] **S10** Changes the Compose file and describes how to move
+- [x] **S08** Starts Milvus 3.0.8 next to the old one, and measures its memory. 616 MB for all three containers after storing the corpus (`test_milvus_study.py`, [report](../../evals/reports/milvus-versions.md))
+- [x] **S09** Repeats the checks for the known faults of 2.3, and compares the results of the vector search. Nothing is lost, but the setting for new passages has a new name (`test_milvus_study.py`, `scripts/milvus_check.py`)
+- [x] **S10** Changes the Compose file and describes how to move. A script copies the documents (`test_move_milvus.py`, `test_release_polish_and_docker_stack.py`)
 
 ## Step 4: Keyword search in Milvus
 

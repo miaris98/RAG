@@ -453,7 +453,7 @@ So at this size, Milvus is not the fastest way. The old loop was slow because it
 - **The first version lost passages.** It used the default index and the tests passed, because a stand-in for Milvus has no index. Only the 65 questions showed it.
 - **The second version would have lost everything after a restart.** With `IVF_FLAT` and the metric `COSINE`, Milvus 2.3 refuses to return the stored vectors as soon as the index is ready. My restart check had passed, because it ran within seconds, before the index was ready. Now the vectors are stored with length 1 and compared with `IP`, which gives the same ranking. The check waits until the index is really in use.
 - **A collection of the first version could hold nothing.** It was made with numbers as ids. The app now replaces it if it is empty, and leaves it alone if it is not.
-- **After documents were added, Milvus missed most of the restricted passages.** By default, Milvus 2.3 gives new passages an index of its own that always looks at 16 of 128 groups, whatever the search asks for. Right after storing the evaluation corpus, it found 100% of the best 10 passages without a filter, 82% of those for `public` and 25% of those for `compliance`. That lasts until Milvus closes the segment, which can take a day for a small corpus. My first check came after that moment and saw nothing. `docker-compose.yml` now turns this index off, and all three are 100% right after storing. If you use another Milvus server, set `queryNode.segcore.growing.enableIndex` to `false` there.
+- **After documents were added, Milvus missed most of the restricted passages.** By default, Milvus 2.3 gives new passages an index of its own that always looks at 16 of 128 groups, whatever the search asks for. Right after storing the evaluation corpus, it found 100% of the best 10 passages without a filter, 82% of those for `public` and 25% of those for `compliance`. That lasts until Milvus closes the segment, which can take a day for a small corpus. My first check came after that moment and saw nothing. `docker-compose.yml` now turns this index off, and all three are 100% right after storing. If you use another Milvus server, set it there too. Its name [changed in Milvus 3](#specification-003-the-new-milvus).
 - **A Milvus that hangs stopped the whole app,** because the client waits without a limit. Now it costs one question 2 seconds, and Milvus is left alone for 15 seconds.
 - **Recreating the Milvus container lost the newest documents.** `docker-compose.yml` declared a volume for it but did not use it. Of 50 passages stored just before, 0 were left without the volume and 50 with it.
 
@@ -810,6 +810,29 @@ If too many questions wait, a search gives up on the reranker after one second (
 - **The brake has moved.** At 6 searches per second, the questions now wait longest for their own vectors, because the search model still takes one at a time.
 
 What is still missing is in the [Known Gaps](../README.md#known-gaps).
+
+## Specification 003: The New Milvus
+
+Step 3 of [specification 003](../specs/003-scale-out/spec.md): Milvus 3.0.8 instead of 2.3.0. Later steps need its keyword search. `scripts/milvus_check.py` repeats every check that had found a hidden fault in 2.3 ([report](../evals/reports/milvus-versions.md)). The rights in the second row are simulated, because the real corpus has only a few different ones.
+
+| | Milvus 2.3.0 | Milvus 3.0.8 |
+| :-- | --: | --: |
+| Questions with a list as good as the exact search | 65 of 65 | 65 of 65 |
+| Best passages found, 300 questions of random callers | 1.000 | 1.000 |
+| The same, right after storing and **without our setting** | 0.829 | 0.838 |
+| Worst caller without our setting | 0.000 | 0.200 |
+| Forbidden passages | 0 | 0 |
+| Passages back after a restart | 5,160 of 5,160 | 5,160 of 5,160 |
+| Memory of the three containers after storing | 783 MB | 616 MB |
+
+- **A new version number alone would have brought an old fault back.** Milvus gives new passages an index that overlooks many of them if the caller may read only a few. Our Compose file turns it off. In Milvus 3 this setting has a new name, and Milvus says nothing if it gets the old one. A test now checks the right name for each version. The admin page Attu had the same trap with the address of the server. It also has a login now.
+- **The documents come along.** `scripts/move_milvus.py` copied 5,160 passages from a real 2.3.0 to a real 3.0.8 in 5.5 seconds. Texts, rights and vectors are the same.
+- **The order of the move matters.** The app notes erasures that Milvus missed. If it starts with the empty new Milvus first, it crosses these notes out, and a later move would bring the erased documents back. So the script refuses a Milvus that holds documents already, and its first lines name the order.
+- **The old volumes are a copy that no erasure reaches.** They must be deleted after the move, and the script says so.
+- **Two ways around old faults are not needed any more.** Milvus 3 returns the vectors with the metric `COSINE`, and it deletes with a filter. Both ways around stay, because they work, and an old server is still read during the move. The index that Milvus chooses itself still finds only 0.885, so ours stays too.
+- **It fits into the laptop.** The documentation asks for 8 GB, but with this small corpus, it needs far less.
+
+**What did not work:** My first comparison said that one question got other passages. The reason was two passages with exactly the same similarity, whose order is chance. The check now also compares how good the list is. And the first run without our setting was stopped by my own watchdog, because the laptop had less than 1.2 GB of free memory.
 
 ## No evidence, no answer
 

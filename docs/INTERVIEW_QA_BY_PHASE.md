@@ -504,7 +504,7 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 
 ## Specification 003: More Traffic
 
-Steps 1 and 2 of 6 are done, so these questions are about one process.
+Steps 1 to 3 of 6 are done, so these questions are about one process.
 
 ### 1. Your search was too slow. What did you do?
 
@@ -533,3 +533,11 @@ Steps 1 and 2 of 6 are done, so these questions are about one process.
 **Evidence:** `RERANKER_WAIT_MS` in [config.py](../backend/app/config.py), [test_onnx_reranker.py](../backend/tests/test_onnx_reranker.py), [load-test.md](../evals/reports/load-test.md)
 
 **Likely follow-up:** *What is the next limit?* The vector of the question. The search model still runs in PyTorch and makes one at a time.
+
+### 5. You replaced the version of your vector database. How did you know that it was safe?
+
+**Answer:** "I had a list of faults that I had found in the old version, and a script that looks for each of them on a real server. It asks 300 questions as random callers, and compares the results with an exact calculation without the database. It does that right after storing, with the finished index, and after a restart. That was worth it: one setting had a new name, and the server ignores the old name without a message. Callers with few rights would have got only 72 percent of the best passages, and nobody would have seen an error. Then I wrote a script that copies the documents with their vectors, and compared both servers: 5,160 passages, all the same."
+
+**Evidence:** [milvus-versions.md](../evals/reports/milvus-versions.md), [milvus_check.py](../scripts/milvus_check.py), [test_move_milvus.py](../backend/tests/test_move_milvus.py)
+
+**Likely follow-up:** *What does the move mean for erased documents?* The old volumes still hold everything, and no erasure reaches them. So they must be deleted after the move. Open erasures must be done on the new server, and that is why the copy comes before the first start of the app.

@@ -63,7 +63,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **A move to another embedding model works for one running app.** Several processes that share one Milvus would switch at different times, and the others need a restart.
 - **The containers have no fixed version hash,** and neither do the GitHub actions. The models and the packages that the app names itself are fixed ([list](docs/bill-of-materials.cdx.json)). The packages for fine-tuning are not in the list.
 - **Costs are only as good as your price list.** Local models count as free, although power and hardware are not. Without a price, or if a call broke off, the cost is shown as unknown. Only the calls that write the answer count, not the judge.
-- **Your own Milvus server needs one setting.** Without `queryNode.segcore.growing.enableIndex: false`, it misses new passages for up to a day. `docker-compose.yml` sets it.
+- **Your own Milvus server needs one setting.** Without `queryNode.segcore.interimIndex.enableIndex: false`, Milvus overlooks a part of the new passages until their final index is ready. `docker-compose.yml` sets it. In Milvus 2.3 the name was `queryNode.segcore.growing.enableIndex`, and Milvus does not complain about a wrong name ([measured](evals/reports/milvus-versions.md)).
 - **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
 
 ---
@@ -92,7 +92,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 | **Prometheus Metrics** | [http://127.0.0.1:8000/metrics/prometheus](http://127.0.0.1:8000/metrics/prometheus) | [http://localhost:8000/metrics/prometheus](http://localhost:8000/metrics/prometheus) | Raw Prometheus exposition (`p50`/`p95`/`p99`, cache, guardrails) |
 | **Grafana Dashboard** | _Docker only_ | [http://localhost:3000](http://localhost:3000) | Pre-provisioned `Staff+ RAG Observability` dashboard (`admin`/`admin`) |
 | **Prometheus UI** | _Docker only_ | [http://localhost:9091](http://localhost:9091) | Live metric scraper targets, PromQL explorer & the alerts (`/alerts`) |
-| **Milvus Attu UI** | _Docker only_ | [http://localhost:9090](http://localhost:9090) | Inspect Milvus vector collections & entities |
+| **Milvus Attu UI** | _Docker only_ | [http://localhost:9090](http://localhost:9090) | Inspect Milvus vector collections & entities. The first visit asks you to create an account |
 | **RabbitMQ Management** | _Docker only_ | [http://localhost:15672](http://localhost:15672) | Inspect `rag_jobs` async queues (`guest`/`guest`) |
 | **MinIO Console** | _Docker only_ | [http://localhost:9001](http://localhost:9001) | Inspect Milvus object storage buckets (`minioadmin`/`minioadmin`) |
 | **Codebase Knowledge Graph** | [graphify-out/graph.html](graphify-out/graph.html) | — | Interactive `graphify` architecture map (`1,380` nodes, `2,554` edges) |
@@ -141,6 +141,8 @@ docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 docker exec -it ollama ollama pull llama3.1
 .\.venv312\Scripts\python.exe scripts\docker_stack_smoke_test.py
 ```
+**Coming from an older version of this app?** Milvus 3 starts empty, because it cannot open the files of 2.3. `scripts/move_milvus.py` copies all passages with their vectors and rights, and its first lines say how. Do that before you start the app. The old volumes stay until you delete them. Do delete them, because they also hold the documents that are erased later.
+
 To view logs or stop the stack:
 ```powershell
 docker-compose logs -f fastapi-backend
@@ -474,11 +476,13 @@ RAG/
 │   └── tests/                     # Automated TDD unit, integration, spec-kit, microservices, subagents, A2A, judge, CDC, PDF, SQL, GDPR & OWASP tests
 ├── frontend/
 │   └── app.py                     # 4-Tab Gradio Observability, Eval & Compliance Audit Studio
-├── evals/                         # NIST corpus, 137 questions, versions, saved runs and reports
+├── evals/                         # NIST corpus, 157 questions, versions, saved runs and reports
 ├── scripts/evaluate.py            # Compare versions, review questions, label answers, CI gate
 ├── scripts/analyse.py             # Why answers fail, when to hold them back, numbers without a source
 ├── scripts/experiment.py          # Plan and read A/B tests, simulations
 ├── scripts/load_test.py           # How many searches per second one API process can take
+├── scripts/milvus_check.py        # Checks a new Milvus version for known faults
+├── scripts/move_milvus.py         # Copies all documents from an old Milvus into a new one
 ├── scripts/search_study.py        # Smaller vectors, learned weights, typos, and other search models
 ├── scripts/bill_of_materials.py   # List of all models and packages, and their known weaknesses
 ├── docs/

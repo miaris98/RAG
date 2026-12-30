@@ -21,20 +21,20 @@ services:
 
   # 2. Milvus Dependencies (Etcd Metadata Coordination & MinIO Object Storage)
   etcd:
-    image: quay.io/coreos/etcd:v3.5.0
+    image: quay.io/coreos/etcd:v3.5.25
     container_name: milvus-etcd
     environment:
       - ETCD_AUTO_COMPACTION_MODE=revision
       - ETCD_AUTO_COMPACTION_RETENTION=1000
       - ETCD_QUOTA_BACKEND_BYTES=4294967296
-    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls=http://0.0.0.0:2379 --data-dir /etcd
+    command: etcd -advertise-client-urls=http://etcd:2379 -listen-client-urls=http://0.0.0.0:2379 --data-dir /etcd
     networks:
       - rag-network
     volumes:
-      - etcd-data:/etcd
+      - etcd3-data:/etcd
 
   minio:
-    image: cgr.dev/chainguard/minio:latest
+    image: milvusdb/minio:RELEASE.2024-12-18T13-15-44Z # the one that Milvus 3.0.8 names
     container_name: milvus-minio
     user: "0:0"
     environment:
@@ -43,15 +43,15 @@ services:
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
-    command: server /minio_data --console-address ":9001"
+    command: minio server /minio_data --console-address ":9001"
     networks:
       - rag-network
     volumes:
-      - minio-data:/minio_data
+      - minio3-data:/minio_data
 
-  # 3. Milvus Standalone (Dense Vector Database)
+  # 3. Milvus Standalone (Dense Vector Database). It starts empty. scripts/move_milvus.py brings the documents from 2.3
   milvus:
-    image: milvusdb/milvus:v2.3.0
+    image: milvusdb/milvus:v3.0.8
     container_name: milvus-standalone
     command: ["milvus", "run", "standalone"]
     environment:
@@ -60,14 +60,16 @@ services:
       MINIO_ACCESS_KEY_ID: minioadmin
       MINIO_SECRET_ACCESS_KEY: minioadmin
       # New passages are searched one by one. With its own index for them, Milvus missed most of the restricted ones.
-      QUERYNODE_SEGCORE_GROWING_ENABLEINDEX: "false"
+      QUERYNODE_SEGCORE_INTERIMINDEX_ENABLEINDEX: "false"
+    security_opt:
+      - seccomp:unconfined
     depends_on:
       - etcd
       - minio
     ports:
       - "127.0.0.1:19530:19530"
     volumes:
-      - milvus-data:/var/lib/milvus
+      - milvus3-data:/var/lib/milvus
     networks:
       - rag-network
 
@@ -178,12 +180,14 @@ services:
 
   # 7. Attu (Milvus Vector DB Admin UI)
   attu:
-    image: zilliz/attu:v2.3.0
+    image: zilliz/attu:v3.0.2
     container_name: attu
     environment:
-      MILVUS_URL: milvus-standalone:19530
+      MILVUS_ADDRESS: milvus-standalone:19530
     ports:
       - "127.0.0.1:9090:3000"
+    volumes:
+      - attu-data:/data # the account that you create on your first visit
     depends_on:
       - milvus
     networks:
@@ -240,9 +244,10 @@ networks:
 
 volumes:
   rabbitmq-data:
-  milvus-data:
-  etcd-data:
-  minio-data:
+  milvus3-data:
+  etcd3-data:
+  minio3-data:
+  attu-data:
   ollama-data:
   grafana-data:
   prometheus-data:

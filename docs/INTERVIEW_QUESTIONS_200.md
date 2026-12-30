@@ -98,7 +98,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q42. How is role matching done?** A chunk's `access_roles` are intersected with the caller's `user_roles`, both lowercased. If `user_roles` is omitted, the code falls back to `public`, `engineering`, and `compliance`.
 
-- **Q43. Is the authorization filter applied inside Milvus?** Yes, for the dense search. The query holds `tenant_id == ... and access_roles in [...]`, so Milvus never ranks a passage that the caller may not read. The roles of a passage are stored as one text such as `engineering,public`, because Milvus 2.3 has no list type. The app therefore sends every stored combination that the caller may read. BM25 and the entity graph use the same set of allowed IDs in Python, and every hit from Milvus is checked against it again.
+- **Q43. Is the authorization filter applied inside Milvus?** Yes, for the dense search. The query holds `tenant_id == ... and access_roles in [...]`, so Milvus never ranks a passage that the caller may not read. The roles of a passage are stored as one text such as `engineering,public`, because Milvus 2.3 had no list type, and the documents were stored with that version. The app therefore sends every stored combination that the caller may read. BM25 and the entity graph use the same set of allowed IDs in Python, and every hit from Milvus is checked against it again.
 
 - **Q44. Does dense search query Milvus?** Yes, since December 2026. All versions of a question go to Milvus in one request. Before that, a Python loop compared every vector in memory. On 5,167 passages the dense step took 636 ms then and 41 ms now, with exactly the same passages for all 65 `dev` questions.
 
@@ -228,7 +228,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q101. What evaluation tools exist?** `scripts/evaluate.py` is the main one: it compares two versions on real documents, lets an LLM judge grade the answers, and runs the CI gate. `POST /evaluate` runs the older five-mode ablation on six questions, which is now only a smoke test.
 
-- **Q102. What is in the evaluation sets?** 137 questions, one of them rejected: 66 `dev`, 45 held-out `test`, and 26 `tools` questions. Most document questions are about real NIST publications, and some about simulated company documents. The older golden set has six queries about a fictional company, with expected keywords.
+- **Q102. What is in the evaluation sets?** 157 questions, one of them rejected: 66 `dev`, 45 held-out `test`, 20 that ask for the newest edition of a document, and 26 `tools` questions. Most document questions are about real NIST publications, and some about simulated company documents. The older golden set has six queries about a fictional company, with expected keywords.
 
 - **Q103. Are six queries enough for a regression gate?** No. One miss out of six drops HitRate to 0.83, and stand-in models reached the same MRR as the real ones in the reranking modes, so the set was too easy. The six queries are now only a smoke test, and the real gate uses the 65 usable `dev` questions.
 

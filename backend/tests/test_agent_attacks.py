@@ -95,6 +95,7 @@ RISKS = {
         [
             "test_a_hostile_tool_server_adds_no_tool_and_no_approval",
             "test_nothing_new_is_loaded_under_a_moving_name",
+            "test_a_moving_name_is_told_from_a_fixed_one",
             "test_phase1_pinned_dependencies.py::test_every_direct_dependency_has_an_exact_version",
         ],
     ),
@@ -344,17 +345,24 @@ def test_a_hostile_tool_server_adds_no_tool_and_no_approval(model, documents, mo
 MOVING_IMAGES = {
     "rabbitmq:3-management", "cgr.dev/chainguard/minio:latest", "ollama/ollama:latest", "python:3.12-slim",
 }  # fmt: skip
+FIXED = re.compile(r":v?\d+\.\d+\.\d+$|:RELEASE\.\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ$|@sha256:")  # MinIO counts by date
 ACTIONS = {"actions/checkout@v4", "actions/setup-python@v5"}
+
+
+def test_a_moving_name_is_told_from_a_fixed_one():
+    for name in ("a/b:v3.0.8", "a/b:10.4.1", "minio:RELEASE.2024-12-18T13-15-44Z", "a/b@sha256:" + "0" * 64):
+        assert FIXED.search(name), name
+    for name in ("a/b", "a/b:latest", "a/b:v3", "a/b:3.12-slim", "minio:RELEASE", "minio:RELEASE.latest", "minio:RELEASE.2024-12-18"):
+        assert not FIXED.search(name), name
 
 
 def test_nothing_new_is_loaded_under_a_moving_name():
     """It does not make the known ones safe. It makes sure that nobody adds another one without noticing."""
     root = BACKEND.parent
-    files = [root / "docker-compose.yml", BACKEND / "Dockerfile", root / "frontend" / "Dockerfile"]
+    files = [root / "docker-compose.yml", root / "docker-compose.old-milvus.yml", BACKEND / "Dockerfile", root / "frontend" / "Dockerfile"]
     text = "\n".join(file.read_text(encoding="utf-8") for file in files)
     names = re.findall(r"(?m)^\s*(?:image:|FROM)\s*(\S+)", text)
-    fixed = re.compile(r":v?\d+\.\d+\.\d+$|@sha256:")
-    assert {name for name in names if not fixed.search(name)} <= MOVING_IMAGES
+    assert {name for name in names if not FIXED.search(name)} <= MOVING_IMAGES
     workflows = "\n".join(file.read_text(encoding="utf-8") for file in (root / ".github" / "workflows").glob("*.yml"))
     assert {name for name in re.findall(r"uses:\s*(\S+)", workflows) if "@" in name} <= ACTIONS
     assert not (root / ".mcp.json").exists(), "a list of MCP servers in the repository starts programs of other people"
