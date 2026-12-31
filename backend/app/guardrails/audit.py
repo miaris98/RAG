@@ -5,8 +5,9 @@ import hmac
 import json
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from app import shared_state
 from app.guardrails.security import guardrails
 from app.security.zero_trust import secrets_provider, zero_trust_auth
 
@@ -20,13 +21,26 @@ def fingerprint(text: str) -> str:
     return f"{len(text)} characters, {digest[:16]}"
 
 
+EVENTS, HEAD = shared_state.name("audit", "events"), shared_state.name("audit", "head")
+BEGINNING = (0, "0" * 64)
+
+
+def _hash(event: Dict[str, Any]) -> str:
+    body = {name: value for name, value in event.items() if name != "event_hash"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 class TamperEvidentAuditLogger:
-    """Append-only, PII-safe, SHA-256 hash-chained audit trail for ingestion, queries, and GDPR erasures."""
+    """Append-only, PII-safe, SHA-256 hash-chained audit trail for ingestion, queries, and GDPR erasures.
+
+    With REDIS_URL, all processes write into one chain. If Redis does not answer, StateDown follows: what cannot be
+    written down does not get an answer.
+    """
 
     def __init__(self, max_events: int = 2000):
         self._lock = threading.RLock()
         self._events: List[Dict[str, Any]] = []
-        self._last_hash: str = "0" * 64
+        self._head: Tuple[int, str] = BEGINNING  # number and hash of the newest event
         self.max_events = max_events
 
     def log_event(
@@ -43,62 +57,79 @@ class TamperEvidentAuditLogger:
         # Managed secrets go first: the PII model may mask only part of one, and the exact match would then miss the rest.
         clean_summary = secrets_provider.redact_secrets(summary)
         clean_summary, _ = guardrails.sanitize_text(clean_summary, redact_pii=True, block_injections=True)
+        event = {
+            "event_type": event_type,
+            "actor_tenant": actor_tenant,
+            "actor_roles": list(actor_roles or []),
+            "doc_ids": list(doc_ids or []),
+            "chunk_ids": list(chunk_ids or []),
+            "summary": clean_summary,
+            "metadata": dict(metadata or {}),
+        }
+        if shared_state.connection:
+            return self._append_for_all(event)
         with self._lock:
-            seq = len(self._events) + 1
-            record_body = {
-                "seq": seq,
-                "timestamp": round(time.time(), 3),
-                "event_type": event_type,
-                "actor_tenant": actor_tenant,
-                "actor_roles": list(actor_roles or []),
-                "doc_ids": list(doc_ids or []),
-                "chunk_ids": list(chunk_ids or []),
-                "summary": clean_summary,
-                "metadata": dict(metadata or {}),
-                "prev_hash": self._last_hash,
-            }
-            canonical = json.dumps(record_body, sort_keys=True, ensure_ascii=False)
-            event_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-            record_body["event_hash"] = event_hash
-            self._last_hash = event_hash
+            chained = self._chained(event, self._head)
+            self._head = (chained["seq"], chained["event_hash"])
+            self._events = [*self._events[-self.max_events + 1 :], chained] if self.max_events > 1 else [chained]
+            return dict(chained)
 
-            if len(self._events) >= self.max_events:
-                self._events.pop(0)
-            self._events.append(record_body)
-            return dict(record_body)
+    @staticmethod
+    def _chained(event: Dict[str, Any], head: Tuple[int, str]) -> Dict[str, Any]:
+        chained = {"seq": head[0] + 1, "timestamp": round(time.time(), 3), **event, "prev_hash": head[1]}
+        return {**chained, "event_hash": _hash(chained)}
+
+    def _append_for_all(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        def step(pipe: Any) -> Dict[str, Any]:
+            """Redis runs it again if another process has written an event in the meantime, so no two follow the same one."""
+            head = json.loads(pipe.get(HEAD) or json.dumps(BEGINNING))
+            chained = self._chained(event, head)
+            pipe.multi()
+            pipe.rpush(EVENTS, json.dumps(chained))
+            pipe.ltrim(EVENTS, -self.max_events, -1)
+            pipe.set(HEAD, json.dumps([chained["seq"], chained["event_hash"]]))
+            return chained
+
+        return shared_state.connection.ask(lambda client: client.transaction(step, HEAD, value_from_callable=True))
+
+    def _all(self) -> Tuple[List[Dict[str, Any]], Tuple[int, str]]:
+        if not shared_state.connection:
+            with self._lock:
+                return list(self._events), self._head
+
+        def read(client: Any) -> Any:
+            with client.pipeline() as pipe:  # both in the same moment
+                return pipe.lrange(EVENTS, 0, -1).get(HEAD).execute()
+
+        events, head = shared_state.connection.ask(read)
+        return [json.loads(event) for event in events], tuple(json.loads(head)) if head else BEGINNING
+
+    @staticmethod
+    def _is_whole(events: List[Dict[str, Any]], head: Tuple[int, str]) -> bool:
+        """Each event names the hash of the one before it, and the head names the newest one. Only the oldest may leave."""
+        if not events:
+            return head == BEGINNING
+        follows = all(later["prev_hash"] == earlier["event_hash"] for earlier, later in zip(events, events[1:]))
+        return follows and events[-1]["event_hash"] == head[1] and all(_hash(event) == event["event_hash"] for event in events)
 
     def verify_chain(self) -> bool:
         """Recomputes SHA-256 hashes across all retained events to detect any tampering."""
-        with self._lock:
-            if not self._events:
-                return True
-            prev = self._events[0]["prev_hash"]
-            for idx, ev in enumerate(self._events):
-                if idx > 0 and ev["prev_hash"] != prev:
-                    return False
-                body = {k: v for k, v in ev.items() if k != "event_hash"}
-                expected = hashlib.sha256(
-                    json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")
-                ).hexdigest()
-                if expected != ev["event_hash"]:
-                    return False
-                prev = ev["event_hash"]
-            return True
+        return self._is_whole(*self._all())
 
     def get_logs(self, limit: int = 100) -> Dict[str, Any]:
-        with self._lock:
-            recent = list(reversed(self._events[-limit:]))
-            return {
-                "chain_valid": self.verify_chain(),
-                "total_events": len(self._events),
-                "head_hash": self._last_hash,
-                "events": recent,
-            }
+        events, head = self._all()
+        return {
+            "chain_valid": self._is_whole(events, head),
+            "total_events": len(events),
+            "head_hash": head[1],
+            "events": list(reversed(events[-limit:])),
+        }
 
     def clear(self) -> None:
+        if shared_state.connection:
+            shared_state.connection.ask(lambda client: client.delete(EVENTS, HEAD))
         with self._lock:
-            self._events.clear()
-            self._last_hash = "0" * 64
+            self._events, self._head = [], BEGINNING
 
 
 audit_logger = TamperEvidentAuditLogger()

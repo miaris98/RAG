@@ -10,14 +10,14 @@ import os
 import threading
 import time
 import uuid
-from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import requests
 
 from app.data import kept_texts
 from app.guardrails.security import guardrails
 from app.models import QueryInput
+from app.shared_state import Shelf, StateDown
 
 
 SUBSTAGE_SPAN_NAMES: Dict[str, str] = {
@@ -60,8 +60,7 @@ class TraceCollector:
 
     def __init__(self, max_traces: int = 500):
         self._lock = threading.RLock()
-        self._traces: Deque[Dict[str, Any]] = deque(maxlen=max_traces)
-        self._by_id: Dict[str, Dict[str, Any]] = {}
+        self._kept = Shelf("traces", most=max_traces)
         self._langfuse_synced_count: int = 0
 
     def _forward_to_langfuse(self, trace_record: Dict[str, Any]) -> str:
@@ -288,14 +287,7 @@ class TraceCollector:
         }
 
         record["langfuse_status"] = self._forward_to_langfuse(record)
-
-        with self._lock:
-            if len(self._traces) >= (self._traces.maxlen or 500):
-                oldest = self._traces.popleft()
-                self._by_id.pop(oldest["trace_id"], None)
-            self._traces.append(record)
-            self._by_id[trace_id] = record
-
+        self._kept.put(trace_id, record, documents=record["retrieved_doc_ids"])
         return trace_id
 
     def record_multi_agent_trace(
@@ -377,50 +369,37 @@ class TraceCollector:
             "langfuse_status": "local_trace_store",
         }
         record["langfuse_status"] = self._forward_to_langfuse(record)
-
-        with self._lock:
-            if len(self._traces) >= (self._traces.maxlen or 500):
-                oldest = self._traces.popleft()
-                self._by_id.pop(oldest["trace_id"], None)
-            self._traces.append(record)
-            self._by_id[trace_id] = record
-
+        self._kept.put(trace_id, record, documents=record["retrieved_doc_ids"])
         return trace_id, waterfall_md
 
     def forget_document(self, doc_id: str) -> int:
         """Takes the texts out of every trace that used the document. Its numbers and times stay for the monitoring."""
-        with self._lock:
-            traces = [trace for trace in self._traces if doc_id in trace["retrieved_doc_ids"]]
-            for trace in traces:
-                trace.update(query="", answer_preview="", citations=[], retrieval_funnel={}, text_erased=True)
-            return len(traces)
+        gone = {"query": "", "answer_preview": "", "citations": [], "retrieval_funnel": {}, "text_erased": True}
+        traces = self._kept.quoting(doc_id)
+        return sum(self._kept.change(trace_id, lambda trace: trace.update(gone), emptied=True) is not None for trace_id in traces)
 
     def list_traces(self, limit: int = 50) -> Dict[str, Any]:
-        with self._lock:
-            recent = list(reversed(list(self._traces)[-limit:]))
-            return {
-                "total_traces": len(self._traces),
-                "langfuse_configured": bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY")),
-                "langfuse_synced_count": self._langfuse_synced_count,
-                "traces": recent,
-            }
+        return {
+            "total_traces": len(self._kept),
+            "langfuse_configured": bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY")),
+            "langfuse_synced_count": self._langfuse_synced_count,
+            "traces": self._kept.newest(limit),
+        }
 
     def get_trace(self, trace_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            rec = self._by_id.get(trace_id)
-            return dict(rec) if rec is not None else None
+        return self._kept.get(trace_id)
 
     def stats(self) -> Dict[str, Any]:
-        with self._lock:
-            return {
-                "total_traces": len(self._traces),
-                "langfuse_synced_count": self._langfuse_synced_count,
-            }
+        """Also without Redis, because the monitoring asks. None: nobody can count them now."""
+        try:
+            total: Optional[int] = len(self._kept)
+        except StateDown:
+            total = None
+        return {"total_traces": total, "langfuse_synced_count": self._langfuse_synced_count}
 
     def clear(self) -> None:
+        self._kept.clear()
         with self._lock:
-            self._traces.clear()
-            self._by_id.clear()
             self._langfuse_synced_count = 0
 
 

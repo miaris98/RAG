@@ -31,6 +31,16 @@ groups:
           summary: "The API does not reach Milvus"
           description: "Runbook: RagMilvusDown"
 
+      # The metric is missing if the app runs without Redis.
+      - alert: RagRedisDown
+        expr: rag_shared_state_connected == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API does not reach Redis, so it refuses most requests"
+          description: "Runbook: RagRedisDown"
+
       - alert: RagPassagesNotStored
         expr: rag_passages_not_stored > 0
         for: 15m

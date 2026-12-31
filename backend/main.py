@@ -86,7 +86,7 @@ from app.security.access import (
     writer,
 )
 from app.security.zero_trust import MCP_AUDIENCE
-from app.shared_state import OutOfReach
+from app.shared_state import OutOfReach, StateDown
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.explain import ExplainRequest, explain_search
 from app.retrieval.hybrid import model_move, retrieval_engine
@@ -259,10 +259,13 @@ def get_observability_metrics():
 @app.get("/metrics/prometheus")
 def get_prometheus_metrics():
     """Exposes RAG operational, latency, corpus, circuit breaker, and audit integrity metrics for Prometheus."""
-    audit_state = audit_logger.get_logs(limit=1)
+    try:
+        chain_valid = bool(audit_logger.get_logs(limit=1)["chain_valid"])
+    except StateDown:
+        chain_valid = None  # nobody can tell. The number for Redis says why
     prom_text = metrics_collector.format_prometheus(
         corpus_stats=retrieval_engine.stats(),
-        chain_valid=bool(audit_state["chain_valid"]),
+        chain_valid=chain_valid,
         trace_stats=trace_collector.stats(),
     )
     return PlainTextResponse(content=prom_text, media_type="text/plain; version=0.0.4; charset=utf-8")

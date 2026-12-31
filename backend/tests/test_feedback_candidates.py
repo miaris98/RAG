@@ -53,16 +53,16 @@ def document():
 def trace(question=QUESTION, documents=(), tenant="default", roles=("public",)):
     """What a real answer leaves behind. See the test of the endpoint for the whole way."""
     record = {
-        "trace_id": f"t{len(trace_collector._by_id)}-{question[:5]}", "query": question, "tenant_id": tenant,
+        "trace_id": f"t{len(trace_collector._kept)}-{question[:5]}", "query": question, "tenant_id": tenant,
         "user_roles": list(roles), "retrieved_doc_ids": list(documents),
     }  # fmt: skip
-    trace_collector._by_id[record["trace_id"]] = record
+    trace_collector._kept.put(record["trace_id"], record)
     return record["trace_id"]
 
 
 @pytest.fixture(autouse=True)
-def own_traces(monkeypatch):
-    monkeypatch.setattr(trace_collector, "_by_id", {})
+def own_traces():
+    trace_collector.clear()
 
 
 def on_disk(folder):

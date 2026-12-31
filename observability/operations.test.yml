@@ -44,6 +44,7 @@ tests:
       - { series: 'up{job="rag-fastapi-backend"}', values: "1x90" }
       - { series: rag_audit_chain_valid, values: "1x90" }
       - { series: rag_milvus_connected, values: "1x40 0x2 1x48" } # a short restart
+      - { series: rag_shared_state_connected, values: "1x44 0 1x45" }
       - { series: rag_passages_not_stored, values: "0x40 3x2 0x48" }
       - { series: rag_oldest_waiting_erasure_seconds, values: "0x90" }
       - { series: 'rag_circuit_breaker_open{service="ollama_llm"}', values: "0x40 1 0x49" }
@@ -51,6 +52,7 @@ tests:
       - { eval_time: 44m, alertname: RagApiDown, exp_alerts: [] }
       - { eval_time: 44m, alertname: RagAuditChainBroken, exp_alerts: [] }
       - { eval_time: 44m, alertname: RagMilvusDown, exp_alerts: [] }
+      - { eval_time: 45m, alertname: RagRedisDown, exp_alerts: [] }
       - { eval_time: 44m, alertname: RagPassagesNotStored, exp_alerts: [] }
       - { eval_time: 44m, alertname: RagErasureWaits, exp_alerts: [] }
       - { eval_time: 44m, alertname: RagModelSwitchedOff, exp_alerts: [] }
@@ -60,6 +62,7 @@ tests:
     input_series:
       - { series: rag_audit_chain_valid, values: "1x10 0x20" }
       - { series: rag_milvus_connected, values: "1x10 0x20" }
+      - { series: rag_shared_state_connected, values: "1x10 0x20" }
       - { series: rag_passages_not_stored, values: "0x10 3x20" }
       - { series: rag_oldest_waiting_erasure_seconds, values: "0x9 3000+300x20" } # 3,600 after 12 minutes
       - { series: 'rag_circuit_breaker_open{service="ollama_llm"}', values: "0x10 1x4 0 1x4 0 1x10" }
@@ -75,6 +78,12 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning }
             exp_annotations: { summary: "The API does not reach Milvus", description: "Runbook: RagMilvusDown" }
+      - { eval_time: 11m, alertname: RagRedisDown, exp_alerts: [] }
+      - eval_time: 12m
+        alertname: RagRedisDown
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: "The API does not reach Redis, so it refuses most requests", description: "Runbook: RagRedisDown" }
       - { eval_time: 25m, alertname: RagPassagesNotStored, exp_alerts: [] }
       - eval_time: 26m
         alertname: RagPassagesNotStored

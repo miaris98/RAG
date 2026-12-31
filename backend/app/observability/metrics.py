@@ -8,6 +8,8 @@ import time
 from collections import deque
 from typing import Deque, Dict, Optional
 
+from app import shared_state
+
 
 class CircuitBreaker:
     """Thread-safe Circuit Breaker preventing cascading latency spikes when dependencies are down."""
@@ -170,7 +172,7 @@ class MetricsCollector:
     def format_prometheus(
         self,
         corpus_stats: Dict[str, object],
-        chain_valid: bool,
+        chain_valid: Optional[bool],
         trace_stats: Dict[str, object],
     ) -> str:
         """Renders operational, latency, corpus, audit-chain, and circuit-breaker metrics in Prometheus text format."""
@@ -221,10 +223,10 @@ class MetricsCollector:
                 f"rag_corpus_chunks_total {corpus_stats.get('total_chunks', 0)}",
                 "# HELP rag_traces_total Total distributed Langfuse-compatible traces stored.",
                 "# TYPE rag_traces_total gauge",
-                f"rag_traces_total {trace_stats.get('total_traces', 0)}",
+                *([] if trace_stats.get("total_traces", 0) is None else [f"rag_traces_total {trace_stats.get('total_traces', 0)}"]),
                 "# HELP rag_audit_chain_valid Cryptographic SHA-256 audit log chain integrity (1=valid, 0=tampered).",
                 "# TYPE rag_audit_chain_valid gauge",
-                f"rag_audit_chain_valid {1 if chain_valid else 0}",
+                *([] if chain_valid is None else [f"rag_audit_chain_valid {1 if chain_valid else 0}"]),
                 "# HELP rag_circuit_breaker_open Circuit breaker state per downstream service (1=OPEN, 0=CLOSED/HALF_OPEN).",
                 "# TYPE rag_circuit_breaker_open gauge",
                 f'rag_circuit_breaker_open{{service="ollama_llm"}} {llm_open}',
@@ -236,7 +238,17 @@ class MetricsCollector:
         from app.resilience.patterns import bulkhead_registry
         from app.retrieval.hybrid import retrieval_engine
 
-        fb = feedback_store.summary(limit=1)
+        try:
+            satisfaction = feedback_store.summary(limit=1)["satisfaction_rate"]
+        except shared_state.StateDown:
+            satisfaction = None
+        ever = feedback_store.ratings_ever()
+        if shared_state.connection:
+            lines += [
+                "# HELP rag_shared_state_connected 1 if Redis answers, otherwise 0. Missing if the app runs without it.",
+                "# TYPE rag_shared_state_connected gauge",
+                f"rag_shared_state_connected {int(shared_state.connection.answers())}",
+            ]
         bh = bulkhead_registry.snapshot()
         milvus = retrieval_engine.state_of_milvus()
         lines.extend(
@@ -252,11 +264,11 @@ class MetricsCollector:
                 f"rag_oldest_waiting_erasure_seconds {milvus['oldest_erasure_s']}",
                 "# HELP rag_user_feedback_total Total thumbs-up and thumbs-down user feedback ratings.",
                 "# TYPE rag_user_feedback_total counter",
-                f'rag_user_feedback_total{{rating="up"}} {fb["ratings_ever"]["up"]}',
-                f'rag_user_feedback_total{{rating="down"}} {fb["ratings_ever"]["down"]}',
+                f'rag_user_feedback_total{{rating="up"}} {ever["up"]}',
+                f'rag_user_feedback_total{{rating="down"}} {ever["down"]}',
                 "# HELP rag_user_satisfaction_rate Share of thumbs-up among all ratings. Missing until the first rating.",
                 "# TYPE rag_user_satisfaction_rate gauge",
-                *([] if fb["satisfaction_rate"] is None else [f'rag_user_satisfaction_rate {fb["satisfaction_rate"]}']),
+                *([] if satisfaction is None else [f"rag_user_satisfaction_rate {satisfaction}"]),
                 "# HELP rag_bulkhead_saturation_ratio Current concurrency saturation ratio per bulkhead compartment.",
                 "# TYPE rag_bulkhead_saturation_ratio gauge",
             ]

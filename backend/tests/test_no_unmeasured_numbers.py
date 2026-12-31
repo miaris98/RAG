@@ -19,8 +19,8 @@ def test_without_a_rating_there_is_no_satisfaction():
     assert store.summary()["satisfaction_rate"] == 0.0
 
 
-def test_prometheus_gets_no_satisfaction_before_the_first_rating(monkeypatch):
-    monkeypatch.setattr(feedback_store, "_items", [])
+def test_prometheus_gets_no_satisfaction_before_the_first_rating():
+    feedback_store.clear()
     assert "\nrag_user_satisfaction_rate " not in metrics_collector.format_prometheus({}, True, {})
     feedback_store.record("up", "A question")
     assert "\nrag_user_satisfaction_rate 1.0" in metrics_collector.format_prometheus({}, True, {})

@@ -219,6 +219,63 @@ def test_without_redis_there_is_no_cache_but_an_erasure_says_that_it_is_not_fini
     assert first.lookup("When is there soup?", **ASKED) is None, "the new document could have changed any answer"
 
 
+# --- the audit log ---
+
+
+def test_the_audit_log_is_one_chain_for_all(redis_used):
+    first, second = TamperEvidentAuditLogger(), TamperEvidentAuditLogger()
+    at_once(4, lambda number: [(first, second)[number % 2].log_event("test", summary=f"{number}/{turn}") for turn in range(5)])
+    logs = [logger.get_logs(limit=100) for logger in (first, second)]
+    assert logs[0] == logs[1] and logs[0]["chain_valid"] and logs[0]["total_events"] == 20
+    assert [event["seq"] for event in logs[0]["events"]] == list(range(20, 0, -1))
+    assert TamperEvidentAuditLogger().log_event("after a restart")["prev_hash"] == logs[0]["head_hash"]
+
+
+@pytest.mark.parametrize("change", ["another text", "the newest is gone", "one in the middle is gone"])
+def test_a_change_in_redis_is_noticed(redis_used, change):
+    logger = TamperEvidentAuditLogger()
+    for number in range(4):
+        logger.log_event("test", summary=f"event {number}")
+    events = redis_used.ask(lambda client: client.lrange("rag:audit:events", 0, -1))
+    if change == "another text":
+        redis_used.ask(lambda client: client.lset("rag:audit:events", 1, events[1].replace("event 1", "event 7")))
+    elif change == "the newest is gone":
+        redis_used.ask(lambda client: client.rpop("rag:audit:events"))
+    else:
+        redis_used.ask(lambda client: client.lrem("rag:audit:events", 1, events[2]))
+    assert not logger.verify_chain()
+
+
+@pytest.mark.parametrize("place", ["memory", "redis"])
+def test_the_numbers_go_on_when_the_oldest_events_leave(place, request):
+    if place == "redis":
+        request.getfixturevalue("redis_used")
+    logger = TamperEvidentAuditLogger(max_events=3)
+    assert [logger.log_event("test")["seq"] for _ in range(5)] == [1, 2, 3, 4, 5]
+    assert logger.get_logs()["total_events"] == 3 and logger.verify_chain()
+
+
+def test_without_redis_nothing_happens_unlogged(redis_gone):
+    with pytest.raises(StateDown):
+        TamperEvidentAuditLogger().log_event("test")
+
+
+def test_without_redis_the_monitoring_still_answers_and_says_why(redis_gone):
+    """The alerts need these numbers most when something is down."""
+    reply = TestClient(main.app).get("/metrics/prometheus")
+    assert reply.status_code == 200 and "\nrag_shared_state_connected 0\n" in reply.text
+    assert "rag_audit_chain_valid 1" not in reply.text, "nobody has checked it"
+    assert "rag_audit_chain_valid 0" not in reply.text, "that would raise the alarm for a changed log"
+
+
+def test_the_monitoring_says_if_redis_is_there_or_not_used(redis_used, monkeypatch):
+    client = TestClient(main.app)
+    assert "\nrag_shared_state_connected 1\n" in client.get("/metrics/prometheus").text
+    monkeypatch.setattr(shared_state, "connection", None)
+    text = client.get("/metrics/prometheus").text
+    assert "rag_shared_state_connected" not in text and "\nrag_audit_chain_valid 1\n" in text
+
+
 # --- the settings ---
 
 

@@ -18,8 +18,8 @@ $env:BACKEND_URL = "http://127.0.0.1:8000"
 ..\.venv\Scripts\python.exe app.py
 ```
 
-### B. Full Docker Compose Stack (9 Microservices)
-Services: `fastapi-backend` (`:8000`, healthchecked at `/health/resilience`), `frontend` (`:7860`), `milvus` (`:19530` + `etcd` + `minio`), `attu` (`:9090`), `rabbitmq` (`:5672`, `:15672`), `ollama` (`:11434`), `prometheus` (`:9091`), `grafana` (`:3000`).
+### B. Full Docker Compose Stack (11 Containers)
+Services: `fastapi-backend` (`:8000`, healthchecked at `/health/resilience`), `frontend` (`:7860`), `milvus` (`:19530` + `etcd` + `minio`), `attu` (`:9090`), `rabbitmq` (`:5672`, `:15672`), `redis` (no port, because it has no password), `ollama` (`:11434`), `prometheus` (`:9091`), `grafana` (`:3000`).
 ```powershell
 docker-compose config --quiet
 docker-compose up -d --build
@@ -93,7 +93,7 @@ docker exec -it ollama ollama pull llama3.1
 ## 5. Security, Zero Trust & GDPR Article 17 Procedures
 
 - **Zero Trust Service Token Issuance & Verification:** Every request that needs rights carries a short-lived HS256 JWT (`ttl_sec <= 300`) in `X-Service-Token`. Make one with `python scripts/mcp_token.py --subject NAME --roles admin --for api`. An operator can also request tokens for other services via `POST /security/token`. Replayed `jti` values are immediately rejected (`401`).
-- **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` with a token that holds a write role of the same tenant (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record. If `stored_copy` is `waiting for Milvus`, the erasure is noted in `erasures.sqlite` and tried again when somebody uses the app, at most every 15 seconds. The event `gdpr_erasure_finished_in_milvus` shows that it is done.
+- **GDPR Article 17 Erasure:** Call `DELETE /documents/{doc_id}` with a token that holds a write role of the same tenant (or use Tab 4's **Erase Document** control). Confirm `chunks_deleted > 0`, `cache_entries_evicted >= 0`, `cqrs_read_model` omits `doc_id`, and `GET /audit-logs` shows `chain_valid: true` with a new `gdpr_article17_erasure` hash-chained record. If `stored_copy` is `waiting for Milvus`, the erasure is noted in `erasures.sqlite` and tried again when somebody uses the app, at most every 15 seconds. The event `gdpr_erasure_finished_in_milvus` shows that it is done. A `503` about Redis in the middle of an erasure means that the app finishes the rest by itself when Redis is back, or at its next start.
 - **Audit Tamper Investigation:** If `rag_audit_chain_valid == 0` or `GET /audit-logs` returns `chain_valid: false`, treat as a P0 integrity incident and follow `RagAuditChainBroken` in section 6.
 
 ### API Key Handling
@@ -116,15 +116,21 @@ The API has not answered for 2 minutes. Users get nothing at all.
 
 ### RagAuditChainBroken
 An entry of the audit log no longer fits the one before it. Somebody or something changed it.
-1. **Do not restart the API.** The log is only in the memory, so a restart deletes the evidence and ends the alert.
+1. **Do not restart the API if it runs without Redis.** Then the log is only in the memory, so a restart deletes the evidence and ends the alert. With `REDIS_URL`, the log is in Redis and stays. Do not empty Redis.
 2. Save `GET /audit-logs?limit=2000` with a token of an auditor. It lists all entries that are left.
 3. Stop everything that writes: uploads, erasures and approved changes of the agent.
-4. Find the first entry whose `prev_hash` is not the `event_hash` of the entry before it, or whose own content no longer gives its `event_hash`. Then find out who had access to the process at that time.
+4. Find the first entry whose `prev_hash` is not the `event_hash` of the entry before it, or whose own content no longer gives its `event_hash`. Then find out who had access to the process, or to Redis, at that time.
 
 ### RagMilvusDown
 The API has not reached Milvus for 5 minutes. Searches still work, because the memory holds the same passages. New documents are not stored, and erasures wait.
 1. `docker compose ps` shows the containers `milvus-standalone`, `milvus-etcd` and `milvus-minio`. Milvus needs both others.
 2. Start them with `docker compose up -d`. Do not restart the API before Milvus is back, or its memory is empty.
+
+### RagRedisDown
+The API has not reached Redis for a minute. It answers most requests with 503, because it cannot check a one-time token or write the audit log. Nothing that was saved is lost.
+1. `docker compose ps` shows the container `rag-redis`, and `docker logs --tail 50 rag-redis` shows the reason. A full disk is a common one.
+2. Start it with `docker compose up -d redis`. The API finds it by itself within a few seconds, and also finishes the erasures that were interrupted.
+3. Do not set `REDIS_URL` to an empty value as a quick way out. Used tokens would work again, and the audit log would begin anew.
 
 ### RagPassagesNotStored
 Some passages are only in the memory of the API. A restart loses them.
