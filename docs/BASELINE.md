@@ -834,6 +834,33 @@ Step 3 of [specification 003](../specs/003-scale-out/spec.md): Milvus 3.0.8 inst
 
 **What did not work:** My first comparison said that one question got other passages. The reason was two passages with exactly the same similarity, whose order is chance. The check now also compares how good the list is. And the first run without our setting was stopped by my own watchdog, because the laptop had less than 1.2 GB of free memory.
 
+## Specification 003: A Search without a Memory
+
+Step 4 of [specification 003](../specs/003-scale-out/spec.md). With `PASSAGES_IN=milvus`, the API process holds no passages, words or vectors, and Milvus does the keyword search too. The rules were written down before the first run ([report](../evals/reports/shared-search-dev.md)).
+
+| | In memory (default) | Only in Milvus |
+| :-- | --: | --: |
+| Evidence in the 5 results, 48 `dev` questions | 0.740 | **0.719** |
+| Evidence in the passages for the reranker | 0.812 | 0.812 |
+| Evidence that reaches the model | 0.583 | 0.583 |
+| Median time of the first searches | 64 ms | 42 ms |
+| Memory for the passages in one API process | 174 MB | 28 MB |
+| Memory of one API process | 1,274 MB | 1,134 MB |
+| A document of another process is found | after a restart | at once |
+
+- **The goal is missed.** The difference is -0.021 (-0.071 to +0.000), and a loss of more than 0.05 should have been excluded (SC-5). So this way is not the default.
+- **Milvus is not the reason.** Without the entity graph, the search in memory gives the same numbers for every question. The difference comes from the graph, and from one of the 48 questions.
+- **The graph did not move into Milvus.** Its gain is not clear, and on the 20 questions about the newest edition the search did not do worse without it. For half of the questions it reads 4,121 or more of the 5,160 passages. That works in memory, but not as a question to a database.
+- **Rights are part of the query.** 300 random callers with simulated rights got no forbidden passage. The app checks the tenant and the roles of every hit again.
+- **It gives something up:** the correction of typing errors, questions about an earlier date, and the move to another embedding model. The app refuses them. Without Milvus, a search finds nothing and says so.
+
+**What did not work**
+
+- **Our own index had a fault.** The scores of Milvus differed from ours by up to 0.6 %. The reason was not Milvus: we counted a passage twice if a document repeats it.
+- **The first version with words and vectors in one collection did not use Milvus at all.** Milvus wants to know which of the two fields it should search, and refused every question. The app went on with its memory, so the results looked right. Only a run with the real server showed it. The stand-in in the tests is now as strict.
+- **Reading got slow while another program stored documents:** 156 ms for one search. In Milvus 3, another kind of read (`Strong`) takes 23 ms and also sees what other processes wrote. In 2.3 it was the other way round.
+- **A second process is still not safe.** Five faults are left for step 5, such as a one-time token that works once in each process.
+
 ## No evidence, no answer
 
 If the search found no passage, the app still asked the language model, and it often answered from memory. It even wrote "According to the internet" although the web search was off. Now a rule in the code answers in this case, and the model is not asked. Questions that bring their own text and labels are left out, because they need no document.

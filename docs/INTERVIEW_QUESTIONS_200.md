@@ -98,11 +98,11 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q42. How is role matching done?** A chunk's `access_roles` are intersected with the caller's `user_roles`, both lowercased. If `user_roles` is omitted, the code falls back to `public`, `engineering`, and `compliance`.
 
-- **Q43. Is the authorization filter applied inside Milvus?** Yes, for the dense search. The query holds `tenant_id == ... and access_roles in [...]`, so Milvus never ranks a passage that the caller may not read. The roles of a passage are stored as one text such as `engineering,public`, because Milvus 2.3 had no list type, and the documents were stored with that version. The app therefore sends every stored combination that the caller may read. BM25 and the entity graph use the same set of allowed IDs in Python, and every hit from Milvus is checked against it again.
+- **Q43. Is the authorization filter applied inside Milvus?** Yes, for the dense search. The query holds `tenant_id == ... and access_roles in [...]`, so Milvus never ranks a passage that the caller may not read. For this search, the roles of a passage are one text such as `engineering,public`, because Milvus 2.3 had no list type. The app therefore sends every stored combination that the caller may read. With `PASSAGES_IN=milvus`, the roles are a list, and the keyword search in Milvus has the same filter. By default, BM25 and the entity graph use the same set of allowed IDs in Python, and every hit from Milvus is checked against it again.
 
 - **Q44. Does dense search query Milvus?** Yes, since December 2026. All versions of a question go to Milvus in one request. Before that, a Python loop compared every vector in memory. On 5,167 passages the dense step took 636 ms then and 41 ms now, with exactly the same passages for all 65 `dev` questions.
 
-- **Q45. So what does "Milvus offline" change?** The memory answers. A hanging Milvus costs one question 2 seconds, then it is left alone for 15 seconds. New documents wait in memory and are stored when Milvus is back. The funnel in the web UI shows `Dense (milvus)` or `Dense (memory)`, and the degradation level becomes `L2_LOCAL_HYBRID_FALLBACK`.
+- **Q45. So what does "Milvus offline" change?** The memory answers. A hanging Milvus costs one question 2 seconds, then it is left alone for 15 seconds. New documents wait in memory and are stored when Milvus is back. The funnel in the web UI shows `Dense (milvus)` or `Dense (memory)`, and the degradation level becomes `L2_LOCAL_HYBRID_FALLBACK`. With `PASSAGES_IN=milvus` there is no memory to help out: a search finds nothing and says so, and adding a document fails with 503.
 
 - **Q46. How is BM25 implemented?** `PurePythonBM25Okapi` uses smoothed IDF `log(1 + (N − df + 0.5) / (df + 0.5))` and k1=1.5, b=0.75. It scores by looping over every document.
 
@@ -402,7 +402,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 ## 10. Known Gaps, Tradeoffs & Critique
 
-- **Q181. What is the most important correctness gap?** Each API process has its own BM25 index, entity graph and list of passages. With two processes, a document added by one is not found by the other until it restarts. Dense search runs in Milvus, but it only returns passages that the process knows. **[Gap]**
+- **Q181. What is the most important correctness gap?** Each API process has its own BM25 index, entity graph and list of passages. With two processes, a document added by one is not found by the other until it restarts. `PASSAGES_IN=milvus` repairs that, but it is not the default, because it has no entity graph and could not rule out a loss of evidence ([report](../evals/reports/shared-search-dev.md)). **[Gap]**
 
 - **Q182. Where do the docs overstate the dense path?** It does not any more. Until December 2026 the docs said "Milvus dense search" while a Python loop did the work. I moved the search instead of the wording. Now the web UI shows for each question where the dense search ran.
 
@@ -412,7 +412,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q185. What is wrong with the semantic cache key?** The scope covers tenant, roles, retrieval mode, the web flag, and the variant of an A/B test, but not `top_k`, self-RAG, guardrails, or the fusion weights. A cached answer can be served for a request with different settings. **[Gap]** What does work: an answer from an outage is never saved, and none is older than 24 hours.
 
-- **Q186. What is the biggest architectural limit?** Most state is in-process (cache, audit, discovery, flags, rate limits, JWT replay, BM25, graph, drift windows), and agent sessions and A/B tests are in local SQLite files. Horizontal scaling breaks correctness, not just performance. **[Gap]**
+- **Q186. What is the biggest architectural limit?** Most state is in-process (cache, audit, discovery, flags, rate limits, JWT replay, BM25, graph, drift windows), and agent sessions and A/B tests are in local SQLite files. Horizontal scaling breaks correctness, not just performance. With `PASSAGES_IN=milvus`, BM25 and the passages are out of the process, and the rest is planned. **[Gap]**
 
 - **Q187. How would you test the tamper-evidence claim?** Modify one stored event, then truncate the oldest events, and run `verify_chain`. The modification is caught, but truncation is not, and rebuilding the chain from scratch shows why an external anchor is needed.
 

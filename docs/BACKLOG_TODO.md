@@ -68,6 +68,7 @@ Collected on 2026-12-29. Every item names the gap in this app, the usual term, t
 The first two are planned in [specification 003](../specs/003-scale-out/spec.md), with success criteria, order and risks.
 
 - [ ] **Move the keyword search out of the API process** (stateless service)
+  - **State:** Built, but the second half of the goal is missed. With `PASSAGES_IN=milvus`, a second process finds a new document at once. The search found 0.719 of the evidence instead of 0.740, because the entity graph is missing there ([comparison](../evals/reports/shared-search-dev.md)). So it is not the default.
   - **Gap:** BM25, the entity graph and a copy of all passages are in the memory of every API process.
   - **Tools:** Milvus from version 2.5 on has BM25 built in. The Compose file uses 3.0.8 since December 2026.
   - **Done when:** A document that one API process added is found by a second one without a restart, and the search finds no less evidence.

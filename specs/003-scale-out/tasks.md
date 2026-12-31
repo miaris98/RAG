@@ -25,11 +25,11 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Step 4: Keyword search in Milvus
 
-- [ ] **S11** Checks if BM25 in Milvus takes a filter for tenant and roles, and which documents count for rare words
-- [ ] **S12** Compares its results with today's keyword search on the `dev` questions
-- [ ] **S13** Compares the search without the entity graph with one that has it in Milvus, and keeps the better one
-- [ ] **S14** Removes passages, words and vectors from the memory of the API process
-- [ ] **S15** Refuses typo correction and earlier dates if more than one process runs
+- [x] **S11** Checks if BM25 in Milvus takes a filter for tenant and roles, and which documents count for rare words. It takes the filter first, and all documents count (`test_shared_search.py`, `scripts/shared_study.py`)
+- [x] **S12** Compares its results with today's keyword search on the `dev` questions. They are the same (`test_shared_study.py`, [report](../../evals/reports/shared-search-dev.md))
+- [x] **S13** Compares the search without the entity graph with today's search, which has it. The graph is not clearly better, but SC-5 is missed without it. It was not built in Milvus, because it reads most of the corpus for each question (`test_shared_study.py`, [report](../../evals/reports/shared-search-dev.md))
+- [x] **S14** Removes passages, words and vectors from the memory of the API process, with `PASSAGES_IN=milvus` (`test_shared_search.py`, `test_two_processes.py`)
+- [x] **S15** Refuses typo correction and earlier dates if more than one process runs (`test_shared_search.py`)
 
 ## Step 5: What the processes must share
 

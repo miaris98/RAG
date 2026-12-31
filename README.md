@@ -36,11 +36,11 @@ flowchart LR
 
 Found by a code review in December 2026 and not fixed yet. Where another section of this README says otherwise, this list is correct.
 
-- **Only the dense search runs in Milvus.** The keyword search, the entity graph and a copy of all passages are in the memory of every API process. So the memory of one process still limits the size of the corpus, and a document added by one process is found by another one only after its restart.
-- **One API process takes about 4 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). At 6 per second only 35 % are in time. A second process is not safe yet, see [specification 003](specs/003-scale-out/spec.md).
+- **By default, every API process holds all passages in its memory,** and only the search by meaning runs in Milvus. So the memory of one process limits the size of the corpus. With `PASSAGES_IN=milvus`, the process holds no passages, and any number of processes finds the same. But that way has no entity graph, no correction of typing errors, no questions about an earlier date and no move to another embedding model. It found 0.719 of the evidence instead of 0.740, so it misses the goal that was set before ([measured](evals/reports/shared-search-dev.md)).
+- **One API process takes about 4 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). At 6 per second only 35 % are in time. A second process finds the same documents with `PASSAGES_IN=milvus`, but it is not safe yet: a one-time token works once in each process, and each has its own audit log and rate limit ([specification 003](specs/003-scale-out/spec.md)).
 - **Questions in everyday words find much less.** For 572 generated questions of this kind, the first searches found 0.56 of the evidence, and 0.90 for questions in the words of the documents ([measured](evals/reports/last-step.md)).
 - **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later. Backups, logs of other programs and what was already sent to Langfuse are not covered. The audit log keeps the title.
-- **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory.
+- **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory. With `PASSAGES_IN=milvus`, the app refuses such documents, and it takes no new ones while Milvus is down.
 - **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
 - **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
 - **MCP has no login page.** You make its tokens with a command. A token cannot be withdrawn before it expires, except by changing the signing key, which ends all tokens.
@@ -54,7 +54,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **Alerts reach you only if you set an address** (`ALERT_URL`). If Grafana itself or the whole computer is down, no message comes.
 - **The privacy filter is no guarantee.** It misses some passwords and user names. It also shows an IP address like 5.6.7.8 if nothing near it says that it is one, because it looks like a section number. And it is slow: about 1 second for each 1,000 characters on a laptop processor.
 - **Somebody who may add documents can still mislead the app.** Many copies of one text no longer fill the search result. But one well-written false document, or many reworded ones, still get in ([measured](docs/BASELINE.md#poisoned-documents)).
-- **Two small traces of other tenants are visible.** The keyword search weighs words by how rare they are in all documents, also in those that the caller may not read. And `/retrieve` shows how many passages all tenants have together. Neither shows any text.
+- **Two small traces of other tenants are visible.** The keyword search weighs words by how rare they are in all documents, also in those that the caller may not read. With `PASSAGES_IN=milvus`, erased passages count too, until Milvus cleans up. And `/retrieve` shows how many passages all tenants have together. Neither shows any text.
 - **Two sources with the same title and text share one document.** If `/ingest/cdc` gets both and one source deletes its page, the text is gone for the other one too.
 - **Earlier versions of documents are only in the memory.** With `DOCUMENT_HISTORY=true`, a question can ask for an earlier date, but after a restart the old versions are gone. Only `/ingest/cdc` makes them, and there is no limit on how many are kept.
 - **Erasing a person has limits too.** The audit log keeps who approved or erased something, and the documents that the person added stay. Tasks of agents without a token stay too, because these agents share one name. Questions in the traces and in the answer cache stay as well, because they do not say who asked. Agent sessions that an older version of the app saved do not know their user.
@@ -63,7 +63,7 @@ Found by a code review in December 2026 and not fixed yet. Where another section
 - **A move to another embedding model works for one running app.** Several processes that share one Milvus would switch at different times, and the others need a restart.
 - **The containers have no fixed version hash,** and neither do the GitHub actions. The models and the packages that the app names itself are fixed ([list](docs/bill-of-materials.cdx.json)). The packages for fine-tuning are not in the list.
 - **Costs are only as good as your price list.** Local models count as free, although power and hardware are not. Without a price, or if a call broke off, the cost is shown as unknown. Only the calls that write the answer count, not the judge.
-- **Your own Milvus server needs one setting.** Without `queryNode.segcore.interimIndex.enableIndex: false`, Milvus overlooks a part of the new passages until their final index is ready. `docker-compose.yml` sets it. In Milvus 2.3 the name was `queryNode.segcore.growing.enableIndex`, and Milvus does not complain about a wrong name ([measured](evals/reports/milvus-versions.md)).
+- **Your own Milvus server needs version 2.5 or newer and one setting.** Older versions have no keyword search, so the app cannot make its collection there. Only 3.0.8 was tested. Without `queryNode.segcore.interimIndex.enableIndex: false`, Milvus overlooks a part of the new passages until their final index is ready. `docker-compose.yml` sets it. In Milvus 2.3 the name was `queryNode.segcore.growing.enableIndex`, and Milvus does not complain about a wrong name ([measured](evals/reports/milvus-versions.md)).
 - **The passwords in `docker-compose.yml` are public defaults** (Grafana, RabbitMQ, MinIO). They are only acceptable because the ports are open to your own computer only.
 
 ---
@@ -384,6 +384,8 @@ Two options are chosen for each document when it is added, and both start switch
 | `enable_contextual_enrichment` | Adds a summary of the document to each passage | The first right passage came [further down](evals/reports/context-prefix-vs-baseline-dev-retrieval.md) (MRR 0.65 instead of 0.74) |
 | `enable_late_chunking` | Mixes the vector of the beginning of the document into the vector of each passage | It made [no clear difference](evals/reports/late-chunking-vs-baseline-dev-retrieval.md) |
 
+`PASSAGES_IN` says where the passages are. With `memory` (the default), one API process holds them all, and Milvus has a copy. With `milvus`, only Milvus holds them. Then the first searches take 42 ms instead of 64 ms, and the process needs 140 MB less with 5,160 passages ([measured](evals/reports/shared-search-dev.md)). What this way cannot do is in the [Known Gaps](#known-gaps). The app refuses to start several processes (`WEB_CONCURRENCY`) with `memory`.
+
 Answers are saved for the next person with the same question and rights. `CACHE_MAX_AGE_HOURS` (24) limits how long. An answer that was made while the language model or Milvus was down is not saved.
 
 Four questions can use the language model at the same time, and eight more wait for up to 20 seconds (`LLM_WAIT_SECONDS`). After that, the app says that the model is busy and shows the passages it found.
@@ -483,6 +485,7 @@ RAG/
 ├── scripts/load_test.py           # How many searches per second one API process can take
 ├── scripts/milvus_check.py        # Checks a new Milvus version for known faults
 ├── scripts/move_milvus.py         # Copies all documents from an old Milvus into a new one
+├── scripts/shared_study.py        # Compares the search in memory with the one that only uses Milvus
 ├── scripts/search_study.py        # Smaller vectors, learned weights, typos, and other search models
 ├── scripts/bill_of_materials.py   # List of all models and packages, and their known weaknesses
 ├── docs/

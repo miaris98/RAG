@@ -504,7 +504,7 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 
 ## Specification 003: More Traffic
 
-Steps 1 to 3 of 6 are done, so these questions are about one process.
+Steps 1 to 4 of 6 are done. Two processes find the same documents, but they are not safe yet.
 
 ### 1. Your search was too slow. What did you do?
 
@@ -541,3 +541,19 @@ Steps 1 to 3 of 6 are done, so these questions are about one process.
 **Evidence:** [milvus-versions.md](../evals/reports/milvus-versions.md), [milvus_check.py](../scripts/milvus_check.py), [test_move_milvus.py](../backend/tests/test_move_milvus.py)
 
 **Likely follow-up:** *What does the move mean for erased documents?* The old volumes still hold everything, and no erasure reaches them. So they must be deleted after the move. Open erasures must be done on the new server, and that is why the copy comes before the first start of the app.
+
+### 6. How did you make the search ready for more than one process?
+
+**Answer:** "Each process held all passages, the keyword index and an entity graph in its memory. So a second process did not find a new document, and it still showed an erased one. I moved the keyword search into Milvus, next to the vectors, with the tenant and the roles in the same query. First I checked that both give the same results: for 107 of 111 questions the same ten passages, and for the other four only passages with equal scores changed places. Then I built the search without a memory as a second way. The steps stay the same, and only the places where it looks are different. Two real processes now find the same documents, and an erased one is gone in both."
+
+**Evidence:** [shared.py](../backend/app/retrieval/shared.py), [test_shared_search.py](../backend/tests/test_shared_search.py), [test_two_processes.py](../backend/tests/test_two_processes.py)
+
+**Likely follow-up:** *Is it safe to start two now?* Not yet. The one-time tokens, the rate limit, the audit log and the jobs still belong to one process. Tests show each of these faults, and they are marked as expected until they are repaired.
+
+### 7. Your new version missed its own goal. What did you do?
+
+**Answer:** "I had written down that a loss of more than 0.05 of the evidence must be excluded. The result was minus 0.021, but the interval went down to minus 0.071, so I missed it. I did not change the goal. I looked for the reason: the same search in memory without the entity graph gives exactly the same numbers, so Milvus loses nothing, and the difference is the graph. It comes from one of 48 questions. I also measured what the graph would cost in a database: for half of the questions it reads 80 percent of all passages. So I left it out, and the old way stays the default. Whoever needs several processes can choose the new one and knows the price."
+
+**Evidence:** [shared-search-dev.md](../evals/reports/shared-search-dev.md), [shared_study.py](../scripts/shared_study.py)
+
+**Likely follow-up:** *How would you find out if the graph is worth it?* With more questions. 48 can only show large differences, and one question decides here. I would not tune the graph for that one question.

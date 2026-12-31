@@ -69,6 +69,8 @@ Our own code cuts the text into words and stores them in one field, and Milvus s
 
 The entity graph also has to leave the memory. The [comparison without it](../../evals/reports/no-graph-vs-baseline-dev-retrieval.md) showed no clear difference, so removing it is compared with moving it. Typo correction and questions about an earlier date need the words of all passages. Both are off by default, and the app will refuse to start them with more than one process.
 
+**Result:** The keyword search of Milvus gives the same results as ours, with the rights in the query ([report](../../evals/reports/shared-search-dev.md)). The graph did not move. For half of the questions it reads 4,121 or more of the 5,160 passages, and its gain is not clear. But without it, a loss of more than 0.05 cannot be ruled out, so SC-5 is missed. That is why both ways exist: `PASSAGES_IN=memory` stays the default, and `PASSAGES_IN=milvus` is for more than one process.
+
 ### Step 5: What the processes must share
 
 Used tokens, the rate limit and the answer cache go into one shared store. Redis is the usual tool, and it is the only new container in this plan. If it is down, a one-time token is refused, because safety comes first. An erasure is finished only when the shared cache is clean.
