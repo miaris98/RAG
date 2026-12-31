@@ -19,14 +19,39 @@ from app.guardrails.audit import audit_logger
 from app.ingestion.pipeline import ingestion_pipeline
 from app.models import CDCEventRequest, DocumentInput
 from app.retrieval import milvus_copy
-from app.retrieval.hybrid import cosine_similarity, retrieval_engine
+from app.retrieval.hybrid import PurePythonBM25Okapi, cosine_similarity, retrieval_engine
 from app.retrieval.milvus_copy import MilvusCopy
+
+
+def matches(condition, row):
+    """The few forms of conditions that the app uses. Everything else is an error, as in Milvus."""
+    result, read = True, json.JSONDecoder().raw_decode
+    while condition:
+        if call := re.match(r"array_contains_any\((\w+), ", condition):
+            values, end = read(condition, call.end())
+            assert values and condition[end] == ")" and isinstance(row[call[1]], list)
+            result, condition = result and bool(set(values) & set(row[call[1]])), condition[end + 1 :]
+        else:
+            part = re.match(r"(\w+) (==|in|not in|like) ", condition)
+            value, end = read(condition, part.end())
+            held, condition = row[part[1]], condition[end:]
+            if part[2] == "like":  # a backslash takes the special meaning from the next letter
+                pieces = re.findall(r"\\.|.", value, re.DOTALL)
+                pattern = "".join({"%": ".*", "_": "."}.get(piece, re.escape(piece[-1])) for piece in pieces)
+                result = result and bool(re.fullmatch(pattern, held, re.DOTALL))
+            else:
+                assert (part[2] == "==") == isinstance(value, str) and isinstance(held, str)
+                result = result and {"==": held == value, "in": held in value, "not in": held not in value}[part[2]]
+        if condition:
+            assert condition.startswith(" and "), condition
+            condition = condition[5:]
+    return result
 
 
 class FakeMilvus:
     def __init__(self, fields=milvus_copy.FIELDS):
         self.up, self.fields, self.rows = True, fields, None
-        self.searches, self.lost = [], 0
+        self.searches, self.word_searches, self.lost = [], [], 0
         self.index, self.metric, self.loaded, self.id_type = "IVF_FLAT", "IP", True, DataType.VARCHAR
 
     def create(self):
@@ -54,19 +79,27 @@ class FakeMilvus:
             assert set(row) == set(self.fields), "Milvus refuses unknown and missing fields"
             self.rows[row["id"]] = dict(row)
 
-    def query(self, collection_name, filter, output_fields, consistency_level, timeout, limit=None):
-        assert consistency_level == "Strong"
+    def query(self, collection_name, filter, output_fields, consistency_level, timeout, limit=None, group_by_fields=None):
+        assert consistency_level == "Strong" and self.rows is not None and self.loaded
+        found = [row for row in self.rows.values() if matches(filter, row)][:limit]
+        if group_by_fields:
+            assert output_fields == [*group_by_fields, "count(*)", "min(id)"] and "readers" not in group_by_fields
+            groups = {}
+            for row in found:
+                groups.setdefault(tuple(row[name] for name in group_by_fields), []).append(row["id"])
+            return [
+                {**dict(zip(group_by_fields, key)), "count(*)": len(ids), "min(id)": min(ids)} for key, ids in groups.items()
+            ]
         if output_fields == ["count(*)"]:
-            return [{"count(*)": len(self.rows)}]
-        name, value = filter.split(" == ", 1)
-        assert name == "doc_id" and output_fields == ["id"]
-        return [{"id": key} for key, row in self.rows.items() if row["doc_id"] == json.loads(value)][:limit]
+            return [{"count(*)": len(found)}]
+        assert filter or limit, "Milvus wants a condition or a limit"
+        return [{name: row[name] for name in {"id", *output_fields}} for row in found]
 
     def list_indexes(self, collection_name, timeout):
         return [self.index] if self.index else []
 
     def describe_index(self, collection_name, index_name, timeout):
-        return {"index_type": self.index, "metric_type": self.metric}
+        return {"index_type": self.index, "metric_type": self.metric, "field_name": "vector"}
 
     def drop_index(self, collection_name, index_name, timeout):
         assert not self.loaded, "Milvus refuses this while the collection is in use"
@@ -82,22 +115,36 @@ class FakeMilvus:
     def load_collection(self, collection_name, timeout):
         self.loaded = self.index is not None
 
-    def search(self, collection_name, data, filter, limit, timeout, **options):
-        """Knows exactly one form of filter, and like Milvus it returns nothing that the filter excludes.
+    def search(self, collection_name, data, filter, limit, timeout, output_fields=(), anns_field="", **options):
+        """Like Milvus it returns nothing that the filter excludes.
 
         An index looks at a part of the vectors only, so it can miss some (`lost`). With all groups it misses nothing.
         """
-        assert options["search_params"]["metric_type"] == self.metric, "Milvus refuses another metric"
-        thorough = options["search_params"]["params"]["nprobe"] == milvus_copy.GROUPS
-        tenant, roles = re.fullmatch(r"tenant_id == (\".*\") and access_roles in (\[.*\])", filter).groups()
-        tenant, roles = json.loads(tenant), json.loads(roles)
-        allowed = [row for row in self.rows.values() if row["tenant_id"] == tenant and row["access_roles"] in roles]
-        found = []
-        for vector in data:
-            assert all(len(row["vector"]) == len(vector) for row in allowed), "Milvus refuses another dimension"
-            hits = [{"id": row["id"], "distance": sum(map(mul, vector, row["vector"]))} for row in allowed]
-            found.append(sorted(hits, key=lambda hit: -hit["distance"])[0 if thorough else self.lost :][:limit])
-        self.searches.append(found)
+        assert options["consistency_level"] == "Strong", "otherwise it may miss what another program has just written"
+        assert self.rows is not None and self.loaded
+        assert anns_field, "with vectors and words in one collection, Milvus 3 wants to know which of them to search"
+        allowed, found = [row for row in self.rows.values() if matches(filter, row)], []
+        if anns_field == "word_weights":
+            """Every passage counts for how rare a word is, also those that the filter excludes."""
+            assert options["search_params"] == {"metric_type": "BM25"} and all(data)
+            order = list(self.rows)
+            words = PurePythonBM25Okapi([row["words"].split() for row in self.rows.values()])
+            for text in data:
+                scores = dict(zip(order, words.get_scores(text.split())))
+                hits = [(row, scores[row["id"]]) for row in allowed if scores[row["id"]] > 0]
+                found.append(sorted(hits, key=lambda hit: -hit[1])[:limit])
+        else:
+            assert options["search_params"]["metric_type"] == self.metric, "Milvus refuses another metric"
+            thorough = options["search_params"]["params"]["nprobe"] == milvus_copy.GROUPS
+            for vector in data:
+                assert all(len(row["vector"]) == len(vector) for row in allowed), "Milvus refuses another dimension"
+                hits = [(row, sum(map(mul, vector, row["vector"]))) for row in allowed]
+                found.append(sorted(hits, key=lambda hit: -hit[1])[0 if thorough else self.lost :][:limit])
+        found = [
+            [{"id": row["id"], "distance": score, "entity": {name: row[name] for name in output_fields}} for row, score in hits]
+            for hits in found
+        ]
+        (self.word_searches if anns_field == "word_weights" else self.searches).append(found)
         return found
 
     def delete(self, collection_name, ids, timeout):

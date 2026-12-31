@@ -6,20 +6,23 @@ from pathlib import Path
 import pytest
 from test_stored_copy import FakeMilvus
 
-from app.retrieval.milvus_copy import FIELDS, SHORT
+from app.retrieval.milvus_copy import FIELDS, FOR_SEARCHES, READERS, SHORT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from move_milvus import Server, move  # noqa: E402
 
 
+OLD_FIELDS = [name for name in FIELDS if name not in (*FOR_SEARCHES, READERS)]  # Milvus 2.3 has no keyword search
+
+
 def passage(number, **changes):
-    row = {name: f"{name} {number}" for name in FIELDS}
+    row = {name: f"{name} {number}" for name in OLD_FIELDS}
     return {**row, "id": f"chk_{number}", "vector": [0.6, 0.8], "metadata": '{"version": 2}', "access_roles": "law,staff", **changes}
 
 
 @pytest.fixture
 def servers(monkeypatch):
-    fakes = {"old": FakeMilvus(), "new": FakeMilvus()}
+    fakes = {"old": FakeMilvus(OLD_FIELDS), "new": FakeMilvus()}
     monkeypatch.setattr(Server, "_reachable", lambda self: fakes[self.address].up)
     monkeypatch.setattr(Server, "_client", lambda self: fakes[self.address])
     monkeypatch.setattr(Server, "_create", lambda self, client, dimension: client.create())
@@ -32,8 +35,18 @@ def servers(monkeypatch):
 def test_every_passage_arrives_with_its_vector_and_its_rights(servers):
     before = {key: dict(row) for key, row in servers["old"].rows.items()}
     assert move("old", "new") == 1200
-    assert servers["new"].rows == before == servers["old"].rows, "the old server keeps everything"
+    assert before == servers["old"].rows, "the old server keeps everything"
+    assert {key: {name: row[name] for name in OLD_FIELDS} for key, row in servers["new"].rows.items()} == before
     assert servers["new"].rows["chk_7"]["access_roles"] == "law,staff" and "title" in SHORT
+
+
+def test_the_move_adds_what_the_search_without_a_memory_needs(servers):
+    row = servers["old"].rows["chk_7"]
+    row.update(content="See ERR_LEDGER_9042 in the manual.", access_roles=" Law,staff", metadata='{"external_id": "page-7"}')
+    move("old", "new")
+    moved = servers["new"].rows["chk_7"]
+    assert moved["words"] == "see err_ledger_9042 manual" and moved["readers"] == ["law", "staff"]
+    assert moved["external_id"] == "page-7" and moved["shard_id"].startswith("shard_") and moved["semantic_id"].startswith("sem.")
 
 
 def test_a_server_that_holds_documents_already_is_left_alone(servers):

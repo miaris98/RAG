@@ -7,6 +7,9 @@
   python scripts/milvus_check.py unset v3.0.8 --port 19630 --project ragtest-new
   python scripts/milvus_check.py report
 
+The passages now have fields for the keyword search, so a server before 2.5 can only be checked
+with a commit from before December 31, 2026.
+
 It needs a Milvus only for this test: it writes collections of its own there and deletes them at the end. `--project` is
 the name of the Compose project, to read the memory of its containers.
 """
@@ -126,7 +129,7 @@ class Check:
             may_read = sorted({",".join(self.rights[row][1]) for row in rows})
             began = time.perf_counter()
             [hits] = self.client.search(
-                collection, data=[asked], limit=BEST, search_params=search, consistency_level="Session",
+                collection, data=[asked], anns_field="vector", limit=BEST, search_params=search, consistency_level="Strong",
                 filter=f"tenant_id == {json.dumps(tenant)} and access_roles in {json.dumps(may_read)}",
             )  # fmt: skip
             times.append(1000 * (time.perf_counter() - began))
