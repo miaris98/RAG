@@ -67,7 +67,10 @@ def fill():
     for title, text in TEXTS.items():
         add(text, title)
     for number in range(25):
-        add(f"Fact number {number} is about topic {number * 7}.", f"Fact {number}", access_roles=[("public", "law")[number % 2]])
+        # Each one is longer than the last. Otherwise the simple embeddings of CI find many equally similar, and the order
+        # of equal ones is chance
+        more = " ".join(f"word{number}x{place}" for place in range(number))
+        add(f"Fact number {number} is about topic {number * 7}. {more}", f"Fact {number}", access_roles=[("public", "law")[number % 2]])
 
 
 def test_nothing_stays_in_the_memory_of_the_process(store):
