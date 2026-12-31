@@ -94,6 +94,18 @@ def test_docker_stack_live_smoke_script_present_and_compiles():
         assert required in src, f"Smoke script missing check for '{required}'"
 
 
+def test_redis_keeps_what_the_processes_share_and_nobody_outside_reaches_it():
+    """It has no password, so only the containers of this network may talk to it. If its memory was limited, it would drop
+    used tokens or refuse erasures. Without the file, a restart would lose the audit log."""
+    stack = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    redis, api = stack["services"]["redis"], stack["services"]["fastapi-backend"]
+    assert "ports" not in redis and redis["volumes"] == ["redis-data:/data"]
+    assert re.fullmatch(r"redis:\d+\.\d+\.\d+", redis["image"])
+    assert "--appendonly yes" in redis["command"] and "maxmemory" not in redis["command"]
+    assert "REDIS_URL=${REDIS_URL-redis://redis:6379/0}" in api["environment"], "an empty value turns it off"
+    assert api["depends_on"]["redis"] == {"condition": "service_healthy"}
+
+
 def test_docker_compose_passes_on_every_setting_that_is_described():
     """Otherwise a setting in the file of the user has no effect in Docker, and nothing says so."""
     described = re.findall(r"(?m)^#?([A-Z][A-Z_]+)=", (REPO_ROOT / ".env.example").read_text(encoding="utf-8"))

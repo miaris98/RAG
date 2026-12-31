@@ -6,6 +6,7 @@ pydantic-settings==2.16.4
 requests==2.34.2
 pika==1.5.2
 pymilvus==3.0.7
+redis==8.2.1
 langchain==1.7.1
 langchain-core==1.9.6
 langchain-community==0.4.2
@@ -34,4 +35,7 @@ gliner==0.2.31
 hf_xet==1.8.2
 huggingface_hub==2.8.0
 pytest==9.2.0
+# The tests start a stand-in for Redis. It needs Lua for the locks.
+fakeredis==2.42.1
+lupa==2.9
 httpx==0.29.0

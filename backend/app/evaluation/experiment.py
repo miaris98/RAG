@@ -48,6 +48,7 @@ ISOLATED_ENV = {
     "AGENT_SESSIONS_DB": ":memory:",
     "ERASURES_DB": ":memory:",
     "PASSAGES_IN": "memory",
+    "REDIS_URL": "",
 }
 # What the fixed pipeline calls its tools. The agent uses the names on the right.
 PIPELINE_TOOLS = {

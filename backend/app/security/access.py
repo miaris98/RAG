@@ -20,6 +20,7 @@ from app.agent.operations import Caller
 from app.agent.sessions import person_key
 from app.config import settings
 from app.security.zero_trust import ZeroTrustError, zero_trust_auth
+from app.shared_state import off_the_loop
 
 HOME_TENANT = "default"
 AUDIT_ROLES = {"compliance", "admin"}
@@ -53,7 +54,7 @@ async def caller(token: Optional[str] = Depends(token_header)) -> Caller:
     if not token:
         return Caller()
     try:
-        claims = zero_trust_auth.verify_token(token)
+        claims = await off_the_loop(zero_trust_auth.verify_token, token)
     except ZeroTrustError as error:
         raise HTTPException(status_code=401, detail=str(error)) from error
     return Caller(claims["sub"], claims.get("tenant") or HOME_TENANT, tuple(sorted({"public", *claims["roles"]})))

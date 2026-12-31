@@ -4,7 +4,7 @@
  "specVersion": "1.7",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-30T09:13:54Z",
+  "timestamp": "2026-12-31T11:26:55Z",
   "component": {
    "type": "application",
    "bom-ref": "app",
@@ -1350,6 +1350,32 @@
   },
   {
    "type": "library",
+   "bom-ref": "pkg:pypi/fakeredis@2.42.1",
+   "name": "fakeredis",
+   "version": "2.42.1",
+   "purl": "pkg:pypi/fakeredis@2.42.1",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "10ef338dba186cadaca2ca350f28317f625bcef2e38e4138a6fa805f00566cf0"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "BSD-3-Clause"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
+     "value": "required"
+    }
+   ]
+  },
+  {
+   "type": "library",
    "bom-ref": "pkg:pypi/fastapi@0.168.4",
    "name": "fastapi",
    "version": "0.168.4",
@@ -2557,6 +2583,32 @@
     {
      "name": "backend",
      "value": "needed by a package"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/lupa@2.9",
+   "name": "lupa",
+   "version": "2.9",
+   "purl": "pkg:pypi/lupa@2.9",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "0c3881d11fb341a5f7ef3c5d3a353e0528bb879f2cca857f6e2b7674d9c27785"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "name": "MIT"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
+     "value": "required"
     }
    ]
   },
@@ -4218,6 +4270,32 @@
   },
   {
    "type": "library",
+   "bom-ref": "pkg:pypi/redis@8.2.1",
+   "name": "redis",
+   "version": "8.2.1",
+   "purl": "pkg:pypi/redis@8.2.1",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "950fa56fe0e16d12f82ab793875f7516dcb3d0d42151accbdfed5a8775c971b1"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
+     "value": "required"
+    }
+   ]
+  },
+  {
+   "type": "library",
    "bom-ref": "pkg:pypi/referencing@0.37.0",
    "name": "referencing",
    "version": "0.37.0",
@@ -4632,6 +4710,32 @@
     {
      "license": {
       "name": "MIT License / Apache Software License"
+     }
+    }
+   ],
+   "properties": [
+    {
+     "name": "backend",
+     "value": "needed by a package"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:pypi/sortedcontainers@2.4.0",
+   "name": "sortedcontainers",
+   "version": "2.4.0",
+   "purl": "pkg:pypi/sortedcontainers@2.4.0",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "name": "Apache Software License"
      }
     }
    ],
@@ -5383,6 +5487,12 @@
    "bom-ref": "container:rabbitmq:3-management",
    "name": "rabbitmq",
    "version": "3-management"
+  },
+  {
+   "type": "container",
+   "bom-ref": "container:redis:8.12.2",
+   "name": "redis",
+   "version": "8.12.2"
   },
   {
    "type": "container",

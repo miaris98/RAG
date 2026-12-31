@@ -359,7 +359,7 @@ def test_a_collection_without_the_keyword_fields_is_left_alone(milvus, monkeypat
 def test_the_settings_refuse_what_cannot_work(wrong):
     with pytest.raises(ValueError, match="PASSAGES_IN"):
         RAGSettings(**{"passages_in": "milvus", **wrong})
-    assert RAGSettings(passages_in="milvus", processes=4).passages_in == "milvus"
+    assert RAGSettings(passages_in="milvus", processes=4, redis_url="redis://somewhere").passages_in == "milvus"
     if "passages_in" not in wrong:
         assert RAGSettings(passages_in="memory", processes=1, **wrong)
 

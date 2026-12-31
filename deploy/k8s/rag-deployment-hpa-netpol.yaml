@@ -45,6 +45,14 @@ spec:
                 secretKeyRef:
                   name: rag-gateway-signing
                   key: zero-trust-jwt
+            # Without these two, each replica has its own documents, used tokens and audit log.
+            - name: PASSAGES_IN
+              value: milvus
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: rag-gateway-redis
+                  key: url
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -152,3 +160,5 @@ spec:
           port: 5672
         - protocol: TCP
           port: 11434
+        - protocol: TCP
+          port: 6379

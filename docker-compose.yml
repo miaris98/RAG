@@ -19,6 +19,24 @@ services:
       timeout: 5s
       retries: 5
 
+  # What all API processes must know together: used tokens, saved answers, the audit log and jobs. A restart keeps them.
+  # It has no password and no port, so only the containers of this network reach it. In a crash of the computer, the
+  # last second can be lost.
+  redis:
+    image: redis:8.12.2
+    container_name: rag-redis
+    command: redis-server --appendonly yes --save ""
+    networks:
+      - rag-network
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   # 2. Milvus Dependencies (Etcd Metadata Coordination & MinIO Object Storage)
   etcd:
     image: quay.io/coreos/etcd:v3.5.25
@@ -123,6 +141,7 @@ services:
       - AGENT_SESSION_DAYS=${AGENT_SESSION_DAYS:-}
       - AGENT_APPROVAL_HOURS=${AGENT_APPROVAL_HOURS:-}
       - PASSAGES_IN=${PASSAGES_IN:-} # "milvus" for more than one API process. DOCUMENT_HISTORY and CORRECT_TYPOS need "memory"
+      - REDIS_URL=${REDIS_URL-redis://redis:6379/0} # an empty value keeps everything in the memory of the one process
       - DOCUMENT_HISTORY=${DOCUMENT_HISTORY:-}
       - CORRECT_TYPOS=${CORRECT_TYPOS:-}
       - CACHE_MAX_AGE_HOURS=${CACHE_MAX_AGE_HOURS:-}
@@ -150,6 +169,8 @@ services:
       ollama:
         condition: service_started
       rabbitmq:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
     volumes:
@@ -245,6 +266,7 @@ networks:
 
 volumes:
   rabbitmq-data:
+  redis-data:
   milvus3-data:
   etcd3-data:
   minio3-data:

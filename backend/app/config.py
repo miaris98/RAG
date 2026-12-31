@@ -28,6 +28,8 @@ class RAGSettings:
     # "milvus": only Milvus holds them, so any number of processes finds the same. See retrieval/shared.py
     passages_in: str = field(default_factory=lambda: os.getenv("PASSAGES_IN", "").strip().lower() or "memory")
     processes: int = field(default_factory=lambda: int(os.getenv("WEB_CONCURRENCY") or 1))  # uvicorn reads it too
+    # Where the processes keep what all of them must know, such as used tokens. Empty: in the memory. See shared_state.py
+    redis_url: str = field(default_factory=lambda: os.getenv("REDIS_URL", "").strip(), repr=False)  # it can hold a password
 
     # LLM & Model Configuration (100% local Ollama by default, OpenAI-compatible override)
     ollama_base_url: str = field(default_factory=lambda: os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"))
@@ -173,6 +175,11 @@ class RAGSettings:
             raise ValueError(
                 "With PASSAGES_IN=memory, each process has its own documents: a new one would only be found by some, and an "
                 "erased one still by others. Set PASSAGES_IN=milvus, or start one process."
+            )
+        if self.processes > 1 and not self.redis_url:
+            raise ValueError(
+                "Several processes need REDIS_URL. Without it, each one has its own list of used tokens, its own saved answers "
+                "and its own audit log. Set it, or start one process."
             )
         if self.passages_in == "milvus" and (self.correct_typos or self.document_history):
             raise ValueError(

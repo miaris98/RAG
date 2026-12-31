@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from app import shared_state
 
 MAX_SHORT_LIVED_TTL_SEC = 300.0
 # MCP clients keep one token in their configuration and send it with every request.
@@ -175,13 +176,21 @@ class ZeroTrustTokenAuthority:
             raise ZeroTrustError(f"Service JWT TTL exceeds short-lived Zero Trust policy ({longest:.0f}s).")
 
         jti = str(claims.get("jti") or "")
-        if prevent_replay and jti:
-            with self._lock:
-                self._prune_jti_unlocked(now)
-                if jti in self._seen_jti:
-                    raise ZeroTrustError("Service JWT jti replay detected and rejected.")
-                self._seen_jti[jti] = exp
+        if prevent_replay and jti and not self._first_use(jti, exp, now):
+            raise ZeroTrustError("Service JWT jti replay detected and rejected.")
         return claims
+
+    def _first_use(self, jti: str, exp: float, now: float) -> bool:
+        """With Redis, a token that one process has seen is used up for all. StateDown if nobody can tell."""
+        if shared_state.connection:
+            seconds = max(1, int(exp - now) + 1)
+            return bool(shared_state.connection.ask(lambda redis: redis.set(shared_state.name("used-token", jti), 1, nx=True, ex=seconds)))
+        with self._lock:
+            self._prune_jti_unlocked(now)
+            if jti in self._seen_jti:
+                return False
+            self._seen_jti[jti] = exp
+            return True
 
 
 class SecretsProvider:

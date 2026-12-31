@@ -26,6 +26,7 @@ from app.models import ChunkRecord
 from app.retrieval.entity_graph import extract_entities
 from app.retrieval.reranker import tokenize_content_words
 from app.retrieval.semantic_ids import compute_semantic_id, compute_shard_id
+from app.shared_state import OutOfReach, StateDown
 
 RETRY_S = 15.0  # so long the app does not ask a Milvus that did not answer
 # Every call needs one of these. Without it, the client waits for hours if Milvus hangs.
@@ -83,7 +84,7 @@ def of_length_one(vector: List[float]) -> List[float]:
     return vector if length == 0 or abs(length - 1) < 1e-6 else [value / length for value in vector]
 
 
-class StoreDown(RuntimeError):
+class StoreDown(OutOfReach):
     """Only with PASSAGES_IN=milvus. Otherwise the memory helps out."""
 
     def __init__(self) -> None:
@@ -339,11 +340,14 @@ class MilvusCopy:
         if done := self._finish_erasures(client):
             from app.guardrails.audit import audit_logger
 
-            audit_logger.log_event(
-                event_type="gdpr_erasure_finished_in_milvus",
-                doc_ids=done,
-                summary=f"Milvus was down when {len(done)} erasures were requested. They are done now.",
-            )
+            try:
+                audit_logger.log_event(
+                    event_type="gdpr_erasure_finished_in_milvus",
+                    doc_ids=done,
+                    summary=f"Milvus was down when {len(done)} erasures were requested. They are done now.",
+                )
+            except StateDown:  # the requests are in the audit log already, and this must not look as if Milvus was down
+                print(f"[MilvusCopy] {len(done)} erasures are finished, but that is not in the audit log", file=sys.stderr)
 
     def erase(self, doc_id: str) -> str:
         with self._lock:
