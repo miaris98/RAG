@@ -24,6 +24,10 @@ class RAGSettings:
     milvus_host: str = field(default_factory=lambda: os.getenv("MILVUS_HOST", "127.0.0.1"))
     milvus_port: str = field(default_factory=lambda: os.getenv("MILVUS_PORT", "19530"))
     milvus_collection: str = field(default_factory=lambda: os.getenv("MILVUS_COLLECTION", "rag_documents"))
+    # "memory": this process holds all passages, and Milvus a copy. It also works without Milvus, but only for one process.
+    # "milvus": only Milvus holds them, so any number of processes finds the same. See retrieval/shared.py
+    passages_in: str = field(default_factory=lambda: os.getenv("PASSAGES_IN", "").strip().lower() or "memory")
+    processes: int = field(default_factory=lambda: int(os.getenv("WEB_CONCURRENCY") or 1))  # uvicorn reads it too
 
     # LLM & Model Configuration (100% local Ollama by default, OpenAI-compatible override)
     ollama_base_url: str = field(default_factory=lambda: os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"))
@@ -163,6 +167,18 @@ class RAGSettings:
             raise ValueError("SPOTLIGHT must be off, quoted or marked.")
         if self.document_check not in ("off", "warn", "refuse"):
             raise ValueError("DOCUMENT_CHECK must be off, warn or refuse.")
+        if self.passages_in not in ("memory", "milvus"):
+            raise ValueError("PASSAGES_IN must be memory or milvus.")
+        if self.passages_in == "memory" and self.processes > 1:
+            raise ValueError(
+                "With PASSAGES_IN=memory, each process has its own documents: a new one would only be found by some, and an "
+                "erased one still by others. Set PASSAGES_IN=milvus, or start one process."
+            )
+        if self.passages_in == "milvus" and (self.correct_typos or self.document_history):
+            raise ValueError(
+                "CORRECT_TYPOS and DOCUMENT_HISTORY need all passages in the memory of one process. Turn them off, or set "
+                "PASSAGES_IN=memory and start only one process."
+            )
 
     @property
     def llm_api_base(self) -> str:

@@ -283,6 +283,18 @@ def _save_in_cache(
         semantic_cache.invalidate_by_doc_id(documents[chunk_id])
 
 
+def _its_documents_exist(cached: Dict[str, Any], query_input: QueryInput) -> bool:
+    """An erasure clears the cache of its own process. With PASSAGES_IN=milvus, another process may have done it."""
+    if query_input.as_of:
+        return True  # these questions only work with one process
+    documents = kept_texts.documents_behind(cached["trace"])
+    gone = retrieval_engine.missing(documents)
+    if gone and not retrieval_engine.documents_missing:  # without Milvus nobody can tell, so the answer only waits
+        for doc_id in {documents[chunk_id] for chunk_id in gone}:
+            semantic_cache.invalidate_by_doc_id(doc_id)
+    return not gone
+
+
 def execute_rag_pipeline(query_input: QueryInput) -> Dict[str, Any]:
     """Runs the compiled LangGraph workflow with Labeled-Query Sidecar & Semantic Cache lookup."""
     with otel.workflow("rag_pipeline"):
@@ -329,7 +341,7 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
             variant=visit.cache_scope if visit else "",
             as_of=query_input.as_of,
         )
-        if cached is not None:
+        if cached is not None and _its_documents_exist(cached, query_input):
             cache_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             trace = dict(cached["trace"])
             trace["cache_hit"] = True
@@ -374,7 +386,7 @@ def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:
             variant=visit.cache_scope if visit else "",
             as_of=query_input.as_of,
         )
-        if cached is not None:
+        if cached is not None and _its_documents_exist(cached, query_input):
             cache_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
             trace = dict(cached["trace"])
             trace["cache_hit"] = True

@@ -47,7 +47,7 @@ class KnownDocuments:
         own = sketch([text])
         if not own:
             return []
-        there = retrieval_engine.texts_of_documents(tenant_id, roles)
+        there = retrieval_engine.texts_of_documents(tenant_id, roles, known=list(self._sketches))
         found = []
         for other, texts in there.items():
             if other == doc_id:

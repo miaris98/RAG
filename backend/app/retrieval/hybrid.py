@@ -105,6 +105,63 @@ class Index(NamedTuple):
     vocabulary: spelling.Vocabulary
 
 
+class MemoryView:
+    """What one search may see, and the ways to search it. Here everything is in the memory of this process, and the
+    vectors are compared in Milvus if it answers. The view of shared.py has the same methods and asks only Milvus."""
+
+    def __init__(
+        self, engine: "HybridRetrievalEngine", tenant_id: str, user_roles: Optional[List[str]], semantic_id_prefix: Optional[str]
+    ):
+        with engine._lock:
+            self.index, self.embedder = engine._index, engine._embedder
+            stored = engine._stored
+            self.records, shards, pruned = engine._authorized_chunk_ids(
+                tenant_id, user_roles, semantic_id_prefix=semantic_id_prefix
+            )
+        self._engine, self._tenant_id = engine, tenant_id
+        self._stored = None if semantic_id_prefix else stored  # this way does not ask Milvus for the semantic ids
+        self.numbers: Dict[str, Any] = {
+            "total_corpus_chunks": len(self.index.order),
+            "rbac_authorized_chunks": len(self.records),
+            "routed_shards": shards if self.index.order else [],
+            "pruned_shards_count": pruned if self.index.order else 0,
+        }
+
+    @property
+    def empty(self) -> bool:
+        return not self.records
+
+    def corrections(self, queries: List[str]) -> Dict[str, str]:
+        return self.index.vocabulary.corrections(queries, self.records)
+
+    def corrections_still_right(self, corrections: Dict[str, str]) -> Dict[str, str]:
+        unchanged = lambda cid: self._engine.is_unchanged(self.records[cid])  # noqa: E731
+        return self.index.vocabulary.still_right(corrections, self.records, unchanged)
+
+    def similar(self, vectors: List[List[float]]) -> Tuple[List[Ranking], str]:
+        return self._engine._dense_rankings(self.index, vectors, self.records, self._tenant_id, stored=self._stored)
+
+    def with_words(self, questions: List[List[str]]) -> List[Ranking]:
+        if self.index.bm25 is None:
+            return []
+        found = []
+        for words in questions:
+            scores = zip(self.index.order, self.index.bm25.get_scores(words))
+            ranking = [(cid, float(score)) for cid, score in scores if score > 0.0 and cid in self.records]
+            found.append(sorted(ranking, key=lambda hit: hit[1], reverse=True))
+        return found
+
+    def linked(self, queries: List[str]) -> Optional[Ranking]:
+        return self._engine._graph.score_chunks(
+            queries=queries, allowed_chunk_ids=set(self.records), top_k=SPARE * settings.retrieval_top_k_dense
+        )
+
+    def gone(self, ids: Iterable[str]) -> Set[str]:
+        """Somebody may have erased a document, or changed its rights, while this search was running."""
+        with self._engine._lock:
+            return {cid for cid in ids if self._engine._chunks_by_id.get(cid) is not self.records[cid]}
+
+
 class HybridRetrievalEngine:
     """Coordinates Pre-Filtered RBAC, Milvus Dense Search, BM25, Entity Graph, RRF, and Cross-Encoder Reranking."""
 
@@ -147,12 +204,12 @@ class HybridRetrievalEngine:
 
         with self.writing:
             self._load_stored_copy()
+            known = self._readers_of([chk.chunk_id for chk in chunks])
             for chk in chunks:
-                known = self._chunks_by_id.get(chk.chunk_id)
-                if known and set(known.access_roles) != set(chk.access_roles):
+                if chk.chunk_id in known and set(known[chk.chunk_id]) != set(chk.access_roles):
                     raise ValueError("This document exists already with other readers. Erase it before you add it again.")
             # A document can repeat a text, and such passages have the same id
-            new_chunks = list({chk.chunk_id: chk for chk in chunks if chk.chunk_id not in self._chunks_by_id}.values())
+            new_chunks = list({chk.chunk_id: chk for chk in chunks if chk.chunk_id not in known}.values())
             skipped = len(chunks) - len(new_chunks)
             if not new_chunks:
                 return 0, skipped
@@ -174,10 +231,16 @@ class HybridRetrievalEngine:
                     chk.metadata["late_chunking_alpha"] = alpha
                 vectors = blended_vectors
 
-            stored = list(zip(new_chunks, vectors))
-            self._stored.save(stored)  # first, so that no search asks Milvus for a passage that it does not have yet
-            self._take_in(stored)
+            self._keep(list(zip(new_chunks, vectors)))
             return len(new_chunks), skipped
+
+    def _readers_of(self, chunk_ids: List[str]) -> Dict[str, List[str]]:
+        """The roles of those passages that are already there."""
+        return {cid: self._chunks_by_id[cid].access_roles for cid in chunk_ids if cid in self._chunks_by_id}
+
+    def _keep(self, stored: List[Stored]) -> None:
+        self._stored.save(stored)  # first, so that no search asks Milvus for a passage that it does not have yet
+        self._take_in(stored)
 
     def _index_of(self, order: List[str]) -> Index:
         if not order:
@@ -427,6 +490,9 @@ class HybridRetrievalEngine:
                 authorized[cid] = chk
         return authorized, routed_shards, pruned_shards_count
 
+    def _view(self, tenant_id: str, user_roles: Optional[List[str]], semantic_id_prefix: Optional[str]) -> Any:
+        return MemoryView(self, tenant_id, user_roles, semantic_id_prefix)
+
     @otel.span("retrieval")
     def retrieve(
         self,
@@ -461,21 +527,13 @@ class HybridRetrievalEngine:
             )  # fmt: skip
         substage_latencies: Dict[str, float] = {}
         t_rbac = time.perf_counter()
-        with self._lock:
-            index, stored, embedder = self._index, self._stored, self._embedder
-            authorized, routed_shards, pruned_shards_count = self._authorized_chunk_ids(
-                tenant_id, user_roles, semantic_id_prefix=semantic_id_prefix
-            )
+        view = self._view(tenant_id, user_roles, semantic_id_prefix)
         if watch is not None:
-            watch.authorized = authorized
+            watch.authorized = view.records
         substage_latencies["rbac_prefilter_ms"] = round((time.perf_counter() - t_rbac) * 1000.0, 3)
-        total_corpus = len(index.order)
-        if not total_corpus:
+        if view.empty:
             self._funnels.last = {
-                "total_corpus_chunks": 0,
-                "rbac_authorized_chunks": 0,
-                "routed_shards": [],
-                "pruned_shards_count": 0,
+                **view.numbers,
                 "dense_candidates_count": 0,
                 "sparse_candidates_count": 0,
                 "graph_candidates_count": 0,
@@ -486,27 +544,7 @@ class HybridRetrievalEngine:
                 "returned_count": 0,
                 "pruned_chunks": [],
                 "spelling_corrections": {},
-                "substage_latencies_ms": {},
-            }
-            return []
-
-        if not authorized:
-            self._funnels.last = {
-                "total_corpus_chunks": total_corpus,
-                "rbac_authorized_chunks": 0,
-                "routed_shards": routed_shards,
-                "pruned_shards_count": pruned_shards_count,
-                "dense_candidates_count": 0,
-                "sparse_candidates_count": 0,
-                "graph_candidates_count": 0,
-                "rrf_fused_pool_count": 0,
-                "parent_promoted_count": 0,
-                "reranked_pool_count": 0,
-                "crag_relevant_count": 0,
-                "returned_count": 0,
-                "pruned_chunks": [],
-                "spelling_corrections": {},
-                "substage_latencies_ms": substage_latencies,
+                "substage_latencies_ms": substage_latencies if view.numbers["total_corpus_chunks"] else {},
             }
             return []
 
@@ -518,7 +556,7 @@ class HybridRetrievalEngine:
         corrections: Dict[str, str] = {}
         if settings.correct_typos:
             t_spelling = time.perf_counter()
-            corrections = index.vocabulary.corrections(clean_queries, authorized)
+            corrections = view.corrections(clean_queries)
             if corrections:
                 clean_queries, primary_query = spelling.with_corrections(clean_queries, corrections)
             substage_latencies["spelling_ms"] = round((time.perf_counter() - t_spelling) * 1000.0, 3)
@@ -541,18 +579,12 @@ class HybridRetrievalEngine:
 
             try:
                 # Not in the slot: the searches wait for each other here, and a slot is lost after 0.2 s
-                vectors = [(embedder or ModelRegistry.get_embeddings()).embed_query(q) for q in clean_queries]
+                vectors = [(view.embedder or ModelRegistry.get_embeddings()).embed_query(q) for q in clean_queries]
                 with bulkhead_registry.get("milvus_vector").slot(timeout_sec=0.2):
                     chaos_controller.maybe_inject("milvus")
-                    rankings, dense_search_in = self._dense_rankings(
-                        index,
-                        vectors,
-                        authorized,
-                        tenant_id,
-                        stored=None if semantic_id_prefix else stored,  # Milvus does not know the semantic ids
-                    )
+                    rankings, dense_search_in = view.similar(vectors)
                 for ranking in rankings:
-                    best = self._best(ranking, authorized, settings.retrieval_top_k_dense)
+                    best = self._best(ranking, view.records, settings.retrieval_top_k_dense)
                     if watch is not None:
                         watch.saw("dense", ranking, best, settings.retrieval_top_k_dense)
                     for rank_idx, (cid, sim) in enumerate(best, start=1):
@@ -568,19 +600,11 @@ class HybridRetrievalEngine:
         t_bm25 = time.perf_counter()
         sparse_ranks_per_chunk: Dict[str, int] = {}
         sparse_scores_per_chunk: Dict[str, float] = {}
-        if mode in ("sparse", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank") and index.bm25 is not None:
-            for q in clean_queries:
-                q_tokens = tokenize_content_words(q)
-                bm25_scores = index.bm25.get_scores(q_tokens)
-                indexed_scores = [
-                    (cid, float(score))
-                    for cid, score in zip(index.order, bm25_scores)
-                    if score > 0.0 and cid in authorized
-                ]
-                indexed_scores.sort(key=lambda x: x[1], reverse=True)
-                best = self._best(indexed_scores, authorized, settings.retrieval_top_k_sparse)
+        if mode in ("sparse", "hybrid_rrf", "hybrid_rerank", "hybrid_graph_rerank"):
+            for ranking in view.with_words([tokenize_content_words(q) for q in clean_queries]):
+                best = self._best(ranking, view.records, settings.retrieval_top_k_sparse)
                 if watch is not None:
-                    watch.saw("bm25", indexed_scores, best, settings.retrieval_top_k_sparse)
+                    watch.saw("bm25", ranking, best, settings.retrieval_top_k_sparse)
                 for rank_idx, (cid, b_score) in enumerate(best, start=1):
                     if cid not in sparse_ranks_per_chunk or rank_idx < sparse_ranks_per_chunk[cid]:
                         sparse_ranks_per_chunk[cid] = rank_idx
@@ -592,13 +616,9 @@ class HybridRetrievalEngine:
         t_graph = time.perf_counter()
         graph_ranks_per_chunk: Dict[str, int] = {}
         graph_scores_per_chunk: Dict[str, float] = {}
-        if mode == "hybrid_graph_rerank":
-            graph_hits = self._graph.score_chunks(
-                queries=clean_queries,
-                allowed_chunk_ids=set(authorized),
-                top_k=SPARE * settings.retrieval_top_k_dense,
-            )
-            best = self._best(graph_hits, authorized, settings.retrieval_top_k_dense)
+        graph_hits = view.linked(clean_queries) if mode == "hybrid_graph_rerank" else None
+        if graph_hits is not None:
+            best = self._best(graph_hits, view.records, settings.retrieval_top_k_dense)
             if watch is not None:
                 watch.saw("graph", graph_hits, best, settings.retrieval_top_k_dense)
             for rank_idx, (cid, g_score) in enumerate(best, start=1):
@@ -614,12 +634,12 @@ class HybridRetrievalEngine:
             | set(graph_ranks_per_chunk.keys())
         )
         if not candidate_ids and mode == "sparse":
-            candidate_ids = set(list(authorized)[:top_k])
+            candidate_ids = set(list(view.records)[:top_k])
 
         candidates: List[RetrievedChunk] = []
         rrf_k = settings.rrf_k
         for cid in candidate_ids:
-            record = authorized[cid]
+            record = view.records[cid]
             d_rank = dense_ranks_per_chunk.get(cid)
             d_score = dense_scores_per_chunk.get(cid)
             s_rank = sparse_ranks_per_chunk.get(cid)
@@ -766,22 +786,15 @@ class HybridRetrievalEngine:
                     )
         substage_latencies["cross_encoder_ms"] = round((time.perf_counter() - t_rerank) * 1000.0, 3)
 
-        # Somebody may have erased a document, or changed its rights, while this search was running
-        with self._lock:
-            gone = {cid for cid in candidate_ids if self._chunks_by_id.get(cid) is not authorized[cid]}
+        gone = view.gone(candidate_ids)
         final_chunks = [c for c in final_chunks if c.chunk_id not in gone]
         pruned_chunks = [c for c in pruned_chunks if c["chunk_id"] not in gone]
-        corrections = index.vocabulary.still_right(
-            corrections, authorized, lambda cid: self.is_unchanged(authorized[cid])
-        )
+        corrections = view.corrections_still_right(corrections) if corrections else {}
         if watch is not None:
             watch.corrections = corrections
 
         self._funnels.last = {
-            "total_corpus_chunks": total_corpus,
-            "rbac_authorized_chunks": len(authorized),
-            "routed_shards": routed_shards,
-            "pruned_shards_count": pruned_shards_count,
+            **view.numbers,
             "semantic_clusters_hit": sorted({c.semantic_id for c in final_chunks if c.semantic_id}),
             "dense_candidates_count": len(dense_ranks_per_chunk),
             "dense_search_in": dense_search_in,
@@ -929,6 +942,17 @@ class HybridRetrievalEngine:
         with self._lock:
             return [chunk_id for chunk_id in chunk_ids if chunk_id not in self._chunks_by_id]
 
+    def asked_for(
+        self, found: Dict[str, ChunkRecord], tenant_id: str, user_roles: List[str], passage_id: Optional[str], document_id: Optional[str]
+    ) -> Dict[str, ChunkRecord]:
+        """For the explanation of a search: this passage, or those of this document. Only what the search itself was
+        allowed to see (`found`), and only if nobody erased or changed it in the meantime."""
+        return {
+            cid: record
+            for cid, record in found.items()
+            if (cid == passage_id or (document_id and record.doc_id == document_id)) and self.is_unchanged(record)
+        }
+
     def is_unchanged(self, chunk: ChunkRecord) -> bool:
         """False if somebody erased or replaced the passage since a search read it."""
         with self._lock:
@@ -1005,8 +1029,11 @@ class HybridRetrievalEngine:
                 "entity_graph": entity_graph.stats(),
             }
 
-    def texts_of_documents(self, tenant_id: str, user_roles: Sequence[str]) -> Dict[str, List[str]]:
-        """The passages of each document that these roles may read. Overlapping passages share some text."""
+    def texts_of_documents(
+        self, tenant_id: str, user_roles: Sequence[str], known: Collection[str] = ()
+    ) -> Dict[str, List[str]]:
+        """The passages of each document that these roles may read. Overlapping passages share some text. The texts of the
+        `known` documents can be left out, because the caller does not need them."""
         self._load_stored_copy(wait=False)
         found: Dict[str, Dict[str, None]] = {}
         with self._lock:
@@ -1071,5 +1098,13 @@ class HybridRetrievalEngine:
             entity_graph.clear()
 
 
-retrieval_engine = HybridRetrievalEngine()
+def _engine_of_the_settings() -> HybridRetrievalEngine:
+    if settings.passages_in == "milvus":
+        from app.retrieval.shared import SharedRetrievalEngine
+
+        return SharedRetrievalEngine()
+    return HybridRetrievalEngine()
+
+
+retrieval_engine = _engine_of_the_settings()
 model_move = ModelMove(retrieval_engine)

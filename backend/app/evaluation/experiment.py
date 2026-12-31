@@ -47,6 +47,7 @@ ISOLATED_ENV = {
     "HF_HUB_OFFLINE": "1",
     "AGENT_SESSIONS_DB": ":memory:",
     "ERASURES_DB": ":memory:",
+    "PASSAGES_IN": "memory",
 }
 # What the fixed pipeline calls its tools. The agent uses the names on the right.
 PIPELINE_TOOLS = {

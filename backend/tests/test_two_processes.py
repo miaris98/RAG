@@ -1,6 +1,7 @@
-"""What goes wrong today when two API processes run side by side (specification 003, S03).
+"""Two API processes side by side, and what still goes wrong with them (specification 003, S03).
 
-Both are real processes with a real port. They share the signing key and the SQLite files, as they would on one computer.
+Both are real processes with a real port. They share the signing key and the SQLite files, as they would on one computer,
+and a Milvus. That is the stand-in of the other tests, which both reach over a port. With TEST_MILVUS_PORT it is a real one.
 Every test that is marked as expected to fail names the step of the plan that repairs it. When it does, `strict` makes the
 test fail until the mark is removed. The models are the substitutes of CI, and the language model is simulated.
 """
@@ -9,19 +10,24 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
+from multiprocessing.managers import BaseManager
 from pathlib import Path
 
 import pytest
 import requests
+from test_stored_copy import FakeMilvus
 
 from app.security.zero_trust import ZeroTrustTokenAuthority
 
 BACKEND = Path(__file__).resolve().parents[1]
 LIMIT = 150  # requests in a minute. The app allows 600, a smaller number only makes the test shorter
 SECRET_FACT = "The vault of project Heron opens with the number 7431."
+REAL_MILVUS = os.environ.get("TEST_MILVUS_PORT", "")
 
 SERVER = f"""
+import os
 import sys
 
 sys.path.insert(0, {str(BACKEND)!r})
@@ -30,6 +36,18 @@ from app.gateway.middleware import gateway_rate_limiter
 from app.retrieval.embeddings import ModelRegistry
 
 use_ci_substitutes()
+if len(sys.argv) > 2:
+    from multiprocessing.managers import BaseManager
+
+    from app.retrieval.milvus_copy import MilvusCopy
+
+    BaseManager.register("milvus")
+    manager = BaseManager(address=("127.0.0.1", int(sys.argv[2])), authkey=os.environ["STAND_IN_KEY"].encode())
+    manager.connect()
+    milvus = manager.milvus()
+    MilvusCopy._reachable = staticmethod(lambda: True)
+    MilvusCopy._client = lambda self: milvus
+    MilvusCopy._create = lambda self, client, dimension: milvus.create()
 gateway_rate_limiter.max_requests_per_window = {LIMIT}
 
 
@@ -60,20 +78,21 @@ def need(condition, what: str) -> None:
 
 
 class Process:
-    def __init__(self, folder: Path, key: str):
+    def __init__(self, folder: Path, key: str, stand_in: str):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
         self.address, self._key = f"http://127.0.0.1:{port}", key
         shared = {
-            "ZERO_TRUST_JWT_SECRET": key, "MILVUS_PORT": "1", "RABBITMQ_HOST": "127.0.0.1", "RABBITMQ_PORT": "1",
+            "ZERO_TRUST_JWT_SECRET": key, "PASSAGES_IN": "milvus", "STAND_IN_KEY": key, "MILVUS_PORT": REAL_MILVUS or "1",
+            **({"MILVUS_COLLECTION": f"two_processes_{key[:8]}"} if REAL_MILVUS else {}), "RABBITMQ_HOST": "127.0.0.1", "RABBITMQ_PORT": "1",
             "ENABLE_GLINER_PII": "false", "ERASURES_DB": str(folder / "erasures.sqlite"),
             "AGENT_SESSIONS_DB": str(folder / "sessions.sqlite"), "EXPERIMENTS_DB": str(folder / "experiments.sqlite"),
             "FEEDBACK_CANDIDATES_DB": str(folder / "candidates.sqlite"), "PYTHONIOENCODING": "utf-8",
         }  # fmt: skip
         self.log = open(folder / f"{port}.log", "w+", encoding="utf-8")
         self._process = subprocess.Popen(
-            [sys.executable, "-c", SERVER, str(port)], cwd=folder, env={**os.environ, **shared}, stdout=self.log, stderr=self.log
+            [sys.executable, "-c", SERVER, str(port), *([stand_in] if stand_in else [])], cwd=folder, env={**os.environ, **shared}, stdout=self.log, stderr=self.log
         )
 
     def token(self) -> str:
@@ -115,12 +134,25 @@ class Process:
 
 @pytest.fixture(scope="module")
 def pair(tmp_path_factory):
-    folder, key = tmp_path_factory.mktemp("two"), os.urandom(32).hex()
-    processes = [Process(folder, key) for _ in range(2)]
+    folder, key, stand_in, milvus = tmp_path_factory.mktemp("two"), os.urandom(32).hex(), "", FakeMilvus()
+    if not REAL_MILVUS:
+
+        class Manager(BaseManager):
+            pass
+
+        Manager.register("milvus", callable=lambda: milvus)
+        server = Manager(address=("127.0.0.1", 0), authkey=key.encode()).get_server()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stand_in = str(server.address[1])
+    processes = [Process(folder, key, stand_in) for _ in range(2)]
     try:
         for process in processes:
             process.wait()
         yield processes
+        if REAL_MILVUS:
+            from pymilvus import MilvusClient
+
+            MilvusClient(uri=f"http://127.0.0.1:{REAL_MILVUS}").drop_collection(f"two_processes_{key[:8]}")
     finally:
         for process in processes:
             process.stop()
@@ -136,15 +168,25 @@ def test_each_process_alone_works(pair):
         assert process.call("GET", "/documents", token).status_code == 401, "one process does refuse a used token"
 
 
-@fault("step 4: the search moves out of the process")
-def test_a_document_is_found_by_the_other_process(pair):
+def test_a_document_is_found_by_the_other_process_at_once(pair):
+    """SC-2 allows 5 seconds. The first search of the other process has to find it."""
     first, second = pair
-    first.add("Canteen", "The canteen serves soup on Tuesdays.")
-    need(first.finds("canteen serves soup", "When does the canteen serve soup?"), "the first process does not find it")
-    assert second.finds("canteen serves soup", "When does the canteen serve soup?")
+    for number in range(5):
+        first.add(f"Canteen {number}", f"The canteen serves soup number {number} on Tuesdays.")
+        assert second.finds(f"canteen serves soup number {number}", f"When does the canteen serve soup number {number}?")
 
 
-@fault("step 4: the search moves out of the process")
+def test_both_processes_return_the_same(pair):
+    """SC-1 with the substitutes of CI. evals/reports/shared-search-dev.md has the real models and the `dev` questions."""
+    for number, process in enumerate([*pair, *pair]):
+        process.add(f"Rule {number}", f"Rule {number}: the gate {number} closes at {number + 5} o'clock, and the lamp stays on.")
+    for question in ("When does the gate 2 close?", "Which lamp stays on?", "rule 3", "What is served on Tuesdays?"):
+        for mode in ("dense", "sparse", "hybrid_graph_rerank"):
+            asked = {"query": question, "top_k": 5, "retrieval_mode": mode}
+            answers = [process.call("POST", "/retrieve", json=asked).json()["results"] for process in pair]
+            assert answers[0] == answers[1] and answers[0]
+
+
 def test_an_erased_document_is_gone_everywhere(pair):
     first, second = pair
     numbers = {process.add("Parking", "The parking garage is closed in August.") for process in pair}
@@ -154,28 +196,38 @@ def test_an_erased_document_is_gone_everywhere(pair):
     assert not second.finds("garage is closed", "When is the parking garage closed?")
 
 
-@fault("step 5: one answer cache for all")
+def ask(process, text: str) -> dict:
+    job = process.call("POST", "/submit-job", json={"text": text, "enable_web_search": False}).json()["job_id"]
+    for _ in range(120):
+        state = process.call("GET", f"/get-job/{job}").json()
+        if state["status"] in ("completed", "failed"):
+            need(state["status"] == "completed", str(state))
+            return state
+        time.sleep(0.25)
+    raise RuntimeError("The question was never answered.")
+
+
 def test_an_erased_text_is_not_in_the_cache_of_the_other_process(pair):
     first, second = pair
-    question = {"text": "Which number opens the vault of project Heron?", "enable_web_search": False}
+    question = "Which number opens the vault of project Heron?"
     numbers = {process.add("Heron", SECRET_FACT) for process in pair}
-
-    def ask() -> dict:
-        job = second.call("POST", "/submit-job", json=question).json()["job_id"]
-        for _ in range(120):
-            state = second.call("GET", f"/get-job/{job}").json()
-            if state["status"] in ("completed", "failed"):
-                need(state["status"] == "completed", str(state))
-                return state
-            time.sleep(0.25)
-        raise RuntimeError("The question was never answered.")
-
-    ask()
-    before = ask()
+    ask(second, question)
+    before = ask(second, question)
     need(before["trace"]["cache_hit"] and "7431" in before["result"], "the answer is not in the cache")
     need(first.call("DELETE", f"/documents/{numbers.pop()}").status_code == 200, "it was not erased")
-    after = ask()
-    assert not (after["trace"]["cache_hit"] and "7431" in after["result"])
+    assert not ask(second, question)["trace"]["cache_hit"]
+
+
+@fault("step 5: one answer cache for all")
+def test_a_new_document_clears_the_old_answers_of_the_other_process(pair):
+    """In one process it does. Otherwise the old answer would stay for up to a day."""
+    first, second = pair
+    question = "When does the swimming pool open on Sunday?"
+    second.add("Pool", "The swimming pool opens at ten on Saturday and on Sunday.")
+    ask(second, question)
+    need(ask(second, question)["trace"]["cache_hit"], "the answer is not in the cache")
+    first.add("Pool in summer", "The swimming pool opens at eight on Sunday, from June to August.")
+    assert not ask(second, question)["trace"]["cache_hit"]
 
 
 @fault("step 5: shared list of used tokens")

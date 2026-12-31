@@ -61,12 +61,12 @@ def clean(roles):
 class World:
     """The documents that should exist now, and a series of random actions and questions."""
 
-    def __init__(self, seed, erased_during_search=True):
+    def __init__(self, seed, erased_during_search=True, roles=ROLES):
         self.random, self.seed, self.cases, self.number = random.Random(seed), seed, 0, 0
         self.documents = {}  # marker -> (doc_id, tenant, roles, input)
         self.erased = []
         self.tenants = self.random.sample(TENANTS, 3)
-        self.roles = self.random.sample(ROLES, 7)
+        self.roles = self.random.sample(roles, 7)
         self.erased_during_search = erased_during_search
         for store in (retrieval_engine, semantic_cache):
             store.clear()
@@ -138,7 +138,7 @@ class World:
         output = [[chunk.model_dump() for chunk in found], funnel]
         self.check(f"search in mode {mode}", output, allowed)
         count = funnel["rbac_authorized_chunks"]
-        if count != len(allowed):
+        if count not in (len(allowed), "not counted"):  # the search without a memory does not count them
             raise Forbidden(f"search in mode {mode} looked at {count} passages, but {len(allowed)} are allowed")
         return output
 
@@ -338,10 +338,11 @@ MISTAKES = {
         ENGINE, "_authorized_chunk_ids", "if chk is None or chk.tenant_id != tenant_id:", "if chk is None:",
     ),
     "no last look at erased documents": (
-        ENGINE, "retrieve", "if self._chunks_by_id.get(cid) is not authorized[cid]", "if False",
+        hybrid.MemoryView, "gone", "if self._engine._chunks_by_id.get(cid) is not self.records[cid]", "if False",
     ),
     "the last look compares only the id": (
-        ENGINE, "retrieve", "if self._chunks_by_id.get(cid) is not authorized[cid]", "if cid not in self._chunks_by_id",
+        hybrid.MemoryView, "gone", "if self._engine._chunks_by_id.get(cid) is not self.records[cid]",
+        "if cid not in self._engine._chunks_by_id",
     ),
     "an erased document stays in the graph": (
         ENGINE, "_remove_from_memory", "entity_graph.remove_chunks(gone)", "pass",
@@ -411,8 +412,8 @@ def test_a_milvus_that_ignores_the_rights_is_caught_by_the_app(milvus, monkeypat
 
     plant(monkeypatch, MilvusCopy, "search", 'if hit["id"] in allowed}', "}")
     # The app also looks up the text of each passage in the list of allowed ones, so that list must be wrong as well.
-    plant(monkeypatch, ENGINE, "retrieve", "dense_search_in = self._dense_rankings(",
-          "dense_search_in = authorized.update(self._chunks_by_id) or self._dense_rankings(")  # fmt: skip
+    plant(monkeypatch, hybrid.MemoryView, "similar", "return self._engine._dense_rankings(",
+          "return self.records.update(self._engine._chunks_by_id) or self._engine._dense_rankings(")  # fmt: skip
     with pytest.raises(Forbidden):
         for seed in range(200, 210):
             World(seed).run(steps=60)

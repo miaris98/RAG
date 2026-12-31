@@ -6,7 +6,7 @@
 ---
 
 ## Article I — Pre-Filtered Multi-Tenant RBAC (Zero Recall Starvation, Zero Leakage)
-1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`. When Milvus does the dense search, tenant and roles MUST be part of the query itself, and the app MUST drop every hit that is not in its own list of allowed passages.
+1. Authorization (`tenant_id` + `access_roles`) MUST execute **before** dense cosine scoring, BM25 scoring, and Entity Knowledge Graph expansion inside `backend/app/retrieval/hybrid.py`. When Milvus does a search, tenant and roles MUST be part of the query itself, and the app MUST check every hit again: against its own list of allowed passages, or with `PASSAGES_IN=milvus` (`backend/app/retrieval/shared.py`) against the tenant and the roles of the passage.
 2. Post-retrieval filtering is strictly prohibited because it risks both unauthorized data exposure and empty top-$K$ result sets (recall starvation).
 3. Semantic Cache keys MUST incorporate `(tenant_id, sorted(user_roles), retrieval_mode)` so cached responses can never leak across tenants or privilege boundaries. While an A/B test runs, they MUST also hold the variant, or the two variants would share answers. For a question about an earlier date, they MUST hold that date.
 4. Peer agent requests arriving via Google A2A (`POST /a2a`) MUST enforce **Anti-Confused-Deputy role ceilings** (`PEER_AGENT_ROLE_CEILINGS`), intersecting requested roles with the peer's maximum permitted role ceiling and with the roles in its signed token. The name of the peer is the subject of that token.
@@ -22,7 +22,7 @@
 1. All child chunks MUST use deterministic SHA-256 content-addressable IDs (`chk_<hash>`) so re-ingestion is 100% idempotent with zero duplicate vector poisoning.
 2. Chunking MUST preserve Markdown tables, fenced code blocks (never mistaking `#` comments inside code fences for Markdown headers), Python AST / polyglot symbol names, and parent-child context windows.
 3. Change Data Capture (`POST /ingest/cdc`) MUST supersede prior document versions cleanly and evict stale semantic cache entries. Old versions are only kept if the operator turns on `DOCUMENT_HISTORY`. Even then, they MUST NOT change the answer to a normal question.
-4. An erased or replaced document MUST NOT come back. Every erasure MUST reach the copy in Milvus (`backend/app/retrieval/milvus_copy.py`), and one that Milvus could not do MUST be noted on disk and repeated.
+4. An erased or replaced document MUST NOT come back. Every erasure MUST reach the copy in Milvus (`backend/app/retrieval/milvus_copy.py`), and one that Milvus could not do MUST be noted on disk and repeated. More than one API process MUST only run with `PASSAGES_IN=milvus`, because otherwise the others still hold an erased document. A saved answer MUST NOT be shown if a passage behind it is gone.
 
 ## Article IV — Zero Trust, Secret Hygiene & Tamper-Evident Auditing
 1. Internal service-to-service tokens (`backend/app/security/zero_trust.py`) MUST be short-lived (`ttl_sec <= 300s`), signed (HS256), audience-checked, and protected against replay via a one-time `jti` cache.

@@ -17,7 +17,7 @@ import time
 from typing import Optional
 from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 from app import __version__
 from app.a2a.server import a2a_manager, build_agent_card
@@ -89,6 +89,7 @@ from app.security.zero_trust import MCP_AUDIENCE
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.explain import ExplainRequest, explain_search
 from app.retrieval.hybrid import model_move, retrieval_engine
+from app.retrieval.milvus_copy import StoreDown
 from app.retrieval.model_move import MoveRefused
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.semantic_cache import semantic_cache
@@ -132,6 +133,12 @@ app = FastAPI(
 app.add_middleware(APIGatewayMiddleware)
 app.add_middleware(ServiceGoals)
 app.add_route("/mcp", mcp_endpoint, include_in_schema=False)
+
+
+@app.exception_handler(StoreDown)
+def the_documents_are_out_of_reach(request: Request, error: StoreDown) -> JSONResponse:
+    """With PASSAGES_IN=milvus, the lists of documents and every change need Milvus."""
+    return JSONResponse(status_code=503, content={"detail": str(error)}, headers={"Retry-After": str(RETRY_AFTER_S)})
 
 
 @app.post("/discovery/register", dependencies=[Depends(operator)])
@@ -196,6 +203,8 @@ def ingest_document(doc: DocumentInput, who: Caller = Depends(writer)):
         return ingestion_pipeline.ingest(doc, added_by=who.roles)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except StoreDown:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
 
@@ -384,6 +393,8 @@ def ingest_pdf_document(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except StoreDown:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"PDF ingestion failed: {exc}") from exc
 
@@ -399,6 +410,8 @@ def ingest_cdc_webhook(event: CDCEventRequest, who: Caller = Depends(writer)):
         return ingestion_pipeline.process_cdc_event(event, added_by=who.roles)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except StoreDown:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"CDC event processing failed: {exc}") from exc
 
@@ -442,6 +455,8 @@ def ingest_sample_corpus(strategy: str = "parent_child"):
     """Seeds the built-in Enterprise Architecture & Governance sample corpus."""
     try:
         return ingestion_pipeline.ingest_sample_corpus(strategy=strategy)
+    except StoreDown:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Sample ingestion failed: {exc}") from exc
 
@@ -556,6 +571,8 @@ def query_structured_taxonomy(req: StructuredQueryRequest, who: Caller = Depends
     req = within_rights(req, who)
     try:
         return execute_structured_taxonomy_query(req)
+    except StoreDown:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Structured query failed: {exc}") from exc
 
@@ -644,6 +661,8 @@ def orchestrate_specialist_subagents(req: OrchestrateRequest, who: Caller = Depe
     req = within_rights(req, who)
     try:
         return supervisor_orchestrator.orchestrate(req)
+    except StoreDown:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Multi-agent orchestration failed: {exc}") from exc
 

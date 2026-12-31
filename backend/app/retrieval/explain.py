@@ -154,13 +154,7 @@ def explain_search(
     returned = engine.retrieve(
         [query], mode=mode, top_k=top_k, tenant_id=tenant_id, user_roles=user_roles, watch=watch
     )
-    # Only what the search itself was allowed to see, and only if nobody erased or changed it in the meantime
-    asked = {
-        cid: record
-        for cid, record in watch.authorized.items()
-        if (cid == passage_id or (document_id and record.doc_id == document_id))
-        and engine.is_unchanged(record)
-    }
+    asked = engine.asked_for(watch.authorized, tenant_id, user_roles, passage_id, document_id)
     if not asked:
         return None
 
