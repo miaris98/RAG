@@ -504,7 +504,7 @@ Each section covers one phase of the upgrade. In Phase 1, other AI graders check
 
 ## Specification 003: More Traffic
 
-Steps 1 to 4 of 6 are done. Two processes find the same documents, but they are not safe yet.
+Steps 1 to 5 of 6 are done. Two processes find the same documents and share what safety needs. Putting them behind one address comes next.
 
 ### 1. Your search was too slow. What did you do?
 
@@ -548,7 +548,7 @@ Steps 1 to 4 of 6 are done. Two processes find the same documents, but they are 
 
 **Evidence:** [shared.py](../backend/app/retrieval/shared.py), [test_shared_search.py](../backend/tests/test_shared_search.py), [test_two_processes.py](../backend/tests/test_two_processes.py)
 
-**Likely follow-up:** *Is it safe to start two now?* Not yet. The one-time tokens, the rate limit, the audit log and the jobs still belong to one process. Tests show each of these faults, and they are marked as expected until they are repaired.
+**Likely follow-up:** *Is it safe to start two with only this?* No. The one-time tokens, the rate limit, the audit log and the jobs belonged to one process as well. The app refuses to start two without a shared Redis, see question 8.
 
 ### 7. Your new version missed its own goal. What did you do?
 
@@ -557,3 +557,19 @@ Steps 1 to 4 of 6 are done. Two processes find the same documents, but they are 
 **Evidence:** [shared-search-dev.md](../evals/reports/shared-search-dev.md), [shared_study.py](../scripts/shared_study.py)
 
 **Likely follow-up:** *How would you find out if the graph is worth it?* With more questions. 48 can only show large differences, and one question decides here. I would not tune the graph for that one question.
+
+### 8. What must two processes share, and what happens if the shared store is down?
+
+**Answer:** "Everything that one process knows and another one must not forget: used one-time tokens, the rate limit, saved answers, the audit log and the jobs. I put them into Redis, behind one small module. Without a Redis address, the same code uses the memory, so one process needs nothing new. The harder question was what to do when Redis is down, and the answer is different for each thing. A one-time token is refused, because safety comes first. The rate limit goes on in each process, because a limit that is a bit too high does less harm than no service. The answer cache is just empty. And an erasure fails before it begins, so that nobody is told that a text is gone when it is not."
+
+**Evidence:** [shared_state.py](../backend/app/shared_state.py), [test_shared_between_processes.py](../backend/tests/test_shared_between_processes.py), [test_two_processes.py](../backend/tests/test_two_processes.py), [shared-state.md](../evals/reports/shared-state.md)
+
+**Likely follow-up:** *Is Redis not a new single point of failure?* Yes. Without it, most requests get a 503. Here that is one laptop. In production I would use a second Redis that takes over.
+
+### 9. What got harder when the data moved out of the process?
+
+**Answer:** "A restart used to clean up for me. In memory, a crash in the middle of an erasure also deleted the saved answers that quoted the document. In Redis they stay, and the document is already gone, so a second try would find nothing to erase. So the app now notes every erasure first and crosses it out at the end. The next start, or the moment when Redis is back, finishes what is still noted. The second surprise was the cache: after an update of the code or a prompt, people would still get answers of the old version. So each saved answer carries a fingerprint of the code and the settings. I found both by asking for each store what a restart used to do."
+
+**Evidence:** `finish_erasures` in [erasure.py](../backend/app/data/erasure.py), `behind_the_answers` in [semantic_cache.py](../backend/app/retrieval/semantic_cache.py), `test_if_the_program_ends_during_an_erasure_the_next_start_finishes_it` in [test_shared_between_processes.py](../backend/tests/test_shared_between_processes.py)
+
+**Likely follow-up:** *Is the text really gone from the disk of Redis?* Redis writes every change to the end of a file, so an erased text is still in it. After each erasure, the app asks Redis to write that file anew. The check with a real Redis searches the file for the word.

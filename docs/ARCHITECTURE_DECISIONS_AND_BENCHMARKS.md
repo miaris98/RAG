@@ -104,7 +104,7 @@ Scaling the corpus from 3 sample documents to **103 documents (`322` chunks)** i
 ### B. Zero Trust Short-Lived Service JWTs & Secrets Hygiene (`backend/app/security/zero_trust.py`)
 - **Design:** Pure-stdlib HS256 JWTs (`ttl_sec <= 300s`, `iss`, `aud`, `roles`, `jti`), one-time `jti` replay cache, per-service secret allow-lists, and automatic `redact_secrets()` inside `TamperEvidentAuditLogger`.
 - **Measured Result:** Token issuance + `200` verification + `401` replay rejection completed in **`33.79 ms`** roundtrip.
-- **Tradeoff:** Pure-stdlib HS256 avoids heavy crypto/Vault dependencies for local runs; production multi-replica deployments should swap to asymmetric RS256/EdDSA + external Vault/Redis `jti` store.
+- **Tradeoff:** Pure-stdlib HS256 avoids heavy crypto/Vault dependencies for local runs; with `REDIS_URL` all processes share the used `jti`. Production deployments should swap to asymmetric RS256/EdDSA and an external Vault.
 
 ### C. GDPR Article 17 & Tamper-Evident SHA-256 Audit Ledger (`backend/app/guardrails/audit.py`)
 - **Design:** `DELETE /documents/{doc_id}` surgically removes vectors, BM25 tokens, Knowledge Graph edges, Semantic Cache entries, and CQRS projections, then appends a hash-chained `gdpr_article17_erasure` event (`prev_hash -> event_hash`).

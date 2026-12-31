@@ -91,7 +91,7 @@ A local SQLite file (`AGENT_SESSIONS_DB`, ignored by git) holds the LangGraph ch
 Each event logged via `audit_logger.log_event(...)` passes `summary` through:
 1. `guardrails.sanitize_text(summary, redact_pii=True, block_injections=True)`
 2. `secrets_provider.redact_secrets(clean_summary)` (scrubs JWTs, API key patterns, and registered managed secrets)
-3. Canonical JSON SHA-256 hashing linked to `prev_hash` (`0 * 64` genesis hash). `audit_logger.verify_chain()` recomputes all hashes end-to-end.
+3. Canonical JSON SHA-256 hashing linked to `prev_hash` (`0 * 64` genesis hash). With `REDIS_URL`, all processes write one chain in Redis, otherwise it is in the memory. `audit_logger.verify_chain()` recomputes all hashes end-to-end.
 
 ---
 

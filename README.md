@@ -28,6 +28,8 @@ flowchart LR
     API --> Graph["Cyclic LangGraph\n(Router -> CRAG -> Self-RAG)"]
     Graph --> Ret["Tri-Modal Retrieval\n(Milvus + BM25 + Entity Graph\n-> RRF -> Cross-Encoder)"]
     API --> Audit["SHA-256 Audit Ledger\n& GDPR Art. 17 Erasure"]
+    Cache --> Redis[("Redis\n(what all processes share)")]
+    Audit --> Redis
     API --> Obs["Distributed Traces\n(Langfuse) & /metrics/prometheus"]
     Obs --> Prom["Prometheus (:9091)"] --> Graf["Grafana (:3000)"]
 ```
@@ -37,9 +39,11 @@ flowchart LR
 Found by a code review in December 2026 and not fixed yet. Where another section of this README says otherwise, this list is correct.
 
 - **By default, every API process holds all passages in its memory,** and only the search by meaning runs in Milvus. So the memory of one process limits the size of the corpus. With `PASSAGES_IN=milvus`, the process holds no passages, and any number of processes finds the same. But that way has no entity graph, no correction of typing errors, no questions about an earlier date and no move to another embedding model. It found 0.719 of the evidence instead of 0.740, so it misses the goal that was set before ([measured](evals/reports/shared-search-dev.md)).
-- **One API process takes about 4 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). At 6 per second only 35 % are in time. A second process finds the same documents with `PASSAGES_IN=milvus`, but it is not safe yet: a one-time token works once in each process, and each has its own audit log and rate limit ([specification 003](specs/003-scale-out/spec.md)).
+- **One API process takes about 4 searches per second** on a laptop, if each answer must come within 2 seconds ([measured](evals/reports/load-test.md)). At 6 per second only 35 % are in time. Several processes work with `PASSAGES_IN=milvus` and `REDIS_URL`. That they also take more searches is not measured yet ([specification 003](specs/003-scale-out/spec.md)).
+- **Several processes do not share everything.** Each one has its own drift windows, feature flags, chaos tests, list of services, circuit breakers, list of near duplicates, and number of questions that may use the language model at the same time. Agent sessions and A/B tests are in SQLite files, so all processes must run on one computer. If a process dies, its running jobs stay "processing" for ever.
+- **Without Redis, a restart loses the audit log,** the jobs, the conversations and the list of used tokens. That is the case if you start the app without Docker and set no `REDIS_URL`. With Redis they stay, but the audit log always keeps only the newest 2,000 events. Whoever can write into Redis can also compute the whole chain again.
 - **Questions in everyday words find much less.** For 572 generated questions of this kind, the first searches found 0.56 of the evidence, and 0.90 for questions in the words of the documents ([measured](evals/reports/last-step.md)).
-- **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. Milvus removes the bytes from its files only later. Backups, logs of other programs and what was already sent to Langfuse are not covered. The audit log keeps the title.
+- **Erasing has limits.** It covers every store of the app and the copy in Milvus. If Milvus is down, it is done as soon as Milvus is back. If Redis goes away in the middle, the rest follows when it is back. Milvus removes the bytes from its files only later. Backups, logs of other programs and what was already sent to Langfuse are not covered. The audit log keeps the title.
 - **Milvus does not hold every document.** One that was added while Milvus was down is stored later, but it is lost if the app restarts before that. A passage with a title, source or section over 1,024 bytes, or with a comma in the name of a role, is only in memory. With `PASSAGES_IN=milvus`, the app refuses such documents, and it takes no new ones while Milvus is down.
 - **There is no login for people.** The API takes tenant and roles only from a signed token, but whoever holds the signing key can sign any role. The web UI signs for whoever opens it, so it and all containers are open to your own computer only.
 - **The audit log does not say who added a document.** It holds the tenant and the roles of the document, but not the name in the token. For erasures it holds the name.
@@ -131,7 +135,7 @@ $env:BACKEND_URL = "http://127.0.0.1:8000"
 ```
 
 ### Option B — Full Docker Compose Stack (Includes Milvus, RabbitMQ, Ollama, Prometheus, Grafana, MinIO, Attu)
-Make sure **Docker Desktop** is running, then start all 10 containers:
+Make sure **Docker Desktop** is running, then start all 11 containers:
 ```powershell
 docker-compose up -d --build
 ```
@@ -350,7 +354,7 @@ The API measures these while it runs. Prometheus and Grafana show them:
 | Tokens, which stand for the cost of a local model | `rag_llm_tokens_total` |
 | Answers that an LLM judge calls supported, from a random sample | `rag_judge_answers_total` |
 
-- **Alerts about the app itself:** They fire if the API does not answer for 2 minutes, if Milvus is gone, if a restart would lose passages, if an erasure waits for an hour, if the language model keeps failing, or if somebody changed the audit log. The [runbook](specs/001-staff-rag-platform/operations-runbook.md) says what to do for every alert.
+- **Alerts about the app itself:** They fire if the API does not answer for 2 minutes, if Milvus or Redis is gone, if a restart would lose passages, if an erasure waits for an hour, if the language model keeps failing, or if somebody changed the audit log. The [runbook](specs/001-staff-rag-platform/operations-runbook.md) says what to do for every alert.
 - **Alerts about the quality:** Each one fires after 5 minutes. See [http://localhost:9091/alerts](http://localhost:9091/alerts).
   - `RagInputDrift`: the drift is above 0.25.
   - `RagRefusalsRise`: the share of refusals is more than 15 points above that of the first 200 answers.
@@ -385,6 +389,8 @@ Two options are chosen for each document when it is added, and both start switch
 | `enable_late_chunking` | Mixes the vector of the beginning of the document into the vector of each passage | It made [no clear difference](evals/reports/late-chunking-vs-baseline-dev-retrieval.md) |
 
 `PASSAGES_IN` says where the passages are. With `memory` (the default), one API process holds them all, and Milvus has a copy. With `milvus`, only Milvus holds them. Then the first searches take 42 ms instead of 64 ms, and the process needs 140 MB less with 5,160 passages ([measured](evals/reports/shared-search-dev.md)). What this way cannot do is in the [Known Gaps](#known-gaps). The app refuses to start several processes (`WEB_CONCURRENCY`) with `memory`.
+
+`REDIS_URL` says where the app keeps what all its processes must know: used tokens, the rate limit, saved answers, the audit log, jobs, conversations, traces and ratings. Docker Compose starts a Redis for it. Without this setting, all of it is in the memory of the one process, and the app refuses to start several. If Redis does not answer, the app says so with a `503`: it cannot check a one-time token or write the audit log ([measured](evals/reports/shared-state.md)).
 
 Answers are saved for the next person with the same question and rights. `CACHE_MAX_AGE_HOURS` (24) limits how long. An answer that was made while the language model or Milvus was down is not saved.
 
@@ -455,6 +461,7 @@ RAG/
 ├── backend/
 │   ├── app/
 │   │   ├── config.py              # Environment-backed settings
+│   │   ├── shared_state.py        # What all API processes must know: in the memory, or in Redis
 │   │   ├── models.py              # Pydantic contracts (RBAC, CitationItem, PipelineTrace, Eval, P4 Microservices)
 │   │   ├── data/                  # P4.3 Saga Pattern compensating rollbacks, CQRS read model & DB-per-Service boundaries
 │   │   ├── gateway/               # P4.2 Dynamic Service Discovery Registry & API Gateway rate-limit/security middleware
@@ -484,6 +491,7 @@ RAG/
 ├── scripts/experiment.py          # Plan and read A/B tests, simulations
 ├── scripts/load_test.py           # How many searches per second one API process can take
 ├── scripts/milvus_check.py        # Checks a new Milvus version for known faults
+├── scripts/redis_check.py         # What Redis costs, and what happens if it hangs or ends
 ├── scripts/move_milvus.py         # Copies all documents from an old Milvus into a new one
 ├── scripts/shared_study.py        # Compares the search in memory with the one that only uses Milvus
 ├── scripts/search_study.py        # Smaller vectors, learned weights, typos, and other search models

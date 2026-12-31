@@ -2,7 +2,7 @@
 
 > **Spec-Kit Artifact:** `specs/003-scale-out/spec.md`. **How:** [plan.md](plan.md). **Progress:** [tasks.md](tasks.md).
 >
-> **Status: planned on 2026-12-29. Steps 1 to 4 are done, steps 5 and 6 are not started. SC-5 is missed by the search without a memory, so it is not the default ([results](../../docs/BASELINE.md#specification-003-a-search-without-a-memory)).** The problem below describes the app before step 2. One process now takes about 4 searches per second ([results](../../docs/BASELINE.md#specification-003-a-faster-reranker)).
+> **Status: planned on 2026-12-29. Steps 1 to 5 are done, step 6 is not started. SC-5 is missed by the search without a memory, so it is not the default ([results](../../docs/BASELINE.md#specification-003-a-search-without-a-memory)).** Two processes share everything that safety needs ([results](../../docs/BASELINE.md#specification-003-what-the-processes-share)). The problem below describes the app before step 2. One process now takes about 4 searches per second ([results](../../docs/BASELINE.md#specification-003-a-faster-reranker)).
 
 ## Problem
 

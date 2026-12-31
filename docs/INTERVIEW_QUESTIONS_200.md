@@ -300,7 +300,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q135. How does the gateway rate limiter work?** A per-client sliding-window log allows 600 requests per 60 seconds. Extra requests get HTTP 429, with `Retry-After` computed from the oldest entry in the window.
 
-- **Q136. What is the limit of the in-memory rate limiter?** Its state is per process. With three replicas, each one allows its own 600 requests a minute, so a shared store such as Redis is needed for a global limit. **[Gap]**
+- **Q136. What is the limit of the in-memory rate limiter?** Its state is per process. With three replicas, each one allows its own 600 requests a minute. With `REDIS_URL`, all of them count in one sliding window in Redis. If Redis is down, each one counts for itself again, because a limit that is too high for a moment is better than no service. Behind a load balancer, all users would still share one address. **[Gap]**
 
 - **Q137. What does service discovery do?** `ServiceRegistry` stores instances with TTL heartbeats, prunes expired ones, and resolves a service name to an instance. It is seeded with local defaults and held in memory.
 
@@ -342,7 +342,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q154. How does the audit ledger work?** `TamperEvidentAuditLogger` hashes each event's canonical JSON together with the previous event's hash, so changing any earlier event breaks the chain. `verify_chain` recomputes every hash to check it.
 
-- **Q155. What are the limits of the audit ledger?** It is in memory, lost on restart, and capped at 2000 events with FIFO eviction. `verify_chain` starts at the oldest retained event, so truncating old events goes undetected, and with no external anchor the chain can be rebuilt. **[Gap]**
+- **Q155. What are the limits of the audit ledger?** It keeps the newest 2,000 events. With `REDIS_URL` it survives a restart, and all processes write one chain. Without it, the log is in memory. `verify_chain` notices a changed, missing or removed newest event, but it starts at the oldest one that is left, so nobody sees if old ones were cut off. With no anchor outside, whoever can write there can rebuild the chain. **[Gap]**
 
 - **Q156. What does `DELETE /documents/{doc_id}` erase?** It removes the document from retrieval (dense map, BM25, entity graph), the semantic cache, the CQRS read model, traces, conversations, job results, tasks of other agents, and every saved agent session that read or wrote it, then appends a `gdpr_article17_erasure` audit event. The API, the MCP tool, and the agent share one function, `erase_document`.
 
@@ -366,7 +366,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q164. What is the CQRS read model?** `CQRSReadProjection` keeps a precomputed snapshot (document titles, sources, tenants, and chunk counts) that writes update and reads serve without touching the write stores.
 
-- **Q165. What does "database per service" mean in this project?** `data/cqrs.py` holds a declarative list of service-to-store boundaries. It documents the target design, while the services still share one process and in-memory state. **[Gap]**
+- **Q165. What does "database per service" mean in this project?** `data/cqrs.py` holds a declarative list of service-to-store boundaries. It documents the target design, while the services still share one process, and one Redis if `REDIS_URL` is set. **[Gap]**
 
 - **Q166. What are the specialist subagents?** Four specialists (retrieval, SQL-ops, compliance, web research), each with a declared list of tools. `SupervisorOrchestrator` fans requests out through a `ThreadPoolExecutor` capped at three workers. They are fixed functions, not agents that choose their steps. The tool-calling agent in `tool_agent.py` does that.
 
@@ -374,7 +374,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q168. What is A2A here?** Google's Agent-to-Agent protocol: `/.well-known/agent.json` publishes an agent card, and `POST /a2a` handles JSON-RPC 2.0 task calls (send, get, cancel) with SSE streaming.
 
-- **Q169. How is the A2A task store bounded?** `A2ATaskManager` keeps at most 500 tasks in memory and drops the oldest. The store does not survive a restart.
+- **Q169. How is the A2A task store bounded?** `A2ATaskManager` keeps at most 500 tasks. If there are more, the peer with the most loses its oldest one. The store survives a restart only with `REDIS_URL`.
 
 - **Q170. What does the MCP server expose?** `backend/mcp_server.py` uses the official SDK, over HTTP and stdio, with five tools: hybrid retrieval, a read-only SQL query, taxonomy classification, and adding or erasing a document. Roles come from the connection and never from an argument. The two writing tools need a write role and a confirmation.
 
@@ -396,13 +396,13 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q179. What is the Spec-Kit folder for?** `specs/001-staff-rag-platform` holds the spec, plan, data model, API contracts, and runbook, and `.specify/memory` holds the constitution with the invariants. A test (`test_docs_spec_kit_completeness`) checks those documents exist.
 
-- **Q180. How would you take this to real traffic?** Move the in-memory state (cache, audit, flags, rate limits, JWT replay) to Redis and PostgreSQL, move the keyword search and the texts out of the API process as the dense search already is, add a login that issues the tokens, then scale replicas behind the HPA.
+- **Q180. How would you take this to real traffic?** The app can already keep its shared state (cache, audit, jobs, rate limits, JWT replay) in Redis, and its passages and keyword search in Milvus. Still missing are the flags, the agent sessions in PostgreSQL instead of SQLite, a second Redis that takes over, and a login that issues the tokens, then scale replicas behind the HPA.
 
 ---
 
 ## 10. Known Gaps, Tradeoffs & Critique
 
-- **Q181. What is the most important correctness gap?** Each API process has its own BM25 index, entity graph and list of passages. With two processes, a document added by one is not found by the other until it restarts. `PASSAGES_IN=milvus` repairs that, but it is not the default, because it has no entity graph and could not rule out a loss of evidence ([report](../evals/reports/shared-search-dev.md)). **[Gap]**
+- **Q181. What is the most important correctness gap?** Each API process has its own BM25 index, entity graph and list of passages. With two processes, a document added by one is not found by the other until it restarts. `PASSAGES_IN=milvus` with `REDIS_URL` repairs that, but it is not the default, because it has no entity graph and could not rule out a loss of evidence ([report](../evals/reports/shared-search-dev.md)). **[Gap]**
 
 - **Q182. Where do the docs overstate the dense path?** It does not any more. Until December 2026 the docs said "Milvus dense search" while a Python loop did the work. I moved the search instead of the wording. Now the web UI shows for each question where the dense search ran.
 
@@ -412,7 +412,7 @@ Built from the `backend/` source, `docs/`, `specs/`, and `graphify-out/` at comm
 
 - **Q185. What is wrong with the semantic cache key?** The scope covers tenant, roles, retrieval mode, the web flag, and the variant of an A/B test, but not `top_k`, self-RAG, guardrails, or the fusion weights. A cached answer can be served for a request with different settings. **[Gap]** What does work: an answer from an outage is never saved, and none is older than 24 hours.
 
-- **Q186. What is the biggest architectural limit?** Most state is in-process (cache, audit, discovery, flags, rate limits, JWT replay, BM25, graph, drift windows), and agent sessions and A/B tests are in local SQLite files. Horizontal scaling breaks correctness, not just performance. With `PASSAGES_IN=milvus`, BM25 and the passages are out of the process, and the rest is planned. **[Gap]**
+- **Q186. What is the biggest architectural limit?** By default, most state is in the process, so a second one breaks correctness and not just performance. With `PASSAGES_IN=milvus` and `REDIS_URL`, the passages, the cache, the audit log, the rate limit and the used tokens are outside, and two processes pass the same tests as one. Discovery, flags and drift windows stay in the process, and agent sessions and A/B tests are in SQLite files, so all processes must run on one computer. **[Gap]**
 
 - **Q187. How would you test the tamper-evidence claim?** Modify one stored event, then truncate the oldest events, and run `verify_chain`. The modification is caught, but truncation is not, and rebuilding the chain from scratch shows why an external anchor is needed.
 

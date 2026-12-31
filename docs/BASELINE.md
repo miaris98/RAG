@@ -859,7 +859,33 @@ Step 4 of [specification 003](../specs/003-scale-out/spec.md). With `PASSAGES_IN
 - **Our own index had a fault.** The scores of Milvus differed from ours by up to 0.6 %. The reason was not Milvus: we counted a passage twice if a document repeats it.
 - **The first version with words and vectors in one collection did not use Milvus at all.** Milvus wants to know which of the two fields it should search, and refused every question. The app went on with its memory, so the results looked right. Only a run with the real server showed it. The stand-in in the tests is now as strict.
 - **Reading got slow while another program stored documents:** 156 ms for one search. In Milvus 3, another kind of read (`Strong`) takes 23 ms and also sees what other processes wrote. In 2.3 it was the other way round.
-- **A second process is still not safe.** Five faults are left for step 5, such as a one-time token that works once in each process.
+- **A second process was still not safe.** Five faults were left for step 5, such as a one-time token that worked once in each process.
+
+## Specification 003: What the Processes Share
+
+Step 5 of [specification 003](../specs/003-scale-out/spec.md). With `REDIS_URL`, all API processes keep used tokens, the rate limit, saved answers, the audit log, jobs, conversations, traces and ratings in one Redis ([report](../evals/reports/shared-state.md)). Two real processes ran against a real Milvus 3.0.8 and a real Redis 8.12.2 (`test_two_processes.py`).
+
+| With two processes | Before | Now |
+| :-- | :-- | :-- |
+| A stolen one-time token | works once in each | works once |
+| Allowed requests per minute | twice the limit | the limit |
+| A new document in one process | old answers stay in the other for up to a day | they are cleared in both |
+| Audit log | two chains, none has everything | one chain |
+| A job that the other process started | `404` | the answer |
+| After a restart | tokens, jobs and audit log are lost | nothing is lost |
+
+- **The price is about 14 ms for each question** with everything in Redis, and 10 MB of memory for Redis. Most of it is the look through 256 saved answers: 22 ms instead of 12.
+- **An erased text is gone from the file of Redis** after 0.1 seconds. The app asks Redis to write the file anew after each erasure.
+- **If Redis hangs,** the first request waits for 4 seconds, and the next ones get their `503` at once. The app used Redis again 2 seconds after it was back.
+- **One process needs nothing new.** Without `REDIS_URL`, everything stays in the memory. The erasure tests run both ways.
+
+**What did not work**
+
+- **An erasure could stop halfway for ever.** If Redis went away or the app crashed after the document was gone, a second try answered "does not exist", and the texts that quote it stayed. Before, they were in the memory and ended with the process. Now each erasure is noted first, and the app finishes it at the next start or when Redis is back.
+- **An erasure from another program would have missed six of seven stores.** They only register when they are loaded, and the MCP server over stdio does not load them. The check with the real Redis showed it, because the erased word stayed in the file.
+- **The audit log gave every event after the 2,000th the same number,** 2,001. It has always done that. Now the numbers go on.
+- **A crash that I had added myself:** if somebody erased everything in the moment when a document had just been added, the request failed. One of the older tests with parallel requests found it.
+- **Not everything is shared.** Drift windows, feature flags and the list of services still belong to one process. More searches per second with two processes are not measured yet, that is step 6.
 
 ## No evidence, no answer
 

@@ -33,10 +33,10 @@ A task is ticked when its test passes, its number is measured and it is committe
 
 ## Step 5: What the processes must share
 
-- [ ] **S16** Shares the used one-time tokens and the rate limit
-- [ ] **S17** Shares the answer cache, and an erasure waits until it is clean. A new document must also clear the related answers of the other processes
-- [ ] **S18** Gives the audit log one chain for all processes
-- [ ] **S19** Shares jobs, ratings, and the snapshot of the documents
+- [x] **S16** Shares the used one-time tokens and the rate limit. Without Redis, a one-time token is refused, and each process counts for itself (`test_shared_between_processes.py`, `test_two_processes.py`)
+- [x] **S17** Shares the answer cache, and an erasure waits until it is clean. A new document also clears the related answers of the other processes (`test_shared_between_processes.py`, `test_two_processes.py`)
+- [x] **S18** Gives the audit log one chain for all processes (`test_shared_between_processes.py`, `test_two_processes.py`)
+- [x] **S19** Shares jobs, ratings, and the snapshot of the documents. Traces, conversations and the tasks of other agents too, because an erasure must reach them (`test_shared_state.py`, `test_erasure_everywhere.py`)
 
 ## Step 6: Two processes
 

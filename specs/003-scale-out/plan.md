@@ -77,6 +77,8 @@ Used tokens, the rate limit and the answer cache go into one shared store. Redis
 
 The audit log needs one writer, so that there is one chain. Jobs, ratings and traces come after that.
 
+**Result:** Everything is in Redis, also the audit log, with one chain for all ([report](../../evals/reports/shared-state.md)). One module holds it, and without `REDIS_URL` it uses the memory as before, so one process needs nothing new. Texts in Redis outlive the process, and that made two new rules necessary: a saved answer notes the code and the settings it was made with, and an erasure is noted before it begins and finished after a crash.
+
 ### Step 6: Two processes
 
 A small load balancer in front of two API processes. Then all tests from step 1, the load test, and one process is stopped in the middle of the load.
