@@ -108,6 +108,117 @@ def test_without_redis_each_process_counts_for_itself(redis_gone):
     assert [limiter.allow("a")[0] for _ in range(3)] == [True, True, False]
 
 
+# --- the answer cache ---
+
+ASKED = {"tenant_id": "default", "user_roles": ["public"], "retrieval_mode": "dense", "enable_web_search": False}
+SOUP = "The canteen serves soup on Tuesdays."
+
+
+def keep(cache, question="When is there soup?", answer="On Tuesdays.", documents=("d1",), **more):
+    payload = {"answer": answer, "tools": ["search"], "trace": {"citations": [{"doc_id": "d1", "chunk_id": "c1"}]}}
+    cache.store(question, **ASKED, response_payload=payload, doc_ids=set(documents), **more)
+
+
+def arrives(cache, text, roles=("public",)):
+    embedder = ModelRegistry.get_embeddings()
+    return cache.document_arrived("default", roles, [text], np.asarray(embedder.embed_documents([text])), embedder)
+
+
+@pytest.fixture
+def caches(redis_used):
+    return SemanticQueryCache(), SemanticQueryCache()
+
+
+def test_an_answer_that_one_process_saved_is_found_by_the_other(caches):
+    first, second = caches
+    keep(first)
+    found = second.lookup("when is there SOUP?", **ASKED)
+    assert found["answer"] == "On Tuesdays." and found["cache_similarity"] == 1.0 and found["trace"]["citations"][0]["doc_id"] == "d1"
+    assert second.lookup("When is there soup", **ASKED)["cache_similarity"] > 0.92, "also in slightly other words"
+    for other in ({"user_roles": ["law"]}, {"tenant_id": "other"}, {"retrieval_mode": "sparse"}, {"enable_web_search": True}):
+        assert second.lookup("When is there soup?", **{**ASKED, **other}) is None
+    assert first.stats()["cached_entries"] == 1 and (second.stats()["hits"], second.stats()["misses"]) == (2, 4)
+
+
+def test_an_erasure_and_a_new_document_clear_the_answers_of_all(caches):
+    first, second = caches
+    keep(first)
+    keep(first, "Where is the key?", "Under the pot.", documents=["d2"])
+    assert second.invalidate_by_doc_id("d2") == 1 and first.lookup("Where is the key?", **ASKED) is None
+    assert arrives(second, "Parking is free.", roles=["law"]) == 0, "nobody with this answer may read the new document"
+    assert first.lookup("When is there soup?", **ASKED) and arrives(second, SOUP) == 1
+    assert first.lookup("When is there soup?", **ASKED) is None
+
+
+@pytest.mark.parametrize("place", ["memory", "redis"])
+def test_a_document_that_is_erased_right_after_it_arrived_does_no_harm(place, request):
+    """Then the search holds no vector and no model any more. Without them, every answer of these readers has to go."""
+    if place == "redis":
+        request.getfixturevalue("redis_used")
+    cache = SemanticQueryCache()
+    keep(cache)
+    assert cache.document_arrived("default", ["public"], ["Parking is free."], np.empty((0, 0)), None) == 1
+
+
+def test_an_answer_is_not_saved_if_another_process_got_a_document_meanwhile(caches):
+    first, second = caches
+    before = first.arrivals
+    arrives(second, SOUP)
+    keep(first, arrivals=before)
+    assert first.stats()["cached_entries"] == 0
+    keep(first, arrivals=first.arrivals)
+    assert second.stats()["cached_entries"] == 1
+
+
+def test_the_cache_keeps_the_newest_and_nothing_old(redis_used, monkeypatch):
+    cache = SemanticQueryCache(max_entries=2)
+    for number in range(4):
+        keep(cache, f"question number {number}", f"{number}")
+    assert [bool(cache.lookup(f"question number {n}", **ASKED)) for n in (2, 3)] == [True, True] and cache.stats()["cached_entries"] == 2
+    left = redis_used.ask(lambda client: client.keys("rag:answers:item:*"))
+    assert len(left) == 2 and all(redis_used.ask(lambda client: client.ttl(key)) > 0 for key in left)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 25 * 3600)
+    assert cache.lookup("question number 3", **ASKED) is None
+
+
+@pytest.mark.parametrize("changed", ["setting", "code", "prompt"])
+def test_after_an_update_nobody_gets_an_answer_of_the_old_version(caches, monkeypatch, changed):
+    """A restart used to empty the cache. Redis outlives it, and during an update both versions run at the same time."""
+    first, second = caches
+    keep(first)
+    if changed == "setting":
+        monkeypatch.setattr(settings, "relevance_threshold", 0.9)
+    elif changed == "code":
+        monkeypatch.setattr(semantic_cache, "_code", lambda: "another version")
+    else:
+        monkeypatch.setenv("PROMPT_VERSIONS", "agent_rules=v2")
+    assert second.lookup("When is there soup?", **ASKED) is None
+    assert second.invalidate_by_doc_id("d1") == 1, "but an erasure reaches the answers of every version"
+
+
+def test_the_fingerprint_does_not_depend_on_where_the_process_runs(monkeypatch):
+    before = semantic_cache.behind_the_answers()
+    for name, value in (("redis_url", "redis://elsewhere"), ("milvus_host", "elsewhere"), ("erasures_db", "x"), ("llm_api_key", "x")):
+        monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(settings, "agent_write_roles", frozenset(sorted(settings.agent_write_roles, reverse=True)))
+    assert semantic_cache.behind_the_answers() == before
+
+
+def test_without_redis_there_is_no_cache_but_an_erasure_says_that_it_is_not_finished(caches, monkeypatch):
+    first, second = caches
+    keep(first)
+    working = shared_state.connection
+    monkeypatch.setattr(shared_state, "connection", shared_state.Connection("redis://127.0.0.1:1/0"))
+    assert first.lookup("When is there soup?", **ASKED) is None and first.stats()["cached_entries"] is None
+    keep(first, arrivals=first.arrivals)
+    with pytest.raises(StateDown):
+        first.invalidate_by_doc_id("d1")
+    assert arrives(first, SOUP) == 0
+    monkeypatch.setattr(shared_state, "connection", working)
+    assert first.lookup("When is there soup?", **ASKED) is None, "the new document could have changed any answer"
+
+
 # --- the settings ---
 
 
