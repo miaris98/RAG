@@ -30,3 +30,20 @@ def test_evaluation_runs_use_a_fixed_hash_seed():
     import evaluate
 
     assert evaluate.REPEATABLE["PYTHONHASHSEED"] == "0"
+
+
+def test_a_text_that_a_document_repeats_counts_once():
+    """Its passages get the same id. The index held such a passage twice, so its words seemed less rare than they are."""
+    from app.models import ChunkRecord
+    from app.retrieval.hybrid import HybridRetrievalEngine
+
+    names = {"doc_id": "doc_forms", "parent_id": "par_1", "title": "Forms", "source": "forms.pdf", "section": "All"}
+    more = {"chunk_index": 0, "token_estimate": 5, "tenant_id": "forms", "access_roles": ["public"]}
+    texts = [("chk_same", "Sign the penguin form."), ("chk_same", "Sign the penguin form."), ("chk_other", "Close the door.")]
+    engine = HybridRetrievalEngine()
+    chunks = [ChunkRecord(chunk_id=key, content=text, parent_content=text, **names, **more) for key, text in texts]
+    try:
+        assert engine.add_chunks(chunks) == (2, 1)
+        assert engine._index.order == ["chk_same", "chk_other"] and engine.stats()["total_chunks"] == 2
+    finally:
+        engine.delete_by_doc_id("doc_forms")

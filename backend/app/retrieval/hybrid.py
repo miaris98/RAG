@@ -151,7 +151,8 @@ class HybridRetrievalEngine:
                 known = self._chunks_by_id.get(chk.chunk_id)
                 if known and set(known.access_roles) != set(chk.access_roles):
                     raise ValueError("This document exists already with other readers. Erase it before you add it again.")
-            new_chunks = [chk for chk in chunks if chk.chunk_id not in self._chunks_by_id]
+            # A document can repeat a text, and such passages have the same id
+            new_chunks = list({chk.chunk_id: chk for chk in chunks if chk.chunk_id not in self._chunks_by_id}.values())
             skipped = len(chunks) - len(new_chunks)
             if not new_chunks:
                 return 0, skipped
