@@ -268,12 +268,149 @@ def test_without_redis_the_monitoring_still_answers_and_says_why(redis_gone):
     assert "rag_audit_chain_valid 0" not in reply.text, "that would raise the alarm for a changed log"
 
 
+def test_without_redis_no_open_address_fails_with_an_error_of_the_app(redis_gone):
+    """Whoever needs Redis gets a 503. The two that say if the app is alive must not, or a cluster would restart it."""
+    client = TestClient(main.app, raise_server_exceptions=False)
+    paths = [route.path for route in main.app.routes if "GET" in (getattr(route, "methods", None) or ()) and "{" not in route.path]
+    codes = {path: client.get(path).status_code for path in paths}
+    assert codes["/health"] == codes["/health/resilience"] == 200
+    assert not {path: code for path, code in codes.items() if code not in (200, 307, 401, 403, 404, 422, 503)}
+    asked = client.post("/query-stream", json={"text": "When is there soup?", "enable_web_search": False})
+    assert '"event": "error"' in asked.text and "Redis" in asked.text, "a stream has begun with 200, so it must say it itself"
+    message = {"parts": [{"type": "text", "text": "When is there soup?"}]}
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tasks/sendSubscribe", "params": {"id": "t", "message": message}}
+    assert '"code": -32000' in client.post("/a2a", json=call).text
+
+
 def test_the_monitoring_says_if_redis_is_there_or_not_used(redis_used, monkeypatch):
     client = TestClient(main.app)
     assert "\nrag_shared_state_connected 1\n" in client.get("/metrics/prometheus").text
     monkeypatch.setattr(shared_state, "connection", None)
     text = client.get("/metrics/prometheus").text
     assert "rag_shared_state_connected" not in text and "\nrag_audit_chain_valid 1\n" in text
+
+
+# --- erasures that something interrupts ---
+
+
+@pytest.fixture
+def quoted(redis_used):
+    """A document, and a text in Redis that quotes it."""
+    retrieval_engine.clear()
+    doc_id = ingestion_pipeline.ingest(DocumentInput(title="Vault", content="The vault opens with 7431."))["doc_id"]
+    trace_collector._kept.put("t1", {"trace_id": "t1", "query": "7431?", "retrieved_doc_ids": [doc_id]}, documents=[doc_id])
+    yield doc_id
+    retrieval_engine.clear()
+
+
+class Stopped(BaseException):
+    """The program ends."""
+
+
+def is_clean():
+    return trace_collector.get_trace("t1")["query"] == "" and not erasure._begun.keys()
+
+
+def newest_event():
+    event = audit_logger.get_logs(limit=1)["events"][0]
+    return event["event_type"], event["doc_ids"]
+
+
+def test_without_redis_an_erasure_does_not_begin(quoted, monkeypatch):
+    """Otherwise the document would be gone, and the next try would not find what to erase."""
+    with monkeypatch.context() as away:
+        away.setattr(shared_state, "connection", shared_state.Connection("redis://127.0.0.1:1/0"))
+        for erase in (lambda: erasure.erase_document(quoted), erasure.erase_everything):
+            with pytest.raises(StateDown):
+                erase()
+        assert retrieval_engine.all_document_ids() == [quoted]
+    assert erasure.erase_document(quoted)["kept_texts_deleted"]["traces"] == 1 and is_clean()
+
+
+def test_if_redis_goes_away_during_an_erasure_it_is_finished_when_redis_is_back(quoted, redis_used, monkeypatch):
+    erase, working = retrieval_engine.erase_document, redis_used._client
+    gone = shared_state.Connection("redis://127.0.0.1:1/0")._client
+
+    def then_redis_goes(*given):
+        monkeypatch.setattr(redis_used, "_client", gone)
+        return erase(*given)
+
+    monkeypatch.setattr(retrieval_engine, "erase_document", then_redis_goes)
+    with pytest.raises(StateDown):
+        erasure.erase_document(quoted)
+    monkeypatch.setattr(redis_used, "_client", working)
+    monkeypatch.setattr(redis_used, "_next_try", 0.0)
+    assert trace_collector.get_trace("t1")["query"] == "7431?", "the first question after the break finds the text"
+    until = time.monotonic() + 5
+    while not is_clean():
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    assert newest_event() == ("erasure_finished_later", [quoted]), "nobody could write it down at that time"
+
+
+@pytest.mark.parametrize("all_of_it", [False, True])
+def test_if_the_program_ends_during_an_erasure_the_next_start_finishes_it(quoted, monkeypatch, all_of_it):
+    """The texts used to be gone with the process. In Redis they outlive it."""
+
+    def crash(*_):
+        raise Stopped
+
+    with monkeypatch.context() as crashing, pytest.raises(Stopped):
+        crashing.setattr(erasure, "_forget_texts", crash)
+        erasure.erase_everything() if all_of_it else erasure.erase_document(quoted)
+    assert retrieval_engine.all_document_ids() == [] and trace_collector.get_trace("t1")["query"] == "7431?"
+    with TestClient(main.app):
+        assert is_clean() and newest_event() == ("erasure_finished_later", [quoted])
+
+
+def test_an_erasure_that_milvus_finishes_late_does_not_fail_because_of_redis(redis_gone, monkeypatch, capsys):
+    """An error here would look as if Milvus was down. The request itself is in the audit log already."""
+    copy = MilvusCopy.__new__(MilvusCopy)
+    monkeypatch.setattr(copy, "_finish_erasures", lambda client: ["d1"], raising=False)
+    copy._finish_late_erasures(None)
+    assert "audit log" in capsys.readouterr().err
+
+
+def test_an_erasure_from_another_program_reaches_the_same_stores_as_one_from_the_api():
+    """The MCP server over stdio is a process of its own. It does not import the jobs, but in Redis it finds them."""
+    code = "from app.data import erasure, kept_texts; erasure._forget_texts([]); kept_texts.forget_document('d'); " \
+        "print(sorted(kept_texts._stores), sorted(kept_texts._stores_by_person))"
+    backend = Path(main.__file__).parent
+    run = subprocess.run([sys.executable, "-c", code], cwd=backend, env={**os.environ, "PYTHONPATH": "."}, capture_output=True, text=True)
+    assert run.stdout.splitlines()[-1:] == [f"{sorted(kept_texts._stores)} {sorted(kept_texts._stores_by_person)}"], run.stderr[-500:]
+
+
+# --- jobs ---
+
+
+def test_the_worker_goes_on_after_redis_was_away(monkeypatch):
+    """Without an answer to RabbitMQ, the message comes again."""
+    rounds = []
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            rounds.append("closed")
+
+        def channel(self):
+            return SimpleNamespace(
+                queue_declare=lambda **_: None, basic_qos=lambda **_: None, basic_consume=lambda **_: None, start_consuming=self.start
+            )
+
+        def start(self):
+            raise StateDown() if len(rounds) < 2 else Stopped
+
+    pika = SimpleNamespace(
+        ConnectionParameters=lambda **_: None, BlockingConnection=lambda _: Connection(),
+        exceptions=SimpleNamespace(AMQPConnectionError=ConnectionError),
+    )  # fmt: skip
+    monkeypatch.setattr(consumer, "pika", pika)
+    monkeypatch.setattr(consumer.time, "sleep", lambda _: None)
+    with pytest.raises(Stopped):
+        consumer.consume_messages_forever()
+    assert len(rounds) == 3, "each connection is closed, or RabbitMQ would wait for its answer"
 
 
 # --- the settings ---

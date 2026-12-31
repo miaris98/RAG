@@ -2,15 +2,27 @@
 
 An answer can quote a document, so an erasure must reach these stores too (constitution, Article V). Each one keeps the
 ids of the documents behind an answer and registers a function here that forgets a document. They register themselves,
-because most of them import the pipeline, and the erasure cannot import them back.
+because most of them import the pipeline, and the erasure cannot import them back at the top of its file.
 """
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from app.retrieval.hybrid import retrieval_engine
 
+# The API imports all of them anyway. Another program, such as the MCP server over stdio, does not, but if the texts are in
+# Redis, its erasures must reach them too
+STORES = (
+    "app.a2a.server",
+    "app.evaluation.candidates",
+    "app.ingestion.entry_check",
+    "app.memory.conversation",
+    "app.observability.feedback",
+    "app.observability.tracing",
+    "app.worker.consumer",
+)
 _stores: Dict[str, Callable[[str], int]] = {}
 _stores_by_person: Dict[str, Callable[[str, str], int]] = {}
 
@@ -24,12 +36,19 @@ def register(
         _stores_by_person[name] = forget_person
 
 
+def _import_all() -> None:
+    for module in STORES:
+        import_module(module)
+
+
 def forget_document(doc_id: str) -> Dict[str, int]:
     """How many texts each store has deleted."""
+    _import_all()
     return {name: forget(doc_id) for name, forget in _stores.items()}
 
 
 def forget_person(tenant_id: str, subject: str) -> Dict[str, int]:
+    _import_all()
     return {name: forget(tenant_id, subject) for name, forget in _stores_by_person.items()}
 
 

@@ -31,7 +31,7 @@ from app.agent.operations import Caller
 from app.agent.sessions import agent_sessions, person_key
 from app.config import settings
 from app.data import DATABASE_PER_SERVICE_BOUNDARIES, cqrs_read_model, execute_ingestion_saga
-from app.data.erasure import erase_document, erase_everything, erase_person
+from app.data.erasure import erase_document, erase_everything, erase_person, finish_erasures
 from app.evaluation import candidates
 from app.evaluation.benchmark import run_ablation_benchmark
 from app.experiments.assignment import record_outcome
@@ -108,6 +108,7 @@ async def lifespan(app: FastAPI):
     zero_trust_auth.prepare()
     candidates.candidate_store.delete_expired()
     agent_sessions.delete_expired()
+    finish_erasures()
     start_background_worker()
     quality.quality_monitor.enabled = True
     otel.start()

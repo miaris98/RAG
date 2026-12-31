@@ -780,6 +780,8 @@ def stream_query_live(
                     trace_md = format_pipeline_trace_markdown(evt.get("trace"), evt.get("tools", []))
                     trace_id = (evt.get("trace") or {}).get("trace_id")
                     yield f"**Grounded Response (SSE Streamed):**\n\n{evt.get('answer', '')}", trace_md, trace_id
+                elif evt.get("event") == "error":
+                    yield f"There is no answer now. {evt.get('detail', '')}", "_Stream interrupted._", None
     except Exception as exc:
         yield f"SSE Stream Error: {exc}", "_Stream interrupted._", None
 

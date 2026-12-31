@@ -207,7 +207,7 @@ def test_erasing_a_person_also_removes_conversations_and_jobs(monkeypatch):
     assert kept["conversations"] == 1 and kept["jobs"] == 1
     assert client(READER)("GET", f"/get-job/{seen['rita']}").status_code == 404
     assert client(OTHER)("GET", f"/get-job/{seen['olga']}").status_code == 200
-    asked = [turn["query"] for turns in conversation_memory._sessions.values() for turn in turns]
+    asked = [turn["query"] for session in conversation_memory._kept.newest() for turn in session["turns"]]
     assert "I am olga" in asked and "I am rita" not in asked
 
 

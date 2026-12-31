@@ -13,13 +13,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import threading
 import time
 import uuid
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Annotated, Any, Dict, List, Optional, Set, Tuple, TypedDict
-from weakref import WeakValueDictionary
+from typing import Annotated, Any, ContextManager, Dict, List, Optional, Set, Tuple, TypedDict
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
@@ -53,6 +51,7 @@ from app.prompts import in_use, prompt
 from app.resilience import BulkheadRejectedError, bulkhead_registry, chaos_controller, retry_with_backoff
 from app.retrieval.embeddings import ModelRegistry
 from app.retrieval.hybrid import retrieval_engine
+from app.shared_state import one_at_a_time
 
 AGENT_NAME = "tool_agent"  # in the traces
 MAX_REPLY_TOKENS = 700
@@ -525,14 +524,11 @@ def build_agent_graph() -> StateGraph:
 
 
 _builder = build_agent_graph()
-_locks: "WeakValueDictionary[str, threading.Lock]" = WeakValueDictionary()  # one for each session, as long as it is used
-_look_at_locks = threading.Lock()
 
 
-def _one_approval_at_a_time(thread_id: str) -> threading.Lock:
-    """So that two quick clicks do not run an action twice. Other sessions do not wait."""
-    with _look_at_locks:
-        return _locks.setdefault(thread_id, threading.Lock())
+def _one_approval_at_a_time(thread_id: str) -> ContextManager[None]:
+    """So that two quick clicks do not run an action twice, also in two processes. Other sessions do not wait."""
+    return one_at_a_time(f"approval {thread_id}", longest_s=2 * settings.agent_max_seconds + 60)
 
 
 # --- entry points ---

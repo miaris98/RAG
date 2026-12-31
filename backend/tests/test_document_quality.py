@@ -249,7 +249,7 @@ def test_every_way_in_reports_the_findings(api):
         assert {f["kind"] for f in findings} == {"near_duplicate"}, way
         assert original in {f["place"] for f in findings}, way
     assert last_event("saga_document_ingested")["metadata"]["document_check"] == {"near_duplicate": 3}
-    JOBS.pop(job_id)
+    JOBS.delete([job_id])
 
 
 def test_a_new_version_is_not_a_duplicate_of_the_old_one(api):

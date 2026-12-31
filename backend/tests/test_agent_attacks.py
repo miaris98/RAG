@@ -433,7 +433,7 @@ def send(who, task="t1", method="tasks/send", **metadata):
 def peers(documents, model, monkeypatch):  # noqa: F811
     """Without a language model, the answer holds the passages themselves."""
     model(*[ConnectionError("no server")] * 20)
-    monkeypatch.setattr(a2a_manager, "_tasks", {})
+    a2a_manager._tasks.clear()
 
 
 def test_a_peer_cannot_name_itself_in_its_message(peers):
@@ -546,7 +546,7 @@ def test_many_tasks_of_one_peer_do_not_push_out_the_ones_of_another():
     manager._create_or_update_task("important", "submitted", "A long question", ops)
     for number in range(9):
         manager._create_or_update_task(f"spam-{number}", "submitted", "x", {**ops, "peer_agent_id": "anonymous-peer"})
-    assert list(manager._tasks) == ["important", "spam-7", "spam-8"]
+    assert manager._tasks.keys() == ["important", "spam-7", "spam-8"]
     assert manager._task_of("important", Caller("peer-ops-agent"))
 
 

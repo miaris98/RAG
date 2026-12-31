@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from typing import Any, Callable, Dict, List
+
+from app.shared_state import Shelf
 
 
 DATABASE_PER_SERVICE_BOUNDARIES: List[Dict[str, Any]] = [
@@ -36,14 +37,10 @@ DATABASE_PER_SERVICE_BOUNDARIES: List[Dict[str, Any]] = [
 
 
 class CQRSReadProjection:
-    """Lock-free snapshot read model updated by write commands (ingest, CDC, GDPR erasure)."""
+    """Read model updated by write commands (ingest, CDC, GDPR erasure)."""
 
     def __init__(self):
-        self._lock = threading.Lock()
-        self._docs: Dict[str, Dict[str, Any]] = {}
-        self._version: int = 0
-        self._last_updated: float = 0.0
-        self._materialized_snapshot: Dict[str, Any] = self._build_snapshot_unlocked()
+        self._docs = Shelf("documents")
 
     @staticmethod
     def _summary(docs: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -64,13 +61,6 @@ class CQRSReadProjection:
             "documents": docs,
         }
 
-    def _build_snapshot_unlocked(self) -> Dict[str, Any]:
-        return {
-            "projection_version": self._version,
-            "last_projected_at": round(self._last_updated, 3),
-            **self._summary(list(self._docs.values())),
-        }
-
     def project_document_upserted(
         self,
         doc_id: str,
@@ -82,40 +72,28 @@ class CQRSReadProjection:
     ) -> None:
         if not doc_id:
             return
-        with self._lock:
-            self._docs[doc_id] = {
-                "doc_id": doc_id,
-                "title": title,
-                "source": source,
-                "tenant_id": tenant_id,
-                "access_roles": list(access_roles),
-                "chunk_count": int(chunk_count),
-                "projected_at": round(time.time(), 3),
-            }
-            self._version += 1
-            self._last_updated = time.time()
-            self._materialized_snapshot = self._build_snapshot_unlocked()
+        document = {
+            "doc_id": doc_id,
+            "title": title,
+            "source": source,
+            "tenant_id": tenant_id,
+            "access_roles": list(access_roles),
+            "chunk_count": int(chunk_count),
+            "projected_at": round(time.time(), 3),
+        }
+        self._docs.put(doc_id, document)
 
     def remove_document(self, doc_id: str) -> bool:
-        with self._lock:
-            existed = self._docs.pop(doc_id, None) is not None
-            if existed:
-                self._version += 1
-                self._last_updated = time.time()
-                self._materialized_snapshot = self._build_snapshot_unlocked()
-            return existed
+        return bool(self._docs.delete([doc_id]))
 
     def snapshot(self, visible: Callable[[Dict[str, Any]], bool] = lambda document: True) -> Dict[str, Any]:
         """The projection without a scan of the write stores. The lists and the counts cover only visible documents."""
-        now = self._materialized_snapshot
-        return {**now, **self._summary([doc for doc in now["documents"] if visible(doc)])}
+        version, last_updated = self._docs.changes()
+        documents = [doc for doc in reversed(self._docs.newest()) if visible(doc)]
+        return {"projection_version": version, "last_projected_at": round(last_updated, 3), **self._summary(documents)}
 
     def clear(self) -> None:
-        with self._lock:
-            self._docs.clear()
-            self._version = 0
-            self._last_updated = 0.0
-            self._materialized_snapshot = self._build_snapshot_unlocked()
+        self._docs.clear()
 
 
 cqrs_read_model = CQRSReadProjection()

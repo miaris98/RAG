@@ -33,6 +33,7 @@ from app.resilience.time_budget import TimeBudget, budget_for
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.labeled_queries import labeled_query_store
 from app.retrieval.semantic_cache import semantic_cache
+from app.shared_state import OutOfReach
 
 
 def build_rag_state_graph():
@@ -367,8 +368,11 @@ def _run_pipeline(query_input: QueryInput) -> Dict[str, Any]:
 
 def stream_rag_pipeline_sse(query_input: QueryInput) -> Iterator[str]:
     """Yields Server-Sent Events (SSE) for real-time LangGraph node progression and final output."""
-    with otel.streamed_workflow("rag_pipeline") as running:
-        yield from otel.in_steps(running, _stream_pipeline(query_input))
+    try:
+        with otel.streamed_workflow("rag_pipeline") as running:
+            yield from otel.in_steps(running, _stream_pipeline(query_input))
+    except OutOfReach as error:  # the status 200 is already sent
+        yield f"data: {json.dumps({'event': 'error', 'detail': str(error)})}\n\n"
 
 
 def _stream_pipeline(query_input: QueryInput) -> Iterator[str]:

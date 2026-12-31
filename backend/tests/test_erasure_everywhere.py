@@ -2,6 +2,7 @@
 
 A list of stores can forget one. So this test uses every way into the app, erases the document, and then searches the
 whole memory of the process and all of its files for the secret words. A new store that keeps text makes it fail.
+Every test runs twice: once with the memory as the only place, and once with Redis for all that processes share.
 """
 
 import gc
@@ -15,6 +16,7 @@ from langchain_core.messages import AIMessage
 from test_phase2_agent import sessions, small_models  # noqa: F401
 
 import main
+from app import shared_state
 from app.data.erasure import erase_person
 from app.guardrails.audit import audit_logger
 from app.resilience.patterns import llm_circuit_breaker
@@ -88,6 +90,32 @@ def left_on_disk(word, folder):
     return [file.name for file in folder.rglob("*") if file.is_file() and word.lower().encode() in file.read_bytes().lower()]
 
 
+def left_in_redis(word):
+    """Every key that holds the word, in its name or in its value."""
+    if shared_state.connection is None:
+        return []
+    ways = {
+        "string": lambda redis, key: redis.get(key),
+        "hash": lambda redis, key: redis.hgetall(key),
+        "list": lambda redis, key: redis.lrange(key, 0, -1),
+        "zset": lambda redis, key: redis.zrange(key, 0, -1),
+        "none": lambda redis, key: "",  # it ran out in this moment
+    }
+    kept = shared_state.connection.ask(lambda redis: {key: ways[redis.type(key)](redis, key) for key in redis.scan_iter()})
+    return [key for key, value in kept.items() if word.lower() in f"{key} {value}".lower()]
+
+
+def left(client, folder):
+    return [*left_in_memory(WORD, client.known).values(), *left_on_disk(WORD, folder), *left_in_redis(WORD)]
+
+
+@pytest.fixture(autouse=True, params=["memory", "redis"])
+def place(request):
+    if request.param == "redis":
+        request.getfixturevalue("redis_used")
+    return request.param
+
+
 @pytest.fixture
 def client(monkeypatch, sessions):  # noqa: F811
     monkeypatch.setattr(ModelRegistry, "_llm", Gardener())
@@ -158,13 +186,14 @@ def erase_the_whole_corpus(client):
     ("/saga/ingest", {}, erase),
     ("/ingest/cdc", {"external_id": "page-1"}, delete_at_the_source),
 ])  # fmt: skip
-def test_nothing_is_left_after_an_erasure(client, tmp_path, path, extra, remove):
+def test_nothing_is_left_after_an_erasure(client, tmp_path, place, path, extra, remove):
     assert client.post(path, json={**DOCUMENT, **extra}).status_code == 200
     job_id = ask_everywhere(client)
     assert left_in_memory(WORD, client.known), "the search must find the text while the document is there"
+    shelves = {key.split(":")[1] for key in left_in_redis(WORD)}
+    assert shelves == ({"a2a-tasks", "answers", "conversations", "jobs", "traces"} if place == "redis" else set())
     remove(client)
-    assert left_in_memory(WORD, client.known) == {}
-    assert left_on_disk(WORD, tmp_path) == []
+    assert left(client, tmp_path) == []
     assert "erased" in client.get(f"/get-job/{job_id}").json()["result"]
 
 
@@ -187,8 +216,7 @@ def test_a_document_that_is_erased_while_the_model_writes_leaves_nothing(client,
         monkeypatch.setattr(ModelRegistry, "_llm", Gardener(while_writing=erase_once))
         ask()
         assert erased, way
-        assert left_in_memory(WORD, client.known) == {}, way
-        assert left_on_disk(WORD, tmp_path) == [], way
+        assert left(client, tmp_path) == [], way
 
 
 def test_a_document_that_the_agent_added_leaves_nothing_either(client, tmp_path, monkeypatch):
@@ -202,8 +230,7 @@ def test_a_document_that_the_agent_added_leaves_nothing_either(client, tmp_path,
     assert client.post("/agent/approve", json=decision).status_code == 200
     del paused
     erase(client)
-    assert left_in_memory(WORD, client.known) == {}
-    assert left_on_disk(WORD, tmp_path) == []
+    assert left(client, tmp_path) == []
 
 
 def rate(client, **more):
@@ -219,7 +246,7 @@ def test_a_comment_about_an_erased_document_is_erased_too(client, tmp_path):
     assert left_in_memory(WORD, client.known)
     erase(client)
     rate(client)  # somebody still has the answer on the screen
-    assert left_in_memory(WORD, client.known) == {} and left_on_disk(WORD, tmp_path) == []
+    assert left(client, tmp_path) == []
     newest = client.get("/feedback").json()["recent_feedback"][:2]
     assert [(one["rating"], one["query"], one["comment"]) for one in newest] == [("down", "", "")] * 2
 

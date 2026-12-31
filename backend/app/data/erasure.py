@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional
 
 from app.agent.sessions import agent_sessions, person_key
 from app.data import kept_texts
@@ -13,6 +14,54 @@ from app.models import ChunkRecord
 from app.observability.metrics import metrics_collector
 from app.retrieval.hybrid import retrieval_engine
 from app.retrieval.semantic_cache import semantic_cache
+from app.shared_state import Shelf, StateDown, forget_old_bytes, when_back
+
+# Erasures that are not finished. Texts in Redis outlive the process, and Redis can go away in the middle of an erasure.
+# Then the document is gone, so a second try would not find it, and nobody would remove the texts that quote it
+_begun = Shelf("erasures")
+
+
+def _begin(documents: List[str]) -> str:
+    """If Redis does not answer, this fails before anything is erased, and the caller can try again."""
+    note = uuid.uuid4().hex
+    _begun.put(note, {"documents": documents})
+    return note
+
+
+class _Forgotten(NamedTuple):
+    answers: int
+    sessions: int
+    kept: Counter
+
+
+def _forget_texts(documents: Iterable[str]) -> _Forgotten:
+    answers, sessions, kept = 0, 0, Counter()
+    for doc_id in documents:
+        answers += semantic_cache.invalidate_by_doc_id(doc_id)
+        cqrs_read_model.remove_document(doc_id)
+        sessions += agent_sessions.forget_document(doc_id)
+        kept.update(kept_texts.forget_document(doc_id))
+    forget_old_bytes()
+    return _Forgotten(answers, sessions, kept)
+
+
+def finish_erasures() -> None:
+    """At the start, and as soon as Redis is back. It may do again what another process is just doing, without harm."""
+    try:
+        for note in _begun.keys():
+            documents = (_begun.get(note) or {"documents": []})["documents"]
+            _forget_texts(documents)
+            audit_logger.log_event(
+                event_type="erasure_finished_later",
+                doc_ids=documents,
+                summary=f"The erasure or the update of {len(documents)} documents was interrupted. No text of them is left now.",
+            )
+            _begun.delete([note])
+    except StateDown:
+        pass  # it runs again when Redis is back
+
+
+when_back.append(finish_erasures)
 
 
 def remove_everywhere(doc_id: str, keep_until: Optional[float] = None) -> Dict[str, Any]:
@@ -24,19 +73,16 @@ def remove_everywhere(doc_id: str, keep_until: Optional[float] = None) -> Dict[s
     versions = retrieval_engine.versions_of(doc_id)
     for version in versions:
         agent_sessions.note_erasure(version)  # on the disk, so that a crash leaves no session that quotes it
+    note = _begin(versions)
     # Before the other stores, see kept_texts.check
     chunks, stored_copy = retrieval_engine.erase_document(doc_id, keep_until)
-    cached = sum(semantic_cache.invalidate_by_doc_id(version) for version in versions)
-    cqrs_read_model.remove_document(doc_id)
-    sessions = sum(agent_sessions.forget_document(version) for version in versions)
-    kept: Counter = Counter()
-    for version in versions:
-        kept.update(kept_texts.forget_document(version))
+    gone = _forget_texts(versions)
+    _begun.delete([note])
     return {
         "chunks_deleted": chunks,
-        "cache_evicted": cached,
-        "agent_sessions_deleted": sessions,
-        "kept_texts_deleted": dict(kept),
+        "cache_evicted": gone.answers,
+        "agent_sessions_deleted": gone.sessions,
+        "kept_texts_deleted": dict(gone.kept),
         "stored_copy": stored_copy,
     }
 
@@ -62,13 +108,11 @@ def erase_everything(
         documents = retrieval_engine.all_document_ids()
         for doc_id in documents:
             agent_sessions.note_erasure(doc_id)
+        note = _begin(documents)
         stored_copy = retrieval_engine.clear_everywhere()
     semantic_cache.clear()
-    sessions, kept = 0, Counter()
-    for doc_id in documents:
-        cqrs_read_model.remove_document(doc_id)
-        sessions += agent_sessions.forget_document(doc_id)
-        kept.update(kept_texts.forget_document(doc_id))
+    _, sessions, kept = _forget_texts(documents)
+    _begun.delete([note])
     removed = {"agent_sessions_deleted": sessions, "kept_texts_deleted": dict(kept), "stored_copy": stored_copy}
     metrics_collector.record_gdpr_erasure()
     audit_logger.log_event(
@@ -97,6 +141,7 @@ def erase_person(tenant_id: str, subject: str, requested_by: str = "the person")
         "agent_sessions_deleted": agent_sessions.forget_person(person_key(tenant_id, subject)),
         "kept_texts_deleted": kept_texts.forget_person(tenant_id, subject),
     }
+    forget_old_bytes()
     metrics_collector.record_gdpr_erasure()
     audit_logger.log_event(
         event_type="gdpr_article17_person_erased",

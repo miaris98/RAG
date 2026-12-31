@@ -151,7 +151,7 @@ def test_a_job_keeps_every_field_of_the_question(monkeypatch):
     monkeypatch.setattr(consumer, "execute_rag_pipeline", lambda query: answered.append(query) or {"answer": "", "tools": [], "trace": {}})
     job_id = consumer.enqueue_rag_job(asked)["job_id"]
     for _ in range(100):
-        if consumer.JOBS[job_id]["status"] in ("completed", "failed"):
+        if consumer.JOBS.get(job_id)["status"] in ("completed", "failed"):
             break
         time.sleep(0.05)
     assert answered == [asked]

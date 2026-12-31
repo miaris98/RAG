@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import json
-import threading
 import time
 import uuid
-from collections import Counter
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from app.agent.graph import execute_rag_pipeline
 from app.agent.operations import Caller
+from app.agent.sessions import person_key
 from app.agent.sql_tool import sql_inventory_tool
 from app.agent.structured import execute_structured_taxonomy_query
 from app.agent.subagents import DEFAULT_TAXONOMY_LABELS, supervisor_orchestrator
 from app.data import kept_texts
 from app.guardrails.audit import audit_logger
 from app.models import OrchestrateRequest, QueryInput, StructuredQueryRequest
+from app.shared_state import OutOfReach, Shelf
 
 
 # Anti-Confused-Deputy peer ceilings: external peer agents can never exceed their delegated RBAC scope
@@ -119,9 +119,8 @@ class A2ATaskManager:
     """Manages Google A2A JSON-RPC 2.0 tasks, state transition history, SSE streaming, and RBAC auditing."""
 
     def __init__(self, max_tasks: int = 500):
-        self._lock = threading.RLock()
-        self._tasks: Dict[str, Dict[str, Any]] = {}
-        self._max_tasks = max_tasks
+        # The peer with the most tasks loses its oldest one, so nobody can push out the tasks of others
+        self._tasks = Shelf("a2a-tasks", most=max_tasks, fair=True)
 
     def _now_iso(self) -> str:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -133,41 +132,40 @@ class A2ATaskManager:
         message_text: str,
         metadata: Dict[str, Any],
         artifacts: Optional[List[Dict[str, Any]]] = None,
+        said: str = "",
+        documents: Iterable[str] = (),
     ) -> Dict[str, Any]:
+        """`said` is what the agent answers, and `documents` are the ones behind it."""
         ts = self._now_iso()
         status_obj = {"state": state, "timestamp": ts}
-        with self._lock:
-            existing = self._tasks.get(task_id)
-            if existing is None:
-                task = {
-                    "id": task_id,
-                    "sessionId": metadata.get("session_id") or f"sess_{task_id}",
-                    "status": status_obj,
-                    "history": [
-                        {
-                            "role": "user",
-                            "parts": [{"type": "text", "text": message_text}],
-                            "timestamp": ts,
-                        }
-                    ],
-                    "artifacts": list(artifacts or []),
-                    "metadata": dict(metadata),
+
+        def update(task: Dict[str, Any]) -> None:
+            task["status"] = status_obj
+            task["metadata"].update(metadata)
+            if said:
+                task["history"].append({"role": "agent", "parts": [{"type": "text", "text": said}], "timestamp": ts})
+            if artifacts is not None:
+                task["artifacts"] = list(artifacts)
+
+        if changed := self._tasks.change(task_id, update, documents):
+            return changed
+        task = {
+            "id": task_id,
+            "sessionId": metadata.get("session_id") or f"sess_{task_id}",
+            "status": status_obj,
+            "history": [
+                {
+                    "role": "user",
+                    "parts": [{"type": "text", "text": message_text}],
+                    "timestamp": ts,
                 }
-                if state != "submitted":
-                    return task  # it was erased while it ran, so it must not come back
-                if len(self._tasks) >= self._max_tasks:
-                    # The peer with the most tasks loses its oldest one, so nobody can push out the tasks of others
-                    peers = {key: (t["metadata"]["tenant_id"], t["metadata"]["peer_agent_id"]) for key, t in self._tasks.items()}
-                    greedy = Counter(peers.values()).most_common(1)[0][0]
-                    del self._tasks[next(key for key, peer in peers.items() if peer == greedy)]
-                self._tasks[task_id] = task
-            else:
-                existing["status"] = status_obj
-                existing["metadata"].update(metadata)
-                if artifacts is not None:
-                    existing["artifacts"] = list(artifacts)
-                task = existing
-            return json.loads(json.dumps(task))
+            ],
+            "artifacts": list(artifacts or []),
+            "metadata": dict(metadata),
+        }
+        if state == "submitted":  # otherwise it was erased while it ran, and must not come back
+            self._tasks.put(task_id, task, person=person_key(metadata["tenant_id"], metadata["peer_agent_id"]))
+        return json.loads(json.dumps(task))
 
     def _execute_skill(
         self,
@@ -231,7 +229,7 @@ class A2ATaskManager:
         }
 
     def _task_of(self, task_id: str, who: Caller) -> Optional[Dict[str, Any]]:
-        """Only the peer that sent a task may see it, with the roles that it had then. Call it with the lock held."""
+        """Only the peer that sent a task may see it, with the roles that it had then."""
         task = self._tasks.get(task_id)
         owner = task and (task["metadata"]["peer_agent_id"], task["metadata"]["tenant_id"])
         if owner != (_peer(who), who.tenant_id) or not set(task["metadata"]["effective_roles"]) <= set(who.roles):
@@ -240,27 +238,16 @@ class A2ATaskManager:
 
     def forget_document(self, doc_id: str) -> int:
         """Deletes the tasks whose answers used this document."""
-        with self._lock:
-            parts = {key: [p.get("data") or {} for a in task["artifacts"] for p in a["parts"]] for key, task in self._tasks.items()}
-            gone = [key for key, data in parts.items() if any(doc_id in kept_texts.documents_behind(d).values() for d in data)]
-            for key in gone:
-                del self._tasks[key]
-            return len(gone)
+        return self._tasks.delete(self._tasks.quoting(doc_id))
 
     def forget_person(self, tenant_id: str, subject: str) -> int:
         """Callers without a token share one name, so nobody can say whose tasks these are."""
-        with self._lock:
-            owners = {key: (task["metadata"]["tenant_id"], task["metadata"]["peer_agent_id"]) for key, task in self._tasks.items()}
-            gone = [key for key, owner in owners.items() if owner == (tenant_id, subject) and subject != ANONYMOUS_PEER]
-            for key in gone:
-                del self._tasks[key]
-            return len(gone)
+        return 0 if subject == ANONYMOUS_PEER else self._tasks.delete(self._tasks.of(person_key(tenant_id, subject)))
 
     def run_task(self, params: Dict[str, Any], who: Caller) -> Dict[str, Any]:
         task_id = str(params.get("id") or f"a2a_{uuid.uuid4().hex[:12]}")
-        with self._lock:
-            if task_id in self._tasks and not self._task_of(task_id, who):
-                raise ValueError("This task id is already in use.")
+        if self._tasks.get(task_id) and not self._task_of(task_id, who):
+            raise ValueError("This task id is already in use.")
         user_text = _extract_user_text(params)
         if not user_text:
             raise ValueError("A2A message must contain at least one non-empty text part.")
@@ -303,12 +290,11 @@ class A2ATaskManager:
                     ],
                 }
             ]
-            with self._lock:
-                if task_id in self._tasks:
-                    said = {"role": "agent", "parts": [{"type": "text", "text": answer_text}], "timestamp": self._now_iso()}
-                    self._tasks[task_id]["history"].append(said)
-            final_task = self._create_or_update_task(task_id, "completed", user_text, task_meta, artifacts=artifacts)
-            kept_texts.check(kept_texts.documents_behind(data_payload))
+            documents = kept_texts.documents_behind(data_payload)
+            final_task = self._create_or_update_task(
+                task_id, "completed", user_text, task_meta, artifacts=artifacts, said=answer_text, documents=documents.values()
+            )
+            kept_texts.check(documents)
             audit_logger.log_event(
                 event_type="a2a_task_completed",
                 actor_tenant=tenant_id,
@@ -347,20 +333,17 @@ class A2ATaskManager:
 
         if method == "tasks/get":
             task_id = str(params.get("id") or "")
-            with self._lock:
-                task = self._task_of(task_id, who)
+            task = self._task_of(task_id, who)
             if not task:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{task_id}' not found"}}
-            return {"jsonrpc": "2.0", "id": req_id, "result": json.loads(json.dumps(task))}
+            return {"jsonrpc": "2.0", "id": req_id, "result": task}
 
         if method == "tasks/cancel":
             task_id = str(params.get("id") or "")
-            with self._lock:
-                task = self._task_of(task_id, who)
-                if not task:
-                    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{task_id}' not found"}}
-                task["status"] = {"state": "canceled", "timestamp": self._now_iso()}
-                snapshot = json.loads(json.dumps(task))
+            canceled = {"state": "canceled", "timestamp": self._now_iso()}
+            snapshot = self._task_of(task_id, who) and self._tasks.change(task_id, lambda task: task.update(status=canceled))
+            if not snapshot:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32001, "message": f"Task '{task_id}' not found"}}
             audit_logger.log_event(
                 event_type="a2a_task_canceled",
                 summary=f"A2A task '{task_id}' canceled",
@@ -390,8 +373,9 @@ class A2ATaskManager:
 
         try:
             final_task = self.run_task(params, who)
-        except ValueError as exc:
-            yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32602, 'message': str(exc)}})}\n\n"
+        except (ValueError, OutOfReach) as exc:
+            code = -32602 if isinstance(exc, ValueError) else -32000
+            yield f"data: {json.dumps({'jsonrpc': '2.0', 'id': req_id, 'error': {'code': code, 'message': str(exc)}})}\n\n"
             return
         for art in final_task.get("artifacts", []):
             art_evt = {
